@@ -379,6 +379,7 @@ impl SteamClient {
                         grand_total_bytes: 0,
                         manifest_overrides: None,
                         depot_sizes: HashMap::new(),
+                        trusted_files: Arc::default(),
                     },
                 )
                 .await
