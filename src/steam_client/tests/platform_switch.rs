@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::library::depot_browser::RawEntry;
 use depot_files::ListedFile;
-use platform_switch::reuse_old_build;
+use platform_switch::reuse;
 use sha1::Digest;
 
 fn sha(data: &[u8]) -> Vec<u8> {
@@ -38,7 +38,7 @@ fn unchanged_file_is_linked_and_the_old_build_stays_whole() {
     let old = [file("share/data/a.tiger", &[b"aaaa", b"bbbb"])];
     let new = [file("a.tiger", &[b"aaaa", b"bbbb"])];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 0);
     assert_eq!(
@@ -59,7 +59,7 @@ fn changed_file_is_rebuilt_from_chunks_of_any_old_file() {
     ];
     let new = [file("z.bin", &[b"6666", b"9999", b"2222"])];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 4);
     assert_eq!(
@@ -77,7 +77,7 @@ fn rebuild_keeps_chunks_already_downloaded_at_the_target() {
     let old = [file("old.bin", &[b"aaaa"])];
     let new = [file("new.bin", &[b"aaaa", b"cccc"])];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 0);
     assert_eq!(
@@ -93,7 +93,7 @@ fn file_rewritten_in_place_reads_its_own_old_chunks() {
     let old = [file("game.cfg", &[b"keep", b"drop"])];
     let new = [file("game.cfg", &[b"newc", b"keep"])];
 
-    reuse_old_build(dir.path(), &old, &new);
+    reuse(dir.path(), &old, &new, None).unwrap();
 
     assert_eq!(
         std::fs::read(dir.path().join("game.cfg")).unwrap(),
@@ -109,7 +109,7 @@ fn file_already_in_place_or_still_used_is_left_alone() {
     let old = [file("same.bin", &[b"same"]), file("short.bin", &[b"cccc"])];
     let new = [file("same.bin", &[b"same"]), file("other.bin", &[b"cccc"])];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 4);
     assert!(dir.path().join("short.bin").exists());
@@ -123,7 +123,7 @@ fn corrupt_old_chunk_is_not_copied() {
     let old = [file("old.bin", &[b"aaaa"])];
     let new = [file("new.bin", &[b"aaaa", b"bbbb"])];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 8);
     assert!(!dir.path().join("new.bin").exists());
@@ -141,14 +141,14 @@ fn interrupted_switch_counts_files_already_in_place() {
         file("fetched.bin", &[b"bbbb", b"cccc"]),
     ];
 
-    let missing = reuse_old_build(dir.path(), &old, &new);
+    let missing = reuse(dir.path(), &old, &new, None).unwrap().missing;
 
     assert_eq!(missing, 4);
 }
 
 #[test]
 fn switch_without_room_is_refused_before_anything_changes() {
-    use platform_switch::{NoRoom, reuse_old_build_within};
+    use platform_switch::NoRoom;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("win")).unwrap();
     std::fs::write(dir.path().join("win/same.pak"), b"aaaabbbb").unwrap();
@@ -171,7 +171,7 @@ fn switch_without_room_is_refused_before_anything_changes() {
     ];
 
     assert_eq!(
-        reuse_old_build_within(dir.path(), &old, &new, Some(15)),
+        reuse(dir.path(), &old, &new, Some(15)).map(|r| r.missing),
         Err(NoRoom {
             needed: 16,
             free: 15
@@ -185,7 +185,7 @@ fn switch_without_room_is_refused_before_anything_changes() {
     );
 
     assert_eq!(
-        reuse_old_build_within(dir.path(), &old, &new, Some(16)),
+        reuse(dir.path(), &old, &new, Some(16)).map(|r| r.missing),
         Ok(4 + 6 + 6)
     );
     assert!(dir.path().join("linux/same.pak").exists());
@@ -194,7 +194,6 @@ fn switch_without_room_is_refused_before_anything_changes() {
 
 #[test]
 fn resumed_switch_needs_no_room_for_what_is_already_placed() {
-    use platform_switch::reuse_old_build_within;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("moved.bin"), b"aaaa").unwrap();
     std::fs::write(dir.path().join("fetched.bin"), b"bbbb\x00\x00\x00\x00").unwrap();
@@ -205,7 +204,35 @@ fn resumed_switch_needs_no_room_for_what_is_already_placed() {
     ];
 
     assert_eq!(
-        reuse_old_build_within(dir.path(), &old, &new, Some(0)),
+        reuse(dir.path(), &old, &new, Some(0)).map(|r| r.missing),
         Ok(4)
+    );
+}
+
+#[test]
+fn only_settled_files_skip_the_download() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("same.bin"), b"ssss").unwrap();
+    std::fs::write(dir.path().join("old.bin"), b"llllcccc").unwrap();
+    let old = [
+        file("same.bin", &[b"ssss"]),
+        file("old.bin", &[b"llll", b"cccc"]),
+    ];
+    let new = [
+        file("same.bin", &[b"ssss"]),
+        file("moved.bin", &[b"llll", b"cccc"]),
+        file("changed.bin", &[b"cccc", b"nnnn"]),
+        file("fresh.bin", &[b"ffff"]),
+    ];
+
+    let reused = reuse(dir.path(), &old, &new, None).unwrap();
+
+    assert_eq!(reused.missing, 8);
+    assert_eq!(
+        reused.in_place,
+        ["same.bin", "moved.bin"]
+            .map(String::from)
+            .into_iter()
+            .collect()
     );
 }

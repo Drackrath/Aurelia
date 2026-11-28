@@ -111,6 +111,8 @@ pub(crate) struct DepotJob {
     /// Whole-app total; `0` accumulates per-depot.
     pub grand_total_bytes: u64,
     pub verify_mode: bool,
+    /// Files already in place, not read back.
+    pub trusted_files: Arc<HashSet<String>>,
 }
 
 impl SteamClient {
@@ -517,11 +519,42 @@ impl SteamClient {
             }
 
             if let Some(switch) = switch.as_mut() {
-                let prepared = match switch
-                    .prepare(&client_clone, &install_dir, &installed, &selections)
-                    .await
-                {
-                    Ok(prepared) => prepared,
+                let checking = spawn_progress_reporter(
+                    tx.clone(),
+                    shared_state_clone.clone(),
+                    DownloadProgressState::Verifying,
+                );
+                let prepared = switch
+                    .prepare(
+                        &client_clone,
+                        &install_dir,
+                        &installed,
+                        &selections,
+                        &shared_state_clone,
+                    )
+                    .await;
+                checking.abort();
+                let _ = checking.await;
+                match prepared {
+                    Ok(fetch) => {
+                        let total = shared_state_clone
+                            .write()
+                            .map(|mut state| {
+                                state.downloaded_bytes = 0;
+                                state.fetch_bytes = Some(fetch);
+                                state.total_bytes
+                            })
+                            .unwrap_or(0);
+                        // The reporter may have stopped short of the end.
+                        let _ = tx
+                            .send(DownloadProgress {
+                                state: DownloadProgressState::Verifying,
+                                bytes_downloaded: total,
+                                total_bytes: total,
+                                ..Default::default()
+                            })
+                            .await;
+                    }
                     Err(err) => {
                         // Nothing was touched yet.
                         tracing::error!("platform switch of app {appid} not started: {err:#}");
@@ -533,12 +566,6 @@ impl SteamClient {
                             .await;
                         return;
                     }
-                };
-                if let (Some((total, fetch)), Ok(mut state)) =
-                    (prepared, shared_state_clone.write())
-                {
-                    state.total_bytes = total;
-                    state.fetch_bytes = Some(fetch);
                 }
             }
 
@@ -602,6 +629,10 @@ impl SteamClient {
                             grand_total_bytes,
                             manifest_overrides,
                             depot_sizes,
+                            trusted_files: switch
+                                .as_ref()
+                                .map(|s| Arc::clone(&s.in_place))
+                                .unwrap_or_default(),
                         },
                     )
                     .await
@@ -693,6 +724,7 @@ impl SteamClient {
                 key,
                 grand_total_bytes: 0,
                 verify_mode: false,
+                trusted_files: Arc::default(),
             },
             dest,
             shared_state,
@@ -725,6 +757,7 @@ impl SteamClient {
             key,
             grand_total_bytes,
             verify_mode,
+            trusted_files,
         } = job;
         // A valid depot key is exactly 32 bytes; a short/all-zero key would
         // decrypt chunks to garbage (the chunk path then fails the zip parse
@@ -782,7 +815,8 @@ impl SteamClient {
 
             let cdn_client =
                 steam_cdn::CDNClient::with_servers(Arc::new(connection.clone()), servers)
-                    .with_rate_limiter(DOWNLOAD_LIMITER.clone());
+                    .with_rate_limiter(DOWNLOAD_LIMITER.clone())
+                    .with_trusted_files(trusted_files.clone());
 
             let state_for_closure = shared_state.clone();
             let on_progress: steam_cdn::ProgressFn = Arc::new(move |bytes: u64, reused: bool| {

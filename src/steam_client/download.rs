@@ -52,6 +52,8 @@ pub(crate) struct DepotLoopOpts {
     pub manifest_overrides: Option<std::collections::HashMap<u32, u64>>,
     /// Each depot's share of `grand_total_bytes`, dropped when its key is denied.
     pub depot_sizes: std::collections::HashMap<u32, u64>,
+    /// Files already in place, not read back.
+    pub trusted_files: Arc<HashSet<String>>,
 }
 
 /// Depot fetch loop; `None` reports failure.
@@ -217,6 +219,7 @@ pub(crate) async fn run_depot_loop(
                     key,
                     grand_total_bytes: opts.grand_total_bytes,
                     verify_mode: opts.verify_mode,
+                    trusted_files: opts.trusted_files.clone(),
                 },
                 dest,
                 shared_state.clone(),

@@ -21,6 +21,8 @@ pub(crate) struct PlatformSwitch {
     /// Other installed depots the new build doesn't select; they stay.
     kept: Vec<Depot>,
     files: Option<SwitchFiles>,
+    /// New files already in place.
+    pub(crate) in_place: Arc<HashSet<String>>,
 }
 
 /// Both builds' manifests.
@@ -56,6 +58,7 @@ impl PlatformSwitch {
             stale,
             kept,
             files: None,
+            in_place: Arc::default(),
         })
     }
 
@@ -64,16 +67,18 @@ impl PlatformSwitch {
         self.stale.iter().map(|&(_, d, m)| (d, m, 0)).collect()
     }
 
-    /// Put the old build's content where the new one expects it. Returns the
-    /// new build's size and the bytes of it still to fetch. Fails with
-    /// `DiskFull` before any change.
+    /// Put the old build's content where the new one expects it, counting
+    /// the new build's size and its progress in `state`, which is reading the
+    /// manifests; checking the files after is quick. Returns the bytes still
+    /// to fetch. Fails with `DiskFull` before any change.
     pub(crate) async fn prepare(
         &mut self,
         client: &SteamClient,
         root: &Path,
         installed: &HashMap<u64, u64>,
         selections: &[ManifestSelection],
-    ) -> Result<Option<(u64, u64)>> {
+        state: &Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
+    ) -> Result<u64> {
         let new: Vec<Depot> = selections
             .iter()
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
@@ -90,18 +95,34 @@ impl PlatformSwitch {
             })
             .chain(self.stale.iter().copied())
             .collect();
-        let files = client.switch_files(&old, &new, &self.kept).await;
+        let estimate = state.read().map(|s| s.total_bytes).unwrap_or(0);
+        let depots = (old.len() + new.len() + self.kept.len()).max(1) as u64;
+        let listed = |count: u64| {
+            if let Ok(mut state) = state.write() {
+                state.downloaded_bytes = estimate * count / depots;
+            }
+        };
+        let files = client.switch_files(&old, &new, &self.kept, listed).await;
+        let total: u64 = files
+            .new
+            .iter()
+            .filter(|f| regular(f))
+            .map(|f| f.raw.size)
+            .sum();
+        if let Ok(mut state) = state.write() {
+            state.total_bytes = total;
+        }
         let root = root.to_path_buf();
         let free = crate::core::fsutil::available_space(&root);
         let Ok((files, reused)) = tokio::task::spawn_blocking(move || {
-            let reused = reuse_old_build_within(&root, &files.old, &files.new, free);
+            let reused = reuse(&root, &files.old, &files.new, free);
             (files, reused)
         })
         .await
         else {
-            return Ok(None);
+            return Ok(0);
         };
-        let missing = reused.map_err(|NoRoom { needed, free }| {
+        let reused = reused.map_err(|NoRoom { needed, free }| {
             anyhow!(crate::core::error::TypedError::new(
                 crate::core::error::ErrorKind::DiskFull,
                 format!(
@@ -110,14 +131,9 @@ impl PlatformSwitch {
                 ),
             ))
         })?;
-        let total = files
-            .new
-            .iter()
-            .filter(|f| regular(f))
-            .map(|f| f.raw.size)
-            .sum();
         self.files = Some(files);
-        Ok(Some((total, missing)))
+        self.in_place = Arc::new(reused.in_place);
+        Ok(reused.missing)
     }
 
     /// Delete what only the old build used and unlist its depots.
@@ -186,22 +202,24 @@ pub(crate) struct NoRoom {
     pub free: u64,
 }
 
-/// Put the old build's content where the new build expects it. Returns the
-/// new-build bytes found nowhere on disk.
-#[cfg(test)]
-pub(crate) fn reuse_old_build(root: &Path, old: &[ListedFile], new: &[ListedFile]) -> u64 {
-    reuse_old_build_within(root, old, new, None).unwrap_or(0)
+/// What [`reuse`] left for the download.
+pub(crate) struct Reused {
+    /// New-build bytes found nowhere on disk.
+    pub missing: u64,
+    /// New files already in place.
+    pub in_place: HashSet<String>,
 }
 
-/// [`reuse_old_build`], refused when over `free`.
+/// Put the old build's content where the new build expects it, refused when
+/// over `free`.
 ///
 /// Rebuilt and downloaded files need room. Linked and unchanged ones don't.
-pub(crate) fn reuse_old_build_within(
+pub(crate) fn reuse(
     root: &Path,
     old: &[ListedFile],
     new: &[ListedFile],
     free: Option<u64>,
-) -> Result<u64, NoRoom> {
+) -> Result<Reused, NoRoom> {
     let new_paths: HashSet<String> = new.iter().map(|f| key(&f.raw.path)).collect();
     let mut old_at = HashMap::new();
     let mut old_contents = HashSet::new();
@@ -233,9 +251,11 @@ pub(crate) fn reuse_old_build_within(
     // Plan first, write later.
     let mut steps = Vec::new();
     let mut needed = 0u64;
+    let mut placed = HashSet::new();
     for f in new.iter().filter(|f| regular(f) && f.raw.size > 0) {
         let content = f.raw.sha_content.as_slice();
         if old_at.get(&key(&f.raw.path)) == Some(&content) {
+            placed.insert(f.raw.path.clone());
             continue;
         }
         let Some(to) = super::language::confined_path(root, &f.raw.path) else {
@@ -243,6 +263,7 @@ pub(crate) fn reuse_old_build_within(
             continue;
         };
         if let Some(from) = linkable.get(content) {
+            placed.insert(f.raw.path.clone());
             steps.push((f, Step::Link(from.to_path_buf(), to)));
             continue;
         }
@@ -250,6 +271,7 @@ pub(crate) fn reuse_old_build_within(
         let in_place = at_target == Some(f.raw.size);
         // Placed by an earlier, interrupted switch.
         if in_place && old_contents.contains(content) {
+            placed.insert(f.raw.path.clone());
             continue;
         }
         if f.chunks
@@ -319,7 +341,10 @@ pub(crate) fn reuse_old_build_within(
     for (part, to) in renames {
         let _ = std::fs::rename(&part, &to);
     }
-    Ok(missing)
+    Ok(Reused {
+        missing,
+        in_place: placed,
+    })
 }
 
 fn part_path(to: &Path) -> PathBuf {
@@ -399,7 +424,13 @@ fn read_chunk(
 impl SteamClient {
     /// Both builds' manifests, read in parallel. One that can't be read (an
     /// unowned DLC depot) is left out.
-    async fn switch_files(&self, old: &[Depot], new: &[Depot], kept: &[Depot]) -> SwitchFiles {
+    async fn switch_files(
+        &self,
+        old: &[Depot],
+        new: &[Depot],
+        kept: &[Depot],
+        listed: impl Fn(u64),
+    ) -> SwitchFiles {
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
         let mut tasks = tokio::task::JoinSet::new();
         let jobs = [(0, old), (1, new), (2, kept)]
@@ -418,7 +449,10 @@ impl SteamClient {
             });
         }
         let mut files = SwitchFiles::default();
+        let mut done = 0;
         while let Some(Ok((side, depot, listing))) = tasks.join_next().await {
+            done += 1;
+            listed(done);
             match (side, listing) {
                 (0, Ok(list)) => files.old.extend(list),
                 (1, Ok(list)) => files.new.extend(list),
