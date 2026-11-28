@@ -23,7 +23,7 @@ pub(crate) async fn cmd_move(
     let (links_copied, links_skipped) = (plan.links_copied, plan.links_skipped);
     if !json {
         for warning in &warnings {
-            cli_eprintln!("Warning: {warning}.");
+            cli_eprintln!("Warning: {warning}");
         }
     }
 

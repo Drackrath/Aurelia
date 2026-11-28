@@ -150,8 +150,8 @@ pub fn plan_move(
     let mut warnings = Vec::new();
     if !req.dest_registered {
         warnings.push(format!(
-            "{} is not a registered Steam library; Steam may not show the game until \
-             the folder is added in Settings \u{2192} Storage",
+            "{} is not a registered Steam library.\nSteam may not show the game until \
+             the folder is added in Settings \u{2192} Storage.",
             dest_library.display()
         ));
     }
@@ -178,7 +178,7 @@ pub fn plan_move(
     // Launch resolves this without `prefix_dir`.
     let resolvable = dest_links || target_library != dest_real;
     let (target, prefix_dir, prefix_note) = if let Some(dir) = custom {
-        let note = format!("its Proton prefix stays at {}", dir.display());
+        let note = format!("The Proton prefix stays at:\n{}", dir.display());
         (dir.to_path_buf(), PrefixDirChange::Keep, note)
     } else if resolvable {
         let target = compat_data_dir(&target_library, appid);
@@ -188,35 +188,37 @@ pub fn plan_move(
             PrefixDirChange::Keep
         };
         let note = format!(
-            "its Proton prefix lives in the main library at {}",
+            "The Proton prefix is kept in the main library:\n{}",
             target.display()
         );
         (target, change, note)
     } else if has_prefix {
         let note = format!(
-            "the main library cannot hold symlinks either, so its Proton prefix \
-             stays at {}",
+            "The main library cannot hold symlinks either.\n\
+             The Proton prefix stays at:\n{}",
             current.display()
         );
         (current.clone(), PrefixDirChange::Set(current.clone()), note)
     } else {
-        let note = "the main library cannot hold symlinks either, so a Proton prefix \
-                    created for it will not work"
+        let note = "The main library cannot hold symlinks either.\n\
+                    A Proton prefix created for this game will not work."
             .to_string();
         (current.clone(), PrefixDirChange::Keep, note)
     };
 
     if !dest_links {
         let mut warning = format!(
-            "{} cannot hold symlinks; {prefix_note}",
+            "{} cannot hold symlinks.\n{prefix_note}",
             dest_library.display()
         );
         if links_copied + links_skipped > 0 {
             warning.push_str(&format!(
-                "; {links_copied} symlink(s) in the game files will be replaced by copies"
+                "\n{links_copied} symlink(s) in the game files will be replaced by copies."
             ));
             if links_skipped > 0 {
-                warning.push_str(&format!(" and {links_skipped} dangling one(s) dropped"));
+                warning.push_str(&format!(
+                    " {links_skipped} dangling one(s) will be dropped."
+                ));
             }
         }
         warnings.push(warning);
