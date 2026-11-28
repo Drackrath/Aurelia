@@ -21,6 +21,8 @@ pub struct MoveRequest<'a> {
     pub prefix_dir: Option<&'a Path>,
     /// Destination is in `libraryfolders.vdf`.
     pub dest_registered: bool,
+    /// Keep a destination install; drop ours.
+    pub unify: bool,
 }
 
 /// Change to the per-game `prefix_dir`.
@@ -63,6 +65,8 @@ pub struct MovePlan {
     pub links_copied: usize,
     /// Dangling game-file links dropped.
     pub links_skipped: usize,
+    /// Unify: source game folder to delete.
+    pub discard_source: Option<PathBuf>,
 }
 
 /// `<library>/steamapps/compatdata/<appid>` shape check.
@@ -143,22 +147,55 @@ pub fn plan_move(
         bail!("app {appid} is already in {}", dest_library.display());
     }
     // A second registered install.
-    if dest_steamapps
-        .join(format!("appmanifest_{appid}.acf"))
-        .exists()
-    {
+    let dest_manifest = dest_steamapps.join(format!("appmanifest_{appid}.acf"));
+    let duplicate = dest_manifest.exists();
+    if duplicate && !req.unify {
         bail!(
-            "app {appid} is already installed in {} (it has its own appmanifest there); \
-             remove one of the two installs instead of moving",
-            dest_library.display()
+            "app {appid} is already installed in {}. Re-run with --unify to keep that \
+             copy and delete the one in {}",
+            dest_library.display(),
+            src_library.display()
         );
     }
-    let dest_common = dest_steamapps.join("common").join(req.installdir);
-    if dest_common.exists() {
-        bail!("destination already exists: {}", dest_common.display());
-    }
+    let mut unify_notes = Vec::new();
+    let dest_common = if duplicate {
+        // Only a complete copy may win.
+        let read = |path: &Path| {
+            std::fs::read_to_string(path)
+                .map(|raw| crate::core::acf::parse_app_manifest(&raw))
+                .with_context(|| format!("failed reading {}", path.display()))
+        };
+        let kept = read(&dest_manifest)?;
+        let dir = kept
+            .install_dir
+            .clone()
+            .filter(|dir| crate::core::paths::is_safe_dir_name(dir))
+            .map(|dir| dest_steamapps.join("common").join(dir))
+            .filter(|dir| dir.is_dir());
+        let Some(dir) = dir.filter(|_| kept.fully_installed()) else {
+            bail!(
+                "the copy of app {appid} in {} is incomplete; cannot unify to it",
+                dest_library.display()
+            );
+        };
+        let ours = read(req.src_manifest)?;
+        if ours.build_id != kept.build_id {
+            unify_notes.push(format!(
+                "The kept copy is build {}, the deleted one was build {}.\n\
+                 The game may need an update.",
+                kept.build_id, ours.build_id
+            ));
+        }
+        dir
+    } else {
+        let dir = dest_steamapps.join("common").join(req.installdir);
+        if dir.exists() {
+            bail!("destination already exists: {}", dir.display());
+        }
+        dir
+    };
 
-    let mut warnings = Vec::new();
+    let mut warnings = unify_notes;
     if !req.dest_registered {
         warnings.push(format!(
             "{} is not a registered Steam library.\nSteam may not show the game until \
@@ -168,7 +205,7 @@ pub fn plan_move(
     }
 
     let dest_links = supports_symlinks(&dest_real);
-    let (links_copied, links_skipped) = if dest_links {
+    let (links_copied, links_skipped) = if dest_links || duplicate {
         (0, 0)
     } else {
         count_links(&src_common)
@@ -235,7 +272,9 @@ pub fn plan_move(
         warnings.push(warning);
     }
 
-    let game_bytes = crate::core::fsutil::dir_size(&src_common);
+    // Unify indexes the kept copy.
+    let game_bytes =
+        crate::core::fsutil::dir_size(if duplicate { &dest_common } else { &src_common });
     let prefix_step = (has_prefix && target != current).then(|| {
         let bytes = crate::core::fsutil::dir_size(&current);
         Step {
@@ -246,28 +285,42 @@ pub fn plan_move(
             links: LinkMode::Keep,
         }
     });
-    if let Some(step) = &prefix_step
-        && step.dst.exists()
-    {
+    let prefix_step = match prefix_step {
+        // Unify keeps the destination's prefix.
+        Some(step) if step.dst.exists() && duplicate => {
+            warnings.push(format!(
+                "The game already has a Proton prefix at:\n{}\n\
+                 The other one was left untouched at:\n{}",
+                step.dst.display(),
+                step.src.display()
+            ));
+            None
+        }
         // A rollback would delete it.
-        bail!("destination already exists: {}", step.dst.display());
-    }
+        Some(step) if step.dst.exists() => {
+            bail!("destination already exists: {}", step.dst.display())
+        }
+        other => other,
+    };
     let prefix_in_dest = prefix_step
         .as_ref()
         .filter(|step| step.dst.starts_with(&dest_real))
         .map_or(0, |step| step.bytes);
 
-    let mut steps = vec![Step {
-        src: src_common,
-        dst: dest_common,
-        bytes: game_bytes,
-        required_free: game_bytes + prefix_in_dest,
-        links: if dest_links {
-            LinkMode::Keep
-        } else {
-            LinkMode::Materialize
-        },
-    }];
+    let mut steps = Vec::new();
+    if !duplicate {
+        steps.push(Step {
+            src: src_common.clone(),
+            dst: dest_common.clone(),
+            bytes: game_bytes,
+            required_free: game_bytes + prefix_in_dest,
+            links: if dest_links {
+                LinkMode::Keep
+            } else {
+                LinkMode::Materialize
+            },
+        });
+    }
     steps.extend(prefix_step);
 
     // Catch a full disk early.
@@ -295,7 +348,7 @@ pub fn plan_move(
     Ok(MovePlan {
         appid,
         src_manifest: req.src_manifest.to_path_buf(),
-        dest_manifest: dest_steamapps.join(format!("appmanifest_{appid}.acf")),
+        dest_manifest,
         src_library: src_library.to_path_buf(),
         dest_library: dest_library.to_path_buf(),
         total_bytes: steps.iter().map(|s| s.bytes).sum(),
@@ -306,6 +359,7 @@ pub fn plan_move(
         warnings,
         links_copied,
         links_skipped,
+        discard_source: duplicate.then_some(src_common),
     })
 }
 
@@ -335,15 +389,20 @@ pub fn execute(plan: &MovePlan, mut on_progress: impl FnMut(u64, &str)) -> Resul
         }
 
         // Steam must see one appmanifest.
-        std::fs::copy(&plan.src_manifest, &plan.dest_manifest)
-            .with_context(|| format!("failed writing {}", plan.dest_manifest.display()))?;
+        if plan.discard_source.is_none() {
+            std::fs::copy(&plan.src_manifest, &plan.dest_manifest)
+                .with_context(|| format!("failed writing {}", plan.dest_manifest.display()))?;
+        }
         std::fs::remove_file(&plan.src_manifest)
             .with_context(|| format!("failed removing {}", plan.src_manifest.display()))?;
         Ok(())
     };
 
     if let Err(e) = place() {
-        let _ = std::fs::remove_file(&plan.dest_manifest);
+        // Unify never wrote that manifest.
+        if plan.discard_source.is_none() {
+            let _ = std::fs::remove_file(&plan.dest_manifest);
+        }
         for transfer in transfers.into_iter().rev() {
             if let Err(undo) = transfer.rollback() {
                 tracing::warn!("could not fully undo the failed move: {undo}");
@@ -357,6 +416,10 @@ pub fn execute(plan: &MovePlan, mut on_progress: impl FnMut(u64, &str)) -> Resul
         if let Err(e) = transfer.commit() {
             tracing::warn!("moved game but could not delete the old copy: {e}");
         }
+    }
+    if let Some(dir) = &plan.discard_source {
+        std::fs::remove_dir_all(dir)
+            .with_context(|| format!("unified, but failed deleting {}", dir.display()))?;
     }
     Ok(())
 }

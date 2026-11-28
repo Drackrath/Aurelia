@@ -316,6 +316,7 @@ aurelia update 1245620               # download the latest manifest
 aurelia verify 1245620               # verify installed files
 aurelia uninstall 1245620            # remove a game (--delete-prefix wipes its prefix)
 aurelia move 1245620 D:\SteamLibrary # move an install to another library (updates Steam data)
+aurelia move 1245620 D:\SteamLibrary --unify # already installed there too: keep that copy, delete this one
 aurelia relink 1245620 D:\SteamLibrary  # re-point Steam at already-moved files (no copy)
 aurelia import 1245620 D:\SteamLibrary  # register existing on-disk files with Steam
 aurelia available 1245620            # is it installed and present on disk?

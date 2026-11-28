@@ -75,6 +75,7 @@ impl Libs {
                 main_library: &self.main,
                 prefix_dir,
                 dest_registered: true,
+                unify: false,
             },
             &|lib| !bad.contains(&lib),
         )
@@ -226,15 +227,6 @@ fn bad_destinations_are_refused_before_anything_moves() {
     let err = libs.plan("src", None, &[]).unwrap_err().to_string();
     assert!(err.contains("already exists"), "{err}");
 
-    // Already installed there.
-    std::fs::write(
-        libs.dst.join(format!("steamapps/appmanifest_{APP}.acf")),
-        "acf",
-    )
-    .unwrap();
-    let err = libs.plan("src", None, &[]).unwrap_err().to_string();
-    assert!(err.contains("already installed"), "{err}");
-
     // Not a library.
     std::fs::remove_dir_all(libs.dst.join("steamapps")).unwrap();
     let err = libs.plan("src", None, &[]).unwrap_err().to_string();
@@ -287,6 +279,7 @@ fn main_library_reached_through_a_symlink_is_the_same_library() {
                 main_library: &alias,
                 prefix_dir: None,
                 dest_registered: true,
+                unify: false,
             },
             &|lib| lib != libs.dst,
         )
@@ -300,4 +293,102 @@ fn main_library_reached_through_a_symlink_is_the_same_library() {
     // The alias is not another library.
     let err = request(&alias).unwrap_err().to_string();
     assert!(err.contains("already in"), "{err}");
+}
+
+/// A second complete install in `dst`.
+fn add_duplicate(libs: &Libs, build: u32) {
+    let steamapps = libs.dst.join("steamapps");
+    std::fs::create_dir_all(steamapps.join("common/Other Dir")).unwrap();
+    std::fs::write(steamapps.join("common/Other Dir/game"), vec![3u8; 70]).unwrap();
+    let acf = format!(
+        "\"AppState\"\n{{\n\t\"appid\"\t\t\"{APP}\"\n\t\"StateFlags\"\t\t\"4\"\n\
+         \t\"installdir\"\t\t\"Other Dir\"\n\t\"buildid\"\t\t\"{build}\"\n}}\n"
+    );
+    std::fs::write(steamapps.join(format!("appmanifest_{APP}.acf")), acf).unwrap();
+}
+
+fn unify_plan(libs: &Libs) -> anyhow::Result<MovePlan> {
+    let manifest = libs.src.join(format!("steamapps/appmanifest_{APP}.acf"));
+    plan_move(
+        &MoveRequest {
+            appid: APP,
+            src_manifest: &manifest,
+            installdir: "Game",
+            dest_library: &libs.dst,
+            main_library: &libs.main,
+            prefix_dir: None,
+            dest_registered: true,
+            unify: true,
+        },
+        &|_| true,
+    )
+}
+
+#[test]
+fn duplicate_install_is_refused_unless_unifying() {
+    let libs = Libs::new("src");
+    add_duplicate(&libs, 7);
+
+    let err = libs.plan("src", None, &[]).unwrap_err().to_string();
+    assert!(err.contains("already installed in"), "{err}");
+    assert!(err.contains("--unify"), "{err}");
+    assert!(libs.src.join("steamapps/common/Game/bin/game").exists());
+}
+
+#[test]
+fn unify_keeps_the_destination_copy_and_deletes_ours() {
+    let libs = Libs::new("src");
+    libs.add_prefix("src");
+    add_duplicate(&libs, 7);
+
+    let plan = unify_plan(&libs).unwrap();
+    assert_eq!(plan.steps.len(), 1, "only the prefix moves");
+    // Source manifest has no build id.
+    assert!(plan.warnings[0].contains("build 7"), "{:?}", plan.warnings);
+
+    execute(&plan, |_, _| {}).unwrap();
+    let kept = libs.dst.join("steamapps");
+    assert_eq!(
+        std::fs::read(kept.join("common/Other Dir/game"))
+            .unwrap()
+            .len(),
+        70
+    );
+    let manifest = std::fs::read_to_string(kept.join(format!("appmanifest_{APP}.acf"))).unwrap();
+    assert!(manifest.contains("Other Dir"), "kept manifest untouched");
+    assert!(!libs.src.join("steamapps/common/Game").exists());
+    assert!(
+        !libs
+            .src
+            .join(format!("steamapps/appmanifest_{APP}.acf"))
+            .exists()
+    );
+    assert!(libs.compat("dst").join("pfx/drive_c/save.dat").exists());
+}
+
+#[test]
+fn unify_leaves_both_prefixes_when_each_copy_has_one() {
+    let libs = Libs::new("src");
+    libs.add_prefix("src");
+    libs.add_prefix("dst");
+    add_duplicate(&libs, 0);
+
+    let plan = unify_plan(&libs).unwrap();
+    assert!(plan.steps.is_empty());
+    assert!(plan.warnings.iter().any(|w| w.contains("left untouched")));
+
+    execute(&plan, |_, _| {}).unwrap();
+    assert!(libs.compat("src").exists());
+    assert!(libs.compat("dst").exists());
+}
+
+#[test]
+fn unify_refuses_an_incomplete_destination_copy() {
+    let libs = Libs::new("src");
+    add_duplicate(&libs, 7);
+    std::fs::remove_dir_all(libs.dst.join("steamapps/common/Other Dir")).unwrap();
+
+    let err = unify_plan(&libs).unwrap_err().to_string();
+    assert!(err.contains("incomplete"), "{err}");
+    assert!(libs.src.join("steamapps/common/Game/bin/game").exists());
 }

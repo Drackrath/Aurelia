@@ -230,3 +230,22 @@ fn materialize_replaces_links_with_copies() {
     assert!(std::fs::symlink_metadata(dst.join("sub/up")).is_err());
     assert!(std::fs::symlink_metadata(dst.join("dir_link/up")).is_err());
 }
+
+#[test]
+fn existing_destination_entry_is_replaced_not_duplicated() {
+    // Unify: app indexed in both libraries.
+    let both = SAMPLE.replace(
+        "\"440\"\t\t\"111\"",
+        "\"440\"\t\t\"111\"\n\t\t\t\"620\"\t\t\"5\"",
+    );
+    let out = update_libraryfolders_apps(
+        &both,
+        620,
+        Path::new("C:\\Program Files (x86)\\Steam"),
+        Path::new("D:\\SteamLibrary"),
+        42,
+    )
+    .unwrap();
+    assert_eq!(out.matches("\"620\"").count(), 1);
+    assert!(out.contains("\"620\"\t\t\"42\""));
+}

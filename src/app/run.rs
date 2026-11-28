@@ -424,7 +424,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             app_id,
             library,
             restart_steam,
-        } => cmd_move(app_id, library, restart_steam, json).await,
+            unify,
+        } => cmd_move(app_id, library, restart_steam, unify, json).await,
         Command::Relink {
             app_id,
             library,

@@ -404,6 +404,10 @@ pub(crate) enum Command {
         /// unsafe; without this, the move refuses to run while Steam is open.
         #[arg(short = 'r', long)]
         restart_steam: bool,
+        /// If the game is already installed in the destination library, keep
+        /// that copy and delete this one instead of refusing.
+        #[arg(long)]
+        unify: bool,
     },
     /// Relink an install to a different Steam library.
     Relink {

@@ -6,6 +6,7 @@ pub(crate) async fn cmd_move(
     app_id: u32,
     library: PathBuf,
     restart_steam: bool,
+    unify: bool,
     json: bool,
 ) -> Result<()> {
     use aurelia::library::relocate::plan::PrefixDirChange;
@@ -14,13 +15,14 @@ pub(crate) async fn cmd_move(
 
     // Every check runs before Steam stops.
     let plan = client
-        .plan_move(app_id, library.clone())
+        .plan_move(app_id, library.clone(), unify)
         .await
         .with_context(|| format!("cannot move app {app_id}"))?;
     let warnings = plan.warnings.clone();
     let prefix_path = plan.prefix_path.clone();
     let prefix_dir = plan.prefix_dir.clone();
     let (links_copied, links_skipped) = (plan.links_copied, plan.links_skipped);
+    let unified = plan.discard_source.is_some();
     if !json {
         for warning in &warnings {
             cli_eprintln!("Warning: {warning}");
@@ -62,6 +64,7 @@ pub(crate) async fn cmd_move(
         print_json(&serde_json::json!({
             "app_id": app_id,
             "status": "moved",
+            "unified": unified,
             "library": library.to_string_lossy(),
             "steam_restarted": managed,
             "prefix_path": prefix_path.map(|p| p.to_string_lossy().into_owned()),
@@ -70,7 +73,14 @@ pub(crate) async fn cmd_move(
             "warnings": warnings,
         }));
     } else {
-        cli_println!("Moved app {app_id} to {}.", library.display());
+        if unified {
+            cli_println!(
+                "Kept app {app_id} in {} and deleted the other copy.",
+                library.display()
+            );
+        } else {
+            cli_println!("Moved app {app_id} to {}.", library.display());
+        }
     }
     Ok(())
 }

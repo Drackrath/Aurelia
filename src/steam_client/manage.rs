@@ -152,6 +152,7 @@ impl SteamClient {
         &self,
         appid: u32,
         dest_library: PathBuf,
+        unify: bool,
     ) -> Result<crate::library::relocate::plan::MovePlan> {
         use crate::library::relocate::plan;
 
@@ -179,6 +180,7 @@ impl SteamClient {
                     main_library: Path::new(&config.steam_library_path),
                     prefix_dir: config.prefix_dir(appid),
                     dest_registered,
+                    unify,
                 },
                 &crate::core::paths::library_supports_symlinks,
             )

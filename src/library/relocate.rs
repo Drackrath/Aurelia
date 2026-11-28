@@ -357,8 +357,8 @@ pub fn update_libraryfolders_apps(
             continue;
         }
 
-        // Inside the source's apps block, drop the line for this appid.
-        if matches!(in_apps_of, Some(Folder::From)) && trimmed.starts_with(&appid_key) {
+        // Drop the old line; destination's was re-added.
+        if in_apps_of.is_some() && trimmed.starts_with(&appid_key) {
             found_from = true;
             continue; // skip (remove) this entry
         }
