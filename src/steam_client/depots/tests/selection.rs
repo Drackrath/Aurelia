@@ -431,6 +431,7 @@ fn fresh_install(dir: &Path, existing: Option<&str>, rows: &str, steam: &str) ->
             pin_updates: false,
             language: recorded.as_deref(),
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();

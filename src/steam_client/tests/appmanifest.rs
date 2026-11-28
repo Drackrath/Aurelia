@@ -22,6 +22,7 @@ fn write_appmanifest_preserves_owner_and_branch() {
             pin_updates: false,
             language: None,
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -63,6 +64,7 @@ fn write_appmanifest_fresh_has_no_owner_or_branch() {
             pin_updates: false,
             language: None,
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -95,6 +97,7 @@ fn write_appmanifest_keeps_user_and_mounted_config() {
             pin_updates: false,
             language: Some("english"),
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -130,6 +133,7 @@ fn write_appmanifest_records_language_on_fresh_install() {
             pin_updates: false,
             language: Some("german"),
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -168,6 +172,7 @@ fn write_appmanifest_keeps_steam_fields_and_dlc_tags() {
             pin_updates: false,
             language: None,
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -214,6 +219,7 @@ fn write_appmanifest_keeps_target_build_while_updating() {
             pin_updates: false,
             language: None,
             platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
     .unwrap();
@@ -233,6 +239,7 @@ fn write_appmanifest_records_windows_on_linux() {
         pin_updates: false,
         language: None,
         platform_override,
+        owner: None,
     };
     let dir = tempfile::tempdir().unwrap();
 
@@ -307,6 +314,7 @@ fn native_install_drops_override_keys() {
             pin_updates: false,
             language: None,
             platform_override: PlatformOverride::Clear,
+            owner: None,
         },
     )
     .unwrap();
@@ -334,4 +342,33 @@ fn override_keys_sharing_a_line_keep_their_neighbours() {
     assert!(!out.contains("platform_override"), "{out}");
     assert!(out.contains("\"language\"\t\t\"german\""), "{out}");
     assert!(steam_vdf_parser::parse_text(&out).is_ok());
+}
+
+#[test]
+fn write_appmanifest_records_the_account_when_no_owner_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("appmanifest_304240.acf");
+    let write = |owner| {
+        SteamClient::write_appmanifest(
+            &path,
+            AppManifestSpec {
+                appid: 304240,
+                game_name: "Resident Evil",
+                installdir: "Resident Evil",
+                owner,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        acf::parse_app_manifest(&std::fs::read_to_string(&path).unwrap()).last_owner
+    };
+
+    assert_eq!(write(Some(76561198000000001)), Some(76561198000000001));
+    std::fs::write(
+        &path,
+        "\"AppState\"\n{\n\t\"appid\"\t\t\"304240\"\n\t\"LastOwner\"\t\t\"0\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(write(Some(76561198000000002)), Some(76561198000000002));
+    assert_eq!(write(Some(76561198000000003)), Some(76561198000000002));
 }
