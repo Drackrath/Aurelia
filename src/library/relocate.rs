@@ -13,60 +13,141 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
-/// Move the directory tree at `src` to `dst`, invoking `on_progress(copied_bytes,
-/// current_file)` as it goes.
-///
-/// Fast path: a plain `rename`, which is atomic and instant when `src` and `dst`
-/// are on the same volume. If that fails (most commonly because the destination
-/// is on a different drive), fall back to a recursive copy followed by deleting
-/// the source — the source is only removed after every file has been copied, so a
-/// failure mid-copy never destroys the original.
+/// A placed directory, not yet finalised.
+#[derive(Debug)]
+pub struct Transfer {
+    src: PathBuf,
+    dst: PathBuf,
+    /// Copied (source remains), not renamed.
+    copied: bool,
+}
+
+impl Transfer {
+    /// Delete a copied tree's source.
+    pub fn commit(self) -> io::Result<()> {
+        if self.copied {
+            std::fs::remove_dir_all(&self.src)?;
+        }
+        Ok(())
+    }
+
+    /// Rename back, or discard the copy.
+    pub fn rollback(self) -> io::Result<()> {
+        if self.copied {
+            std::fs::remove_dir_all(&self.dst)
+        } else {
+            std::fs::rename(&self.dst, &self.src)
+        }
+    }
+}
+
+/// Rename `src` to `dst`, else copy.
+pub fn transfer_dir(
+    src: &Path,
+    dst: &Path,
+    total_bytes: u64,
+    required_free: u64,
+    mut on_progress: impl FnMut(u64, &str),
+) -> io::Result<Transfer> {
+    let parent = dst.parent().unwrap_or(dst);
+    std::fs::create_dir_all(parent)?;
+
+    // Same-volume rename is instant.
+    if std::fs::rename(src, dst).is_ok() {
+        on_progress(total_bytes, "");
+        return Ok(Transfer {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            copied: false,
+        });
+    }
+
+    if let Some(free) = crate::core::fsutil::available_space(parent)
+        && free < required_free
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "not enough free space in {}: need {} MiB, {} MiB available",
+                parent.display(),
+                required_free.div_ceil(1024 * 1024),
+                free / (1024 * 1024)
+            ),
+        ));
+    }
+
+    if let Err(e) = copy_dir(src, dst, &mut on_progress) {
+        // Drop the partial copy.
+        let _ = std::fs::remove_dir_all(dst);
+        return Err(e);
+    }
+    Ok(Transfer {
+        src: src.to_path_buf(),
+        dst: dst.to_path_buf(),
+        copied: true,
+    })
+}
+
+/// Transfer `src` to `dst`, then commit.
 pub fn move_dir_with_progress(
     src: &Path,
     dst: &Path,
     total_bytes: u64,
-    mut on_progress: impl FnMut(u64, &str),
+    on_progress: impl FnMut(u64, &str),
 ) -> io::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    // Fast path: same-volume rename. Report the whole tree as moved at once.
-    if std::fs::rename(src, dst).is_ok() {
-        on_progress(total_bytes, "");
-        return Ok(());
-    }
-
-    copy_dir(src, dst, &mut on_progress)?;
-    // Only now that the copy fully succeeded do we delete the original.
-    std::fs::remove_dir_all(src)?;
-    Ok(())
+    transfer_dir(src, dst, total_bytes, total_bytes, on_progress)?.commit()
 }
 
-/// Recursively copy `src` into `dst`, streaming progress. Directories are created
-/// first; files are copied in chunks so large files still report incremental
-/// progress.
+/// Copy a tree, keeping links and modes.
 fn copy_dir(src: &Path, dst: &Path, on_progress: &mut impl FnMut(u64, &str)) -> io::Result<()> {
     let mut copied: u64 = 0;
     std::fs::create_dir_all(dst)?;
 
-    // Reuse one chunk buffer across every file in the tree; a game install can
-    // hold thousands of files, so per-file 4 MiB allocations would add up.
+    // One chunk buffer for all files.
     let mut buf = vec![0u8; 4 * 1024 * 1024];
 
-    for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
+    // Read-only directories reject children.
+    let mut dirs: Vec<(PathBuf, std::fs::Permissions)> = Vec::new();
+
+    for entry in WalkDir::new(src) {
+        let entry = entry?;
         let rel = entry.path().strip_prefix(src).map_err(io::Error::other)?;
         let target = dst.join(rel);
+        let file_type = entry.file_type();
 
-        if entry.file_type().is_dir() {
+        if file_type.is_symlink() {
+            copy_symlink(entry.path(), &target)?;
+        } else if file_type.is_dir() {
             std::fs::create_dir_all(&target)?;
-        } else if entry.file_type().is_file() {
+            dirs.push((target, entry.metadata()?.permissions()));
+        } else if file_type.is_file() {
             copy_file_chunked(entry.path(), &target, &mut copied, &mut buf, on_progress)?;
         }
-        // Symlinks and other special files are rare in game installs; skip them
-        // rather than risk copying them incorrectly.
+        // Sockets, FIFOs, devices are skipped.
+    }
+
+    for (dir, permissions) in dirs.into_iter().rev() {
+        std::fs::set_permissions(&dir, permissions)?;
     }
     Ok(())
+}
+
+/// Recreate a symlink, target unresolved.
+fn copy_symlink(src: &Path, dst: &Path) -> io::Result<()> {
+    let link_target = std::fs::read_link(src)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&link_target, dst)
+    }
+    #[cfg(windows)]
+    {
+        // Windows separates directory links.
+        if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+            std::os::windows::fs::symlink_dir(&link_target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&link_target, dst)
+        }
+    }
 }
 
 fn copy_file_chunked(
@@ -79,6 +160,7 @@ fn copy_file_chunked(
     use io::{Read, Write};
 
     let mut reader = std::fs::File::open(src)?;
+    let metadata = reader.metadata()?;
     let mut writer = std::fs::File::create(dst)?;
     let name = src
         .file_name()
@@ -96,6 +178,13 @@ fn copy_file_chunked(
         on_progress(*copied, &name);
     }
     writer.flush()?;
+
+    // Timestamps are best-effort.
+    if let Ok(modified) = metadata.modified() {
+        let _ = writer.set_modified(modified);
+    }
+    // Mode carries the executable bit.
+    writer.set_permissions(metadata.permissions())?;
     Ok(())
 }
 

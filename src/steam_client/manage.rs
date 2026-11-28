@@ -168,6 +168,11 @@ impl SteamClient {
             .as_ref()
             .map(|_| dest_steamapps.join("compatdata").join(appid.to_string()));
 
+        // A rollback would delete it.
+        if let Some(dc) = dest_compat.as_ref().filter(|dc| dc.exists()) {
+            bail!("destination already exists: {}", dc.display());
+        }
+
         // Locate the (single) libraryfolders.vdf and warn if the destination isn't
         // a registered library — Steam won't scan an unregistered folder.
         let roots = crate::library::all_library_roots().await;
@@ -205,33 +210,65 @@ impl SteamClient {
                     });
                 };
 
-                // Game files.
-                relocate::move_dir_with_progress(
-                    &src_common,
-                    &dest_common,
-                    common_bytes,
-                    |copied, file| {
-                        send_moving(0, copied, file);
-                    },
-                )
-                .with_context(|| {
-                    format!("failed moving game files to {}", dest_common.display())
-                })?;
+                // Sources stay until everything is placed.
+                let mut transfers: Vec<relocate::Transfer> = Vec::new();
+                let placed = (|| -> Result<()> {
+                    // Game files; reserve prefix space too.
+                    transfers.push(
+                        relocate::transfer_dir(
+                            &src_common,
+                            &dest_common,
+                            common_bytes,
+                            total,
+                            |copied, file| send_moving(0, copied, file),
+                        )
+                        .with_context(|| {
+                            format!("failed moving game files to {}", dest_common.display())
+                        })?,
+                    );
 
-                // Proton prefix.
-                if let (Some(sc), Some(dc)) = (&src_compat, &dest_compat) {
-                    relocate::move_dir_with_progress(sc, dc, compat_bytes, |copied, file| {
-                        send_moving(common_bytes, copied, file);
-                    })
-                    .with_context(|| format!("failed moving Proton prefix to {}", dc.display()))?;
+                    // Proton prefix.
+                    if let (Some(sc), Some(dc)) = (&src_compat, &dest_compat) {
+                        transfers.push(
+                            relocate::transfer_dir(
+                                sc,
+                                dc,
+                                compat_bytes,
+                                compat_bytes,
+                                |copied, file| send_moving(common_bytes, copied, file),
+                            )
+                            .with_context(|| {
+                                format!("failed moving Proton prefix to {}", dc.display())
+                            })?,
+                        );
+                    }
+
+                    // Steam must see one appmanifest.
+                    std::fs::copy(&src_manifest, &dest_manifest)
+                        .with_context(|| format!("failed writing {}", dest_manifest.display()))?;
+                    std::fs::remove_file(&src_manifest).with_context(|| {
+                        let _ = std::fs::remove_file(&dest_manifest);
+                        format!("failed removing {}", src_manifest.display())
+                    })?;
+                    Ok(())
+                })();
+
+                if let Err(e) = placed {
+                    let _ = std::fs::remove_file(&dest_manifest);
+                    for transfer in transfers.into_iter().rev() {
+                        if let Err(undo) = transfer.rollback() {
+                            tracing::warn!("could not fully undo the failed move: {undo}");
+                        }
+                    }
+                    return Err(e);
                 }
 
-                // appmanifest: copy to the new library, then remove the original so
-                // Steam sees the game in exactly one place.
-                std::fs::copy(&src_manifest, &dest_manifest)
-                    .with_context(|| format!("failed writing {}", dest_manifest.display()))?;
-                std::fs::remove_file(&src_manifest)
-                    .with_context(|| format!("failed removing {}", src_manifest.display()))?;
+                // Move succeeded; drop old copies.
+                for transfer in transfers {
+                    if let Err(e) = transfer.commit() {
+                        tracing::warn!("moved game but could not delete the old copy: {e}");
+                    }
+                }
 
                 // libraryfolders.vdf apps index (best-effort; Steam reconciles from
                 // the appmanifests on next launch if this can't be edited cleanly).
