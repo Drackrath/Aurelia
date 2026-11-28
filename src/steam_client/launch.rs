@@ -906,6 +906,7 @@ impl SteamClient {
                     pin_updates: false,
                     language: None,
                     platform_override: crate::steam_client::PlatformOverride::Keep,
+                    owner: client_clone.steam_id(),
                 },
             ) {
                 tracing::warn!("failed writing appmanifest for {}: {}", appid, err);

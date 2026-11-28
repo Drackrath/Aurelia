@@ -562,6 +562,7 @@ impl SteamClient {
                         pin_updates,
                         language: recorded_language.as_deref(),
                         platform_override,
+                        owner: client_clone.steam_id(),
                     },
                 ) {
                     tracing::warn!("failed writing initial appmanifest for app {appid}: {e}");
@@ -635,6 +636,7 @@ impl SteamClient {
                         pin_updates,
                         language: recorded_language.as_deref(),
                         platform_override,
+                        owner: client_clone.steam_id(),
                     },
                 )
             };

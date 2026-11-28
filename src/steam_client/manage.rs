@@ -440,6 +440,7 @@ impl SteamClient {
                 pin_updates: false,
                 language: None,
                 platform_override: crate::steam_client::PlatformOverride::Keep,
+                owner: self.steam_id(),
             },
         )?;
 

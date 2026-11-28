@@ -18,6 +18,8 @@ pub struct AppManifestSpec<'a> {
     pub pin_updates: bool,
     pub language: Option<&'a str>,
     pub platform_override: PlatformOverride,
+    /// SteamID64 recorded as `LastOwner` when the manifest has none.
+    pub owner: Option<u64>,
 }
 
 /// Manifest `platform_override_*` handling.
@@ -312,6 +314,7 @@ impl SteamClient {
             pin_updates,
             language,
             platform_override,
+            owner,
         } = spec;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -324,11 +327,11 @@ impl SteamClient {
             Some(existing) => {
                 let parsed = acf::parse_app_manifest(existing);
                 (
-                    parsed.last_owner.unwrap_or(0),
+                    parsed.last_owner.or(owner).unwrap_or(0),
                     Some(parsed.active_branch).filter(|b| b != "public"),
                 )
             }
-            None => (0, None),
+            None => (owner.unwrap_or(0), None),
         };
         let old_user_config = existing
             .as_deref()
