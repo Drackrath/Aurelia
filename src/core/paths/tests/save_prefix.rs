@@ -19,19 +19,19 @@ fn proton_prefix_wins_once_proton_has_set_it_up() {
     // WINEPREFIX. `drive_c` existing is the evidence Proton actually ran.
     let tmp = tempfile::tempdir().unwrap();
     let library = tmp.path();
-    let proton_prefix = library.join("steamapps/compatdata/1903340/pfx");
+    let proton_prefix = library.join("steamapps/compatdata/3999999917/pfx");
     std::fs::create_dir_all(proton_prefix.join("drive_c/users/steamuser")).unwrap();
 
     let config = config_with_library(library);
     let store = crate::core::models::UserConfigStore::new();
 
     assert_eq!(
-        game_save_prefix(&config, 1903340, &store, None),
+        game_save_prefix(&config, 3_999_999_917, &store, None),
         proton_prefix
     );
     // The configured WINEPREFIX still points elsewhere — that's the split.
     assert_ne!(
-        steam_wineprefix_for_game(&config, 1903340, &store, None),
+        steam_wineprefix_for_game(&config, 3_999_999_917, &store, None),
         proton_prefix
     );
 }
@@ -43,14 +43,14 @@ fn bare_compatdata_dir_is_not_enough() {
     // the configured WINEPREFIX is still the right answer.
     let tmp = tempfile::tempdir().unwrap();
     let library = tmp.path();
-    std::fs::create_dir_all(library.join("steamapps/compatdata/1903340")).unwrap();
+    std::fs::create_dir_all(library.join("steamapps/compatdata/3999999917")).unwrap();
 
     let config = config_with_library(library);
     let store = crate::core::models::UserConfigStore::new();
 
     assert_eq!(
-        game_save_prefix(&config, 1903340, &store, None),
-        steam_wineprefix_for_game(&config, 1903340, &store, None),
+        game_save_prefix(&config, 3_999_999_917, &store, None),
+        steam_wineprefix_for_game(&config, 3_999_999_917, &store, None),
     );
 }
 

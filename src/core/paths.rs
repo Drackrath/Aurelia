@@ -95,7 +95,7 @@ pub fn proton_compat_prefix(
     game_compat_data_dir(config, app_id, install_path).join("pfx")
 }
 
-/// Compatdata dir in the game's library.
+/// Compatdata dir the game's prefix uses.
 pub fn game_compat_data_dir(
     config: &crate::core::config::LauncherConfig,
     app_id: u32,
@@ -105,9 +105,10 @@ pub fn game_compat_data_dir(
         return dir.to_path_buf();
     }
     let configured = Path::new(&config.steam_library_path);
-    let root = game_library_root(config, app_id, install_path);
+    let game_root = game_library_root(config, app_id, install_path);
+    let root = game_prefix_library(config, app_id, install_path);
     let dir = compat_data_dir(&root, app_id);
-    if root != configured {
+    if root == game_root && root != configured {
         let old = compat_data_dir(configured, app_id);
         if old.is_dir() && !dir.exists() {
             tracing::warn!(
@@ -119,6 +120,50 @@ pub fn game_compat_data_dir(
         }
     }
     dir
+}
+
+/// Whether a library root holds symlinks.
+pub fn library_supports_symlinks(library_root: &Path) -> bool {
+    crate::core::fsutil::supports_symlinks(&library_root.join("steamapps"))
+}
+
+/// Library whose compatdata holds the prefix.
+pub fn prefix_library_root(
+    game_root: &Path,
+    configured: &Path,
+    supports_symlinks: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if game_root != configured && !supports_symlinks(game_root) && supports_symlinks(configured) {
+        configured.to_path_buf()
+    } else {
+        game_root.to_path_buf()
+    }
+}
+
+/// [`prefix_library_root`] for an installed game.
+pub fn game_prefix_library(
+    config: &crate::core::config::LauncherConfig,
+    app_id: u32,
+    install_path: Option<&Path>,
+) -> PathBuf {
+    let configured = Path::new(&config.steam_library_path);
+    let game_root = game_library_root(config, app_id, install_path);
+    let root = prefix_library_root(&game_root, configured, library_supports_symlinks);
+    if root != game_root {
+        static WARNED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+        if let Ok(mut warned) = WARNED.lock()
+            && !warned.contains(&app_id)
+        {
+            warned.push(app_id);
+            tracing::warn!(
+                "app {app_id}: {} cannot hold symlinks; its Proton prefix lives in the \
+                 main library ({})",
+                game_root.display(),
+                compat_data_dir(&root, app_id).display()
+            );
+        }
+    }
+    root
 }
 
 /// Library holding the game's appmanifest.

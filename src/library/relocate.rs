@@ -13,60 +13,221 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
-/// Move the directory tree at `src` to `dst`, invoking `on_progress(copied_bytes,
-/// current_file)` as it goes.
-///
-/// Fast path: a plain `rename`, which is atomic and instant when `src` and `dst`
-/// are on the same volume. If that fails (most commonly because the destination
-/// is on a different drive), fall back to a recursive copy followed by deleting
-/// the source — the source is only removed after every file has been copied, so a
-/// failure mid-copy never destroys the original.
+pub mod plan;
+
+/// How a copy treats symlinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    /// Recreate each link.
+    Keep,
+    /// Copy what each link targets.
+    Materialize,
+}
+
+/// Nested directory links followed at most.
+const MAX_LINK_DEPTH: u32 = 8;
+
+/// A placed directory, not yet finalised.
+#[derive(Debug)]
+pub struct Transfer {
+    src: PathBuf,
+    dst: PathBuf,
+    /// Copied (source remains), not renamed.
+    copied: bool,
+}
+
+impl Transfer {
+    /// Delete a copied tree's source.
+    pub fn commit(self) -> io::Result<()> {
+        if self.copied {
+            std::fs::remove_dir_all(&self.src)?;
+        }
+        Ok(())
+    }
+
+    /// Rename back, or discard the copy.
+    pub fn rollback(self) -> io::Result<()> {
+        if self.copied {
+            std::fs::remove_dir_all(&self.dst)
+        } else {
+            std::fs::rename(&self.dst, &self.src)
+        }
+    }
+}
+
+/// Rename `src` to `dst`, else copy.
+pub fn transfer_dir(
+    src: &Path,
+    dst: &Path,
+    total_bytes: u64,
+    required_free: u64,
+    links: LinkMode,
+    mut on_progress: impl FnMut(u64, &str),
+) -> io::Result<Transfer> {
+    let parent = dst.parent().unwrap_or(dst);
+    std::fs::create_dir_all(parent)?;
+
+    // Same-volume rename is instant.
+    if std::fs::rename(src, dst).is_ok() {
+        on_progress(total_bytes, "");
+        return Ok(Transfer {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            copied: false,
+        });
+    }
+
+    if let Some(free) = crate::core::fsutil::available_space(parent)
+        && free < required_free
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "not enough free space in {}: need {} MiB, {} MiB available",
+                parent.display(),
+                required_free.div_ceil(1024 * 1024),
+                free / (1024 * 1024)
+            ),
+        ));
+    }
+
+    if let Err(e) = copy_dir(src, dst, links, &mut on_progress) {
+        // Drop the partial copy.
+        let _ = std::fs::remove_dir_all(dst);
+        return Err(e);
+    }
+    Ok(Transfer {
+        src: src.to_path_buf(),
+        dst: dst.to_path_buf(),
+        copied: true,
+    })
+}
+
+/// Transfer `src` to `dst`, then commit.
 pub fn move_dir_with_progress(
     src: &Path,
     dst: &Path,
     total_bytes: u64,
-    mut on_progress: impl FnMut(u64, &str),
+    on_progress: impl FnMut(u64, &str),
 ) -> io::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
+    transfer_dir(
+        src,
+        dst,
+        total_bytes,
+        total_bytes,
+        LinkMode::Keep,
+        on_progress,
+    )?
+    .commit()
+}
+
+/// Copy a tree, keeping modes and times.
+fn copy_dir(
+    src: &Path,
+    dst: &Path,
+    links: LinkMode,
+    on_progress: &mut dyn FnMut(u64, &str),
+) -> io::Result<()> {
+    // One chunk buffer for all files.
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+    let mut copied: u64 = 0;
+    copy_tree(src, dst, links, 0, &mut copied, &mut buf, on_progress)
+}
+
+fn copy_tree(
+    src: &Path,
+    dst: &Path,
+    links: LinkMode,
+    depth: u32,
+    copied: &mut u64,
+    buf: &mut [u8],
+    on_progress: &mut dyn FnMut(u64, &str),
+) -> io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+
+    // Read-only directories reject children.
+    let mut dirs: Vec<(PathBuf, std::fs::Permissions)> = Vec::new();
+
+    for entry in WalkDir::new(src) {
+        let entry = entry?;
+        let rel = entry.path().strip_prefix(src).map_err(io::Error::other)?;
+        let target = dst.join(rel);
+        let file_type = entry.file_type();
+
+        if file_type.is_symlink() {
+            match links {
+                LinkMode::Keep => copy_symlink(entry.path(), &target)?,
+                LinkMode::Materialize => match link_target(entry.path()) {
+                    LinkTarget::File => {
+                        copy_file_chunked(entry.path(), &target, copied, buf, on_progress)?
+                    }
+                    LinkTarget::Dir(real) if depth < MAX_LINK_DEPTH => {
+                        copy_tree(&real, &target, links, depth + 1, copied, buf, on_progress)?
+                    }
+                    // Dangling, cyclic or too deep.
+                    _ => {}
+                },
+            }
+        } else if file_type.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            dirs.push((target, entry.metadata()?.permissions()));
+        } else if file_type.is_file() {
+            copy_file_chunked(entry.path(), &target, copied, buf, on_progress)?;
+        }
+        // Sockets, FIFOs, devices are skipped.
     }
 
-    // Fast path: same-volume rename. Report the whole tree as moved at once.
-    if std::fs::rename(src, dst).is_ok() {
-        on_progress(total_bytes, "");
-        return Ok(());
+    for (dir, permissions) in dirs.into_iter().rev() {
+        std::fs::set_permissions(&dir, permissions)?;
     }
-
-    copy_dir(src, dst, &mut on_progress)?;
-    // Only now that the copy fully succeeded do we delete the original.
-    std::fs::remove_dir_all(src)?;
     Ok(())
 }
 
-/// Recursively copy `src` into `dst`, streaming progress. Directories are created
-/// first; files are copied in chunks so large files still report incremental
-/// progress.
-fn copy_dir(src: &Path, dst: &Path, on_progress: &mut impl FnMut(u64, &str)) -> io::Result<()> {
-    let mut copied: u64 = 0;
-    std::fs::create_dir_all(dst)?;
+/// What a symlink resolves to.
+pub(crate) enum LinkTarget {
+    File,
+    /// Resolved directory path.
+    Dir(PathBuf),
+    /// Dangling, cyclic or special.
+    Unusable,
+}
 
-    // Reuse one chunk buffer across every file in the tree; a game install can
-    // hold thousands of files, so per-file 4 MiB allocations would add up.
-    let mut buf = vec![0u8; 4 * 1024 * 1024];
-
-    for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
-        let rel = entry.path().strip_prefix(src).map_err(io::Error::other)?;
-        let target = dst.join(rel);
-
-        if entry.file_type().is_dir() {
-            std::fs::create_dir_all(&target)?;
-        } else if entry.file_type().is_file() {
-            copy_file_chunked(entry.path(), &target, &mut copied, &mut buf, on_progress)?;
-        }
-        // Symlinks and other special files are rare in game installs; skip them
-        // rather than risk copying them incorrectly.
+/// Classify the link at `link`.
+pub(crate) fn link_target(link: &Path) -> LinkTarget {
+    let Ok(real) = std::fs::canonicalize(link) else {
+        return LinkTarget::Unusable;
+    };
+    if real.is_file() {
+        return LinkTarget::File;
     }
-    Ok(())
+    // A link to an ancestor loops.
+    let loops = link
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .is_none_or(|parent| parent.starts_with(&real));
+    if real.is_dir() && !loops {
+        LinkTarget::Dir(real)
+    } else {
+        LinkTarget::Unusable
+    }
+}
+
+/// Recreate a symlink, target unresolved.
+fn copy_symlink(src: &Path, dst: &Path) -> io::Result<()> {
+    let link_target = std::fs::read_link(src)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&link_target, dst)
+    }
+    #[cfg(windows)]
+    {
+        // Windows separates directory links.
+        if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+            std::os::windows::fs::symlink_dir(&link_target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&link_target, dst)
+        }
+    }
 }
 
 fn copy_file_chunked(
@@ -74,11 +235,12 @@ fn copy_file_chunked(
     dst: &Path,
     copied: &mut u64,
     buf: &mut [u8],
-    on_progress: &mut impl FnMut(u64, &str),
+    on_progress: &mut dyn FnMut(u64, &str),
 ) -> io::Result<()> {
     use io::{Read, Write};
 
     let mut reader = std::fs::File::open(src)?;
+    let metadata = reader.metadata()?;
     let mut writer = std::fs::File::create(dst)?;
     let name = src
         .file_name()
@@ -96,6 +258,13 @@ fn copy_file_chunked(
         on_progress(*copied, &name);
     }
     writer.flush()?;
+
+    // Timestamps are best-effort.
+    if let Ok(modified) = metadata.modified() {
+        let _ = writer.set_modified(modified);
+    }
+    // Mode carries the executable bit.
+    writer.set_permissions(metadata.permissions())?;
     Ok(())
 }
 
@@ -188,8 +357,8 @@ pub fn update_libraryfolders_apps(
             continue;
         }
 
-        // Inside the source's apps block, drop the line for this appid.
-        if matches!(in_apps_of, Some(Folder::From)) && trimmed.starts_with(&appid_key) {
+        // Drop the old line; destination's was re-added.
+        if in_apps_of.is_some() && trimmed.starts_with(&appid_key) {
             found_from = true;
             continue; // skip (remove) this entry
         }

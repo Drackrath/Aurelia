@@ -10,6 +10,24 @@ pub(crate) enum PlatformArg {
     Linux,
 }
 
+/// `move --unify` choices.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum UnifyArg {
+    /// Keep the destination's copy.
+    Destination,
+    /// Keep this copy.
+    Source,
+}
+
+impl From<UnifyArg> for aurelia::library::relocate::plan::Unify {
+    fn from(arg: UnifyArg) -> Self {
+        match arg {
+            UnifyArg::Destination => Self::Destination,
+            UnifyArg::Source => Self::Source,
+        }
+    }
+}
+
 /// `play --steam-mode` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum SteamModeArg {
