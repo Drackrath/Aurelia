@@ -226,6 +226,15 @@ fn bad_destinations_are_refused_before_anything_moves() {
     let err = libs.plan("src", None, &[]).unwrap_err().to_string();
     assert!(err.contains("already exists"), "{err}");
 
+    // Already installed there.
+    std::fs::write(
+        libs.dst.join(format!("steamapps/appmanifest_{APP}.acf")),
+        "acf",
+    )
+    .unwrap();
+    let err = libs.plan("src", None, &[]).unwrap_err().to_string();
+    assert!(err.contains("already installed"), "{err}");
+
     // Not a library.
     std::fs::remove_dir_all(libs.dst.join("steamapps")).unwrap();
     let err = libs.plan("src", None, &[]).unwrap_err().to_string();

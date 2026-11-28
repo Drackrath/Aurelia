@@ -142,6 +142,17 @@ pub fn plan_move(
     if dest_real == src_real {
         bail!("app {appid} is already in {}", dest_library.display());
     }
+    // A second registered install.
+    if dest_steamapps
+        .join(format!("appmanifest_{appid}.acf"))
+        .exists()
+    {
+        bail!(
+            "app {appid} is already installed in {} (it has its own appmanifest there); \
+             remove one of the two installs instead of moving",
+            dest_library.display()
+        );
+    }
     let dest_common = dest_steamapps.join("common").join(req.installdir);
     if dest_common.exists() {
         bail!("destination already exists: {}", dest_common.display());
