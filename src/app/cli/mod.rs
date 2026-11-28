@@ -404,10 +404,18 @@ pub(crate) enum Command {
         /// unsafe; without this, the move refuses to run while Steam is open.
         #[arg(short = 'r', long)]
         restart_steam: bool,
-        /// If the game is already installed in the destination library, keep
-        /// that copy and delete this one instead of refusing.
-        #[arg(long)]
-        unify: bool,
+        /// If the game is already installed in the destination library, settle
+        /// it instead of refusing: `--unify` keeps that copy and deletes this
+        /// one; `--unify=source` replaces that copy with this one.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "COPY",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "destination"
+        )]
+        unify: Option<UnifyArg>,
     },
     /// Relink an install to a different Steam library.
     Relink {

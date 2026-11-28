@@ -21,8 +21,17 @@ pub struct MoveRequest<'a> {
     pub prefix_dir: Option<&'a Path>,
     /// Destination is in `libraryfolders.vdf`.
     pub dest_registered: bool,
-    /// Keep a destination install; drop ours.
-    pub unify: bool,
+    /// How to settle a duplicate install.
+    pub unify: Option<Unify>,
+}
+
+/// Which copy survives a duplicate install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unify {
+    /// Keep the destination's; delete ours.
+    Destination,
+    /// Move ours over the destination's.
+    Source,
 }
 
 /// Change to the per-game `prefix_dir`.
@@ -67,6 +76,15 @@ pub struct MovePlan {
     pub links_skipped: usize,
     /// Unify: source game folder to delete.
     pub discard_source: Option<PathBuf>,
+    /// Unify: destination copy being replaced.
+    pub set_aside: Vec<PathBuf>,
+}
+
+/// Where a replaced path waits.
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".aurelia-replaced");
+    path.with_file_name(name)
 }
 
 /// `<library>/steamapps/compatdata/<appid>` shape check.
@@ -149,30 +167,36 @@ pub fn plan_move(
     // A second registered install.
     let dest_manifest = dest_steamapps.join(format!("appmanifest_{appid}.acf"));
     let duplicate = dest_manifest.exists();
-    if duplicate && !req.unify {
+    if duplicate && req.unify.is_none() {
         bail!(
             "app {appid} is already installed in {}. Re-run with --unify to keep that \
-             copy and delete the one in {}",
+             copy and delete the one in {}, or --unify=source to replace it with this one",
             dest_library.display(),
             src_library.display()
         );
     }
+    let keep_dest = duplicate && req.unify == Some(Unify::Destination);
     let mut unify_notes = Vec::new();
-    let dest_common = if duplicate {
-        // Only a complete copy may win.
-        let read = |path: &Path| {
-            std::fs::read_to_string(path)
-                .map(|raw| crate::core::acf::parse_app_manifest(&raw))
-                .with_context(|| format!("failed reading {}", path.display()))
-        };
-        let kept = read(&dest_manifest)?;
-        let dir = kept
+    let mut set_aside = Vec::new();
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map(|raw| crate::core::acf::parse_app_manifest(&raw))
+            .with_context(|| format!("failed reading {}", path.display()))
+    };
+    // The duplicate's own game folder.
+    let other_dir = if duplicate {
+        read(&dest_manifest)?
             .install_dir
-            .clone()
             .filter(|dir| crate::core::paths::is_safe_dir_name(dir))
             .map(|dir| dest_steamapps.join("common").join(dir))
-            .filter(|dir| dir.is_dir());
-        let Some(dir) = dir.filter(|_| kept.fully_installed()) else {
+            .filter(|dir| dir.is_dir())
+    } else {
+        None
+    };
+    let dest_common = if keep_dest {
+        // Only a complete copy may win.
+        let kept = read(&dest_manifest)?;
+        let Some(dir) = other_dir.filter(|_| kept.fully_installed()) else {
             bail!(
                 "the copy of app {appid} in {} is incomplete; cannot unify to it",
                 dest_library.display()
@@ -189,8 +213,20 @@ pub fn plan_move(
         dir
     } else {
         let dir = dest_steamapps.join("common").join(req.installdir);
-        if dir.exists() {
+        // Replaced copy steps aside first.
+        if dir.exists() && other_dir.as_deref() != Some(&dir) {
             bail!("destination already exists: {}", dir.display());
+        }
+        if duplicate {
+            set_aside.push(dest_manifest.clone());
+            set_aside.extend(other_dir);
+            if let Some(stale) = set_aside
+                .iter()
+                .map(|p| backup_path(p))
+                .find(|p| p.exists())
+            {
+                bail!("leftover from an earlier move: {}", stale.display());
+            }
         }
         dir
     };
@@ -205,7 +241,7 @@ pub fn plan_move(
     }
 
     let dest_links = supports_symlinks(&dest_real);
-    let (links_copied, links_skipped) = if dest_links || duplicate {
+    let (links_copied, links_skipped) = if dest_links || keep_dest {
         (0, 0)
     } else {
         count_links(&src_common)
@@ -274,7 +310,7 @@ pub fn plan_move(
 
     // Unify indexes the kept copy.
     let game_bytes =
-        crate::core::fsutil::dir_size(if duplicate { &dest_common } else { &src_common });
+        crate::core::fsutil::dir_size(if keep_dest { &dest_common } else { &src_common });
     let prefix_step = (has_prefix && target != current).then(|| {
         let bytes = crate::core::fsutil::dir_size(&current);
         Step {
@@ -308,7 +344,7 @@ pub fn plan_move(
         .map_or(0, |step| step.bytes);
 
     let mut steps = Vec::new();
-    if !duplicate {
+    if !keep_dest {
         steps.push(Step {
             src: src_common.clone(),
             dst: dest_common.clone(),
@@ -359,12 +395,28 @@ pub fn plan_move(
         warnings,
         links_copied,
         links_skipped,
-        discard_source: duplicate.then_some(src_common),
+        discard_source: keep_dest.then_some(src_common),
+        set_aside,
     })
 }
 
 /// Run a plan; failures roll back.
 pub fn execute(plan: &MovePlan, mut on_progress: impl FnMut(u64, &str)) -> Result<()> {
+    // Replaced copy waits beside itself.
+    let restore = |done: &[PathBuf]| {
+        for path in done.iter().rev() {
+            if let Err(e) = std::fs::rename(backup_path(path), path) {
+                tracing::warn!("could not restore {}: {e}", path.display());
+            }
+        }
+    };
+    for (i, path) in plan.set_aside.iter().enumerate() {
+        if let Err(e) = std::fs::rename(path, backup_path(path)) {
+            restore(&plan.set_aside[..i]);
+            return Err(e).with_context(|| format!("failed setting aside {}", path.display()));
+        }
+    }
+
     let mut transfers: Vec<Transfer> = Vec::new();
     let mut place = || -> Result<()> {
         let mut base = 0u64;
@@ -408,6 +460,7 @@ pub fn execute(plan: &MovePlan, mut on_progress: impl FnMut(u64, &str)) -> Resul
                 tracing::warn!("could not fully undo the failed move: {undo}");
             }
         }
+        restore(&plan.set_aside);
         return Err(e);
     }
 
@@ -415,6 +468,17 @@ pub fn execute(plan: &MovePlan, mut on_progress: impl FnMut(u64, &str)) -> Resul
     for transfer in transfers {
         if let Err(e) = transfer.commit() {
             tracing::warn!("moved game but could not delete the old copy: {e}");
+        }
+    }
+    for path in &plan.set_aside {
+        let old = backup_path(path);
+        let removed = if old.is_dir() {
+            std::fs::remove_dir_all(&old)
+        } else {
+            std::fs::remove_file(&old)
+        };
+        if let Err(e) = removed {
+            tracing::warn!("could not delete replaced copy {}: {e}", old.display());
         }
     }
     if let Some(dir) = &plan.discard_source {

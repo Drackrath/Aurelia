@@ -75,7 +75,7 @@ impl Libs {
                 main_library: &self.main,
                 prefix_dir,
                 dest_registered: true,
-                unify: false,
+                unify: None,
             },
             &|lib| !bad.contains(&lib),
         )
@@ -279,7 +279,7 @@ fn main_library_reached_through_a_symlink_is_the_same_library() {
                 main_library: &alias,
                 prefix_dir: None,
                 dest_registered: true,
-                unify: false,
+                unify: None,
             },
             &|lib| lib != libs.dst,
         )
@@ -308,6 +308,10 @@ fn add_duplicate(libs: &Libs, build: u32) {
 }
 
 fn unify_plan(libs: &Libs) -> anyhow::Result<MovePlan> {
+    unify_with(libs, Unify::Destination)
+}
+
+fn unify_with(libs: &Libs, unify: Unify) -> anyhow::Result<MovePlan> {
     let manifest = libs.src.join(format!("steamapps/appmanifest_{APP}.acf"));
     plan_move(
         &MoveRequest {
@@ -318,7 +322,7 @@ fn unify_plan(libs: &Libs) -> anyhow::Result<MovePlan> {
             main_library: &libs.main,
             prefix_dir: None,
             dest_registered: true,
-            unify: true,
+            unify: Some(unify),
         },
         &|_| true,
     )
@@ -390,5 +394,60 @@ fn unify_refuses_an_incomplete_destination_copy() {
 
     let err = unify_plan(&libs).unwrap_err().to_string();
     assert!(err.contains("incomplete"), "{err}");
+    assert!(libs.src.join("steamapps/common/Game/bin/game").exists());
+}
+
+#[test]
+fn unify_to_source_replaces_the_destination_copy() {
+    let libs = Libs::new("src");
+    libs.add_prefix("src");
+    add_duplicate(&libs, 7);
+
+    let plan = unify_with(&libs, Unify::Source).unwrap();
+    assert_eq!(plan.steps.len(), 2, "game and prefix move");
+    assert!(plan.discard_source.is_none());
+
+    execute(&plan, |_, _| {}).unwrap();
+    let steamapps = libs.dst.join("steamapps");
+    assert_eq!(
+        std::fs::read(steamapps.join("common/Game/bin/game"))
+            .unwrap()
+            .len(),
+        100
+    );
+    assert!(!steamapps.join("common/Other Dir").exists());
+    let manifest =
+        std::fs::read_to_string(steamapps.join(format!("appmanifest_{APP}.acf"))).unwrap();
+    assert_eq!(manifest, "acf", "our manifest replaced theirs");
+    // No backups left behind.
+    let leftovers: Vec<_> = walkdir::WalkDir::new(&libs.dst)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains("aurelia-replaced"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    assert!(!libs.src.join("steamapps/common/Game").exists());
+}
+
+#[test]
+fn failed_unify_to_source_restores_the_destination_copy() {
+    let libs = Libs::new("src");
+    libs.add_prefix("src");
+    add_duplicate(&libs, 7);
+    let mut plan = unify_with(&libs, Unify::Source).unwrap();
+    plan.steps[1].src = libs.src.join("absent");
+
+    assert!(execute(&plan, |_, _| {}).is_err());
+    let steamapps = libs.dst.join("steamapps");
+    assert_eq!(
+        std::fs::read(steamapps.join("common/Other Dir/game"))
+            .unwrap()
+            .len(),
+        70
+    );
+    let manifest =
+        std::fs::read_to_string(steamapps.join(format!("appmanifest_{APP}.acf"))).unwrap();
+    assert!(manifest.contains("Other Dir"));
+    assert!(!steamapps.join("common/Game").exists());
     assert!(libs.src.join("steamapps/common/Game/bin/game").exists());
 }

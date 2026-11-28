@@ -152,7 +152,7 @@ impl SteamClient {
         &self,
         appid: u32,
         dest_library: PathBuf,
-        unify: bool,
+        unify: Option<crate::library::relocate::plan::Unify>,
     ) -> Result<crate::library::relocate::plan::MovePlan> {
         use crate::library::relocate::plan;
 
