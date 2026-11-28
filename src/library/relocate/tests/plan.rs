@@ -19,7 +19,7 @@ impl Libs {
         let lib = |name: &str| {
             let root = tmp.path().join(name);
             std::fs::create_dir_all(root.join("steamapps")).unwrap();
-            root
+            root.canonicalize().unwrap()
         };
         let libs = Self {
             main: lib("main"),
@@ -257,4 +257,38 @@ fn failed_step_restores_the_original_layout() {
             .join(format!("steamapps/appmanifest_{APP}.acf"))
             .exists()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn main_library_reached_through_a_symlink_is_the_same_library() {
+    // Like `~/.steam/steam` -> `~/.local/share/Steam`.
+    let libs = Libs::new("main");
+    libs.add_prefix("main");
+    let alias = libs.main.parent().unwrap().join("alias");
+    std::os::unix::fs::symlink(&libs.main, &alias).unwrap();
+    let manifest = libs.main.join(format!("steamapps/appmanifest_{APP}.acf"));
+    let request = |dest: &Path| {
+        plan_move(
+            &MoveRequest {
+                appid: APP,
+                src_manifest: &manifest,
+                installdir: "Game",
+                dest_library: dest,
+                main_library: &alias,
+                prefix_dir: None,
+                dest_registered: true,
+            },
+            &|lib| lib != libs.dst,
+        )
+    };
+
+    // Prefix is already home: no conflict.
+    let plan = request(&libs.dst).unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.prefix_path.as_deref(), Some(&*libs.compat("main")));
+
+    // The alias is not another library.
+    let err = request(&alias).unwrap_err().to_string();
+    assert!(err.contains("already in"), "{err}");
 }

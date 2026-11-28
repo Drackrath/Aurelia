@@ -134,7 +134,12 @@ pub fn plan_move(
             dest_library.display()
         );
     }
-    if dest_steamapps == src_steamapps {
+    // Compare real paths: `~/.steam/steam` aliases the library.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let src_real = real(src_library);
+    let dest_real = real(dest_library);
+    let main_real = real(req.main_library);
+    if dest_real == src_real {
         bail!("app {appid} is already in {}", dest_library.display());
     }
     let dest_common = dest_steamapps.join("common").join(req.installdir);
@@ -151,7 +156,7 @@ pub fn plan_move(
         ));
     }
 
-    let dest_links = supports_symlinks(dest_library);
+    let dest_links = supports_symlinks(&dest_real);
     let (links_copied, links_skipped) = if dest_links {
         (0, 0)
     } else {
@@ -163,15 +168,15 @@ pub fn plan_move(
         .prefix_dir
         .filter(|dir| is_library_compatdata(dir, appid));
     let custom = req.prefix_dir.filter(|_| managed.is_none());
-    let current = managed.map(Path::to_path_buf).unwrap_or_else(|| {
-        let home = prefix_library_root(src_library, req.main_library, supports_symlinks);
+    let current = managed.map(real).unwrap_or_else(|| {
+        let home = prefix_library_root(&src_real, &main_real, supports_symlinks);
         compat_data_dir(&home, appid)
     });
     let has_prefix = custom.is_none() && current.exists();
 
-    let target_library = prefix_library_root(dest_library, req.main_library, supports_symlinks);
+    let target_library = prefix_library_root(&dest_real, &main_real, supports_symlinks);
     // Launch resolves this without `prefix_dir`.
-    let resolvable = dest_links || target_library != dest_library;
+    let resolvable = dest_links || target_library != dest_real;
     let (target, prefix_dir, prefix_note) = if let Some(dir) = custom {
         let note = format!("its Proton prefix stays at {}", dir.display());
         (dir.to_path_buf(), PrefixDirChange::Keep, note)
@@ -236,7 +241,7 @@ pub fn plan_move(
     }
     let prefix_in_dest = prefix_step
         .as_ref()
-        .filter(|step| step.dst.starts_with(dest_library))
+        .filter(|step| step.dst.starts_with(&dest_real))
         .map_or(0, |step| step.bytes);
 
     let mut steps = vec![Step {
