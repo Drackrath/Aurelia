@@ -419,6 +419,16 @@ impl SteamClient {
             None => launch_options,
         };
 
+        // A Steam started now would read a file Aurelia is still changing.
+        if steam_enabled
+            && super::steam_files::steam_files_leased()
+            && !SteamClient::steam_is_running()
+        {
+            bail!(
+                "Aurelia is changing Steam's library files, and starting Steam now would undo \
+                 that. Try again once it's done."
+            );
+        }
         // With Steam integration the game talks to the host Steam client; make sure
         // one is running (start it silently if not) so Steamworks/Family-Sharing can
         // initialise. Best-effort.
@@ -760,6 +770,12 @@ impl SteamClient {
         }
         let connection = self.require_connection_owned()?;
         let install_root = self.install_root_for_app(appid).await?;
+        // Verify repairs against the recorded manifests and leaves the record alone.
+        let lease = if verify_mode {
+            None
+        } else {
+            Some(self.lease_steam_files(&[&manifest_path]).await?)
+        };
         let (tx, rx) = tokio::sync::mpsc::channel(128);
 
         let (local_manifests, active_branch) = self
@@ -924,11 +940,10 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            // Verify repairs against the manifests already recorded, so the record stays.
-            if verify_mode {
+            let Some(lease) = lease else {
                 emit_completed(&tx, "verify completed").await;
                 return;
-            }
+            };
 
             // The content was written into `install_root`
             let game_name = match recorded_name {
@@ -944,26 +959,24 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
-            let existing = std::fs::read_to_string(&manifest_path).ok();
-            let content = super::manifests::render_appmanifest(
-                existing.as_deref(),
-                AppManifestSpec {
-                    appid,
-                    game_name: &game_name,
-                    installdir: &installdir,
-                    installed_depots: successful_depots,
-                    buildid: build_id.as_deref(),
-                    fully_installed: true,
-                    pin_updates: false,
-                    language: None,
-                    platform_override: crate::steam_client::PlatformOverride::Keep,
-                    owner: client_clone.steam_id(),
-                },
-            );
-            if let Err(err) = crate::core::atomic::write_atomic(&manifest_path, content.as_bytes())
-            {
-                tracing::warn!("failed writing appmanifest for {}: {}", appid, err);
+            let spec = AppManifestSpec {
+                appid,
+                game_name: &game_name,
+                installdir: &installdir,
+                installed_depots: successful_depots,
+                buildid: build_id.as_deref(),
+                fully_installed: true,
+                pin_updates: false,
+                language: None,
+                platform_override: crate::steam_client::PlatformOverride::Keep,
+                owner: client_clone.steam_id(),
+            };
+            if let Err(err) = lease.rewrite(&manifest_path, |old| {
+                Ok(super::manifests::render_appmanifest(old, spec))
+            }) {
+                tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
             }
+            lease.finish();
             emit_completed(&tx, "update completed").await;
         });
 

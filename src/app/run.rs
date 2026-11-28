@@ -190,6 +190,8 @@ async fn async_main() {
     }
 
     let code = run_and_report(cli).await;
+    // Spawned work dies with the process, before its lease can start Steam again.
+    aurelia::steam_client::restart_stopped_steam();
     std::process::exit(code);
 }
 
@@ -394,9 +396,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             Some(InstallAction::List) => cmd_install_list(json).await,
             Some(InstallAction::Stop { app_id }) => cmd_install_stop(app_id, json).await,
             Some(InstallAction::Pause { app_id }) => cmd_install_pause(app_id, json).await,
-            Some(InstallAction::Resume { app_id, all }) => {
-                cmd_install_resume(app_id, all, json).await
-            }
+            Some(InstallAction::Resume {
+                app_id,
+                all,
+                restart_steam,
+            }) => cmd_install_resume(app_id, all, restart_steam, json).await,
             Some(InstallAction::Forget {
                 app_id,
                 delete_files,
@@ -512,8 +516,16 @@ async fn run(mut cli: Cli) -> Result<()> {
             restart_steam,
         } => cmd_set_dlc(&app_ids, false, restart_steam, json).await,
         Command::Branches { app_id } => cmd_branches(app_id, json).await,
-        Command::SetBranch { app_id, branch } => cmd_set_branch(app_id, branch, json).await,
-        Command::SetLanguage { app_id, language } => cmd_set_language(app_id, language, json).await,
+        Command::SetBranch {
+            app_id,
+            branch,
+            restart_steam,
+        } => cmd_set_branch(app_id, branch, restart_steam, json).await,
+        Command::SetLanguage {
+            app_id,
+            language,
+            restart_steam,
+        } => cmd_set_language(app_id, language, restart_steam, json).await,
         Command::Info {
             app_ids,
             extended,
@@ -683,16 +695,22 @@ async fn run(mut cli: Cli) -> Result<()> {
         },
         Command::Proton { command } => match command {
             ProtonCommand::List { installed } => cmd_proton_list(installed, json).await,
-            ProtonCommand::Install { version } => cmd_proton_install(version, json).await,
+            ProtonCommand::Install {
+                version,
+                restart_steam,
+            } => cmd_proton_install(version, restart_steam, json).await,
             ProtonCommand::Uninstall { version } => cmd_proton_uninstall(version, json).await,
             ProtonCommand::Default { version } => cmd_proton_default(version, json).await,
             ProtonCommand::Mappings => cmd_proton_mappings(json).await,
-            ProtonCommand::Anticheat { runtime } => {
+            ProtonCommand::Anticheat {
+                runtime,
+                restart_steam,
+            } => {
                 let kind = match runtime {
                     AntiCheatArg::Eac => aurelia::compat::anticheat::AntiCheat::EasyAntiCheat,
                     AntiCheatArg::Battleye => aurelia::compat::anticheat::AntiCheat::BattlEye,
                 };
-                cmd_proton_anticheat(kind, json).await
+                cmd_proton_anticheat(kind, restart_steam, json).await
             }
         },
         Command::SteamRuntime { command } => match command {

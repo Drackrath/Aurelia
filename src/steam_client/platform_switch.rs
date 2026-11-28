@@ -139,6 +139,7 @@ impl PlatformSwitch {
     /// Delete what only the old build used and unlist its depots.
     pub(crate) fn finish(
         &self,
+        lease: &super::steam_files::Lease,
         root: &Path,
         manifest_path: &Path,
         installed: &[(u32, u64, u64)],
@@ -165,10 +166,15 @@ impl PlatformSwitch {
             }
         }
         let dropped = self.stale.iter().map(|&(_, d, _)| d).collect();
-        let raw = std::fs::read_to_string(manifest_path)?;
-        let updated =
-            super::manifests::replace_depots_in_manifest(&raw, &dropped, &[], &HashMap::new());
-        crate::core::atomic::write_atomic(manifest_path, updated.as_bytes())
+        lease.rewrite(manifest_path, |raw| {
+            let raw = raw.context("the file is missing")?;
+            Ok(super::manifests::replace_depots_in_manifest(
+                raw,
+                &dropped,
+                &[],
+                &HashMap::new(),
+            ))
+        })
     }
 }
 

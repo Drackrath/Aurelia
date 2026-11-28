@@ -369,8 +369,7 @@ pub(crate) enum Command {
         /// One or more DLC app ids; several share a single Steam restart.
         #[arg(required = true, value_name = "APP_ID")]
         app_ids: Vec<u32>,
-        /// Stop Steam while applying the change, then restart it, so the running
-        /// client picks it up. Steam reads DLC state only at startup.
+        /// Stop Steam while applying the change, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
@@ -465,12 +464,21 @@ pub(crate) enum Command {
     /// List available beta branches for a game.
     Branches { app_id: u32 },
     /// Switch a game to a different branch.
-    SetBranch { app_id: u32, branch: String },
+    SetBranch {
+        app_id: u32,
+        branch: String,
+        /// Stop Steam while switching, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
+    },
     /// Swap an installed game's language depots.
     SetLanguage {
         app_id: u32,
         /// Steam language name, e.g. `german`.
         language: String,
+        /// Stop Steam while switching, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// List depots for a game.
     Depots(DepotsArgs),

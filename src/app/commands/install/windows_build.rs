@@ -11,6 +11,14 @@ pub(super) enum PendingMapping {
     Remove { root: PathBuf, tool: String },
 }
 
+impl PendingMapping {
+    /// The file [`apply_mapping`] writes.
+    pub(super) fn config_vdf(&self) -> PathBuf {
+        let (Self::Add { root, .. } | Self::Remove { root, .. }) = self;
+        root.join("config").join("config.vdf")
+    }
+}
+
 /// What [`apply_mapping`] changed.
 #[derive(Default)]
 pub(super) struct AppliedMapping {

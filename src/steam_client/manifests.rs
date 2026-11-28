@@ -296,9 +296,6 @@ impl SteamClient {
 
     /// Enable or disable an owned DLC by editing the base game's appmanifest
     /// `DisabledDLC` lists. Returns the base game's appid.
-    ///
-    /// Note: the running Steam client is authoritative for DLC enable/disable and may
-    /// rewrite this state on launch; this edits the on-disk manifest only.
     pub async fn set_dlc_enabled(&self, dlc_appid: u32, enabled: bool) -> Result<u32> {
         let base_appid = self.resolve_dlc_parent(dlc_appid).await.ok_or_else(|| {
             anyhow!("app {dlc_appid} is not a DLC, or its base game could not be determined")
@@ -309,12 +306,11 @@ impl SteamClient {
             bail!("base game (app {base_appid}) for DLC {dlc_appid} is not installed");
         }
 
-        let content = std::fs::read_to_string(&manifest)
-            .with_context(|| format!("failed reading {}", manifest.display()))?;
-        let updated = apply_dlc_disabled(&content, dlc_appid, !enabled);
-        if updated != content {
-            crate::core::atomic::write_atomic(&manifest, updated.as_bytes())?;
-        }
+        let lease = self.lease_steam_files(&[&manifest]).await?;
+        lease.rewrite(&manifest, |raw| {
+            let raw = raw.context("the file is missing")?;
+            Ok(apply_dlc_disabled(raw, dlc_appid, !enabled))
+        })?;
         tracing::info!(
             "{} DLC {dlc_appid} in {}",
             if enabled { "Enabled" } else { "Disabled" },
@@ -576,8 +572,7 @@ pub(crate) fn render_appmanifest(existing: Option<&str>, spec: AppManifestSpec<'
     content
 }
 
-/// The base game's appmanifest `raw` with a DLC marked installed and enabled, or
-/// `None` when it already is:
+/// The base game's appmanifest `raw` with a DLC marked installed and enabled:
 ///
 /// 1. Add the DLC's downloaded depots to `InstalledDepots`, tagged with `dlcappid`
 ///    (how Steam records DLC content as present).
@@ -589,16 +584,14 @@ pub(crate) fn enable_dlc_text(
     raw: &str,
     dlc_appid: u32,
     depots: &[(u32, u64, u64)],
-) -> Result<Option<String>> {
+) -> Result<String> {
     let mut content = raw.to_string();
-    let mut changed = false;
 
     // 1. Ensure the DLC's depots are recorded with their dlcappid.
     let mut entries = String::new();
     for (depot_id, manifest_id, size) in depots {
         // Recorded already: refresh manifest and size.
         if let Some(updated) = refresh_depot_entry(&content, *depot_id, *manifest_id, *size) {
-            changed |= updated != content;
             content = updated;
             continue;
         }
@@ -622,17 +615,10 @@ pub(crate) fn enable_dlc_text(
                 &format!("\t\"InstalledDepots\"\n\t{{\n{entries}\t}}\n"),
             );
         }
-        changed = true;
     }
 
     // 2. Remove the DLC appid from any "DisabledDLC" lists (enable it).
-    let updated = apply_dlc_disabled(&content, dlc_appid, false);
-    if updated != content {
-        content = updated;
-        changed = true;
-    }
-
-    Ok(changed.then_some(content))
+    Ok(apply_dlc_disabled(&content, dlc_appid, false))
 }
 
 /// Failure says nothing about the licence.

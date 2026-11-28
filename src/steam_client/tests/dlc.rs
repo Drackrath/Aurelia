@@ -155,9 +155,8 @@ fn reinstalled_dlc_depot_gets_its_new_manifest() {
     let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1000\"\n\t\"buildid\"\t\t\"1002\"\n\
         \t\"InstalledDepots\"\n\t{\n\t\t\"1001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"123\"\n\
         \t\t\t\"size\"\t\t\"456\"\n\t\t\t\"dlcappid\"\t\t\"2001\"\n\t\t}\n\t}\n}\n";
-    let raw = manifests::enable_dlc_text(manifest, 2001, &[(1001, 999, 77), (1002, 555, 5)])
-        .unwrap()
-        .unwrap();
+    let raw =
+        manifests::enable_dlc_text(manifest, 2001, &[(1001, 999, 77), (1002, 555, 5)]).unwrap();
     let depots = crate::core::acf::installed_depots(&raw);
     assert_eq!(depots.get(&1001), Some(&999));
     // Matched only a buildid before.
