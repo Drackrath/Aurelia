@@ -117,7 +117,7 @@ fn copy_keeps_mode_symlinks_and_mtime() {
     std::fs::set_permissions(src.join("sub"), std::fs::Permissions::from_mode(0o700)).unwrap();
 
     let mut last = 0u64;
-    copy_dir(&src, &dst, &mut |copied, _| last = copied).unwrap();
+    copy_dir(&src, &dst, LinkMode::Keep, &mut |copied, _| last = copied).unwrap();
 
     assert_eq!(last, 300, "links must not be followed and re-copied");
     let mode = |p: &str| std::fs::metadata(dst.join(p)).unwrap().permissions().mode() & 0o777;
@@ -150,7 +150,7 @@ fn renamed_transfer_rolls_back_to_source() {
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("a.bin"), b"abc").unwrap();
 
-    let transfer = transfer_dir(&src, &dst, 3, 3, |_, _| {}).unwrap();
+    let transfer = transfer_dir(&src, &dst, 3, 3, LinkMode::Keep, |_, _| {}).unwrap();
     assert!(dst.join("a.bin").exists());
 
     transfer.rollback().unwrap();
@@ -165,7 +165,7 @@ fn copied_transfer_keeps_source_until_commit() {
     let dst = tmp.path().join("dst");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("a.bin"), b"abc").unwrap();
-    copy_dir(&src, &dst, &mut |_, _| {}).unwrap();
+    copy_dir(&src, &dst, LinkMode::Keep, &mut |_, _| {}).unwrap();
     let copied = || Transfer {
         src: src.clone(),
         dst: dst.clone(),
@@ -178,7 +178,7 @@ fn copied_transfer_keeps_source_until_commit() {
     assert!(!dst.exists());
 
     // Commit discards only the source.
-    copy_dir(&src, &dst, &mut |_, _| {}).unwrap();
+    copy_dir(&src, &dst, LinkMode::Keep, &mut |_, _| {}).unwrap();
     copied().commit().unwrap();
     assert!(!src.exists());
     assert!(dst.join("a.bin").exists());
@@ -189,7 +189,44 @@ fn failed_copy_leaves_no_partial_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let dst = tmp.path().join("dst");
 
-    let err = transfer_dir(&tmp.path().join("absent"), &dst, 0, 0, |_, _| {});
+    let err = transfer_dir(
+        &tmp.path().join("absent"),
+        &dst,
+        0,
+        0,
+        LinkMode::Keep,
+        |_, _| {},
+    );
     assert!(err.is_err());
     assert!(!dst.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn materialize_replaces_links_with_copies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    let dst = tmp.path().join("dst");
+    sample_tree(&src);
+    // Ancestor link must not recurse.
+    std::os::unix::fs::symlink("..", src.join("sub/up")).unwrap();
+
+    copy_dir(&src, &dst, LinkMode::Materialize, &mut |_, _| {}).unwrap();
+
+    let is_link = |p: &str| {
+        std::fs::symlink_metadata(dst.join(p))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    };
+    assert!(!is_link("file_link"));
+    assert_eq!(std::fs::read(dst.join("file_link")).unwrap().len(), 200);
+    assert!(!is_link("dir_link"));
+    assert_eq!(
+        std::fs::read(dst.join("dir_link/data.bin")).unwrap().len(),
+        200
+    );
+    assert!(std::fs::symlink_metadata(dst.join("dangling")).is_err());
+    assert!(std::fs::symlink_metadata(dst.join("sub/up")).is_err());
+    assert!(std::fs::symlink_metadata(dst.join("dir_link/up")).is_err());
 }

@@ -71,3 +71,10 @@ fn read_only_dir_is_error() {
     }
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+#[test]
+fn symlink_probe_passes_on_a_normal_directory_and_cleans_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(crate::core::fsutil::supports_symlinks(tmp.path()));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}

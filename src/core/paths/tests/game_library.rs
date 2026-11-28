@@ -126,3 +126,18 @@ fn install_path_needs_manifest_and_layout() {
     std::fs::create_dir_all(&odd).unwrap();
     assert_eq!(library_from_install_path(&odd, APP), None);
 }
+
+#[test]
+fn prefix_moves_to_main_library_only_when_game_library_lacks_symlinks() {
+    let game = Path::new("/mnt/exfat");
+    let main = Path::new("/home/u/.steam");
+
+    // Normal library keeps its prefix.
+    assert_eq!(prefix_library_root(game, main, |_| true), game);
+    // exFAT library: prefix in main.
+    assert_eq!(prefix_library_root(game, main, |lib| lib != game), main);
+    // Main is no better: stay.
+    assert_eq!(prefix_library_root(game, main, |_| false), game);
+    // Game in main itself.
+    assert_eq!(prefix_library_root(main, main, |_| false), main);
+}

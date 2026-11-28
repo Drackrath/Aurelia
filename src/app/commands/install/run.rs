@@ -182,6 +182,36 @@ pub(crate) async fn install_with(
         None => None,
     };
 
+    // A Proton prefix needs symlinks.
+    if host == DepotPlatform::Linux && platform == DepotPlatform::Windows && !is_dlc && !json {
+        let target = std::path::PathBuf::from(match &library {
+            Some(lib) => lib.clone(),
+            None => load_launcher_config().await?.steam_library_path,
+        });
+        if !aurelia::core::paths::library_supports_symlinks(&target) {
+            let main = std::path::PathBuf::from(load_launcher_config().await?.steam_library_path);
+            let home = aurelia::core::paths::prefix_library_root(
+                &target,
+                &main,
+                aurelia::core::paths::library_supports_symlinks,
+            );
+            if home == target {
+                cli_eprintln!(
+                    "Warning: {} cannot hold symlinks, and neither can the main library; \
+                     a Proton prefix created for this game will not work.",
+                    target.display()
+                );
+            } else {
+                cli_eprintln!(
+                    "Warning: {} cannot hold symlinks; the game's Proton prefix will live \
+                     in the main library ({}).",
+                    target.display(),
+                    aurelia::core::paths::compat_data_dir(&home, app_id).display()
+                );
+            }
+        }
+    }
+
     // Refuse to start if the target drive can't hold the game. (DLC installs go
     // into the base game's library and aren't covered by the base-game estimate,
     // so they're skipped here.)

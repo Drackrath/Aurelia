@@ -4,6 +4,30 @@
 use super::*;
 use crate::core::acf;
 
+/// A checked relink; see [`SteamClient::plan_relink`].
+#[derive(Debug)]
+pub struct RelinkPlan {
+    appid: u32,
+    src_manifest: PathBuf,
+    src_library: PathBuf,
+    dest_manifest: PathBuf,
+    dest_library: PathBuf,
+    dest_common: PathBuf,
+}
+
+/// A checked import; see [`SteamClient::plan_import`].
+#[derive(Debug)]
+pub struct ImportPlan {
+    appid: u32,
+    name: String,
+    installdir: String,
+    installed_depots: Vec<(u32, u64, u64)>,
+    buildid: Option<String>,
+    library: PathBuf,
+    common_dir: PathBuf,
+    manifest: PathBuf,
+}
+
 impl SteamClient {
     /// Resolve an installed app's on-disk layout from its `appmanifest`:
     /// `(manifest, steamapps_dir, library_root, installdir)`. Shared by the
@@ -90,6 +114,18 @@ impl SteamClient {
             bail!("app {appid} is not installed (no appmanifest or install directory found)");
         }
 
+        // Resolve while the manifest exists.
+        let compat = match crate::core::config::load_launcher_config().await {
+            Ok(config) => {
+                let dir =
+                    crate::core::paths::game_compat_data_dir(&config, appid, Some(&install_dir));
+                // Custom folders must look like compatdata.
+                let safe = config.prefix_dir(appid).is_none() || dir.join("pfx").is_dir();
+                safe.then_some(dir)
+            }
+            Err(_) => Some(steamapps.join("compatdata").join(appid.to_string())),
+        };
+
         if install_dir.exists() {
             std::fs::remove_dir_all(&install_dir)
                 .with_context(|| format!("failed deleting {}", install_dir.display()))?;
@@ -100,175 +136,89 @@ impl SteamClient {
                 .with_context(|| format!("failed deleting {}", appmanifest.display()))?;
         }
 
-        if delete_prefix {
-            let compat = steamapps.join("compatdata").join(appid.to_string());
-            if compat.exists() {
-                std::fs::remove_dir_all(&compat)
-                    .with_context(|| format!("failed deleting {}", compat.display()))?;
-            }
+        if delete_prefix
+            && let Some(compat) = compat
+            && compat.exists()
+        {
+            std::fs::remove_dir_all(&compat)
+                .with_context(|| format!("failed deleting {}", compat.display()))?;
         }
 
         Ok(())
     }
 
-    /// Move an installed game to a different Steam library folder.
-    ///
-    /// Relocates the game files (`steamapps/common/<installdir>`), the Proton
-    /// prefix (`steamapps/compatdata/<appid>`, if present) and the
-    /// `appmanifest_<appid>.acf`, then updates `libraryfolders.vdf`'s `apps` index
-    /// so the Steam client recognises the game at its new path instead of
-    /// reporting it as missing. Returns a progress stream (`Moving` events).
-    ///
-    /// Steam should not be running during the move — it overwrites these files on
-    /// exit. The source is only deleted after a successful copy, so an interrupted
-    /// move never loses the original install.
-    pub async fn move_install(
+    /// Check a move; safe while Steam runs.
+    pub async fn plan_move(
         &self,
         appid: u32,
         dest_library: PathBuf,
-    ) -> Result<Receiver<DownloadProgress>> {
-        use crate::library::relocate;
+    ) -> Result<crate::library::relocate::plan::MovePlan> {
+        use crate::library::relocate::plan;
 
-        // --- Resolve the source layout from the appmanifest ---
-        let (src_manifest, src_steamapps, src_lib_root, installdir) = self
+        let (src_manifest, _, _, installdir) = self
             .resolve_source_layout(
                 appid,
                 &format!("app {appid} is not installed (no appmanifest found)"),
             )
             .await?;
-
-        let src_common = src_steamapps.join("common").join(&installdir);
-        if !src_common.exists() {
-            bail!("install directory not found: {}", src_common.display());
-        }
-
-        // --- Resolve and validate the destination library ---
+        let config = crate::core::config::load_launcher_config().await?;
         let dest_steamapps = dest_library.join("steamapps");
-        if !dest_steamapps.exists() {
-            bail!(
-                "{} is not a Steam library folder (no steamapps/). Add the drive in \
-                 Steam \u{2192} Settings \u{2192} Storage first.",
-                dest_library.display()
-            );
-        }
-        if dest_steamapps == src_steamapps {
-            bail!("app {appid} is already in {}", dest_library.display());
-        }
+        let dest_registered = crate::library::all_library_roots()
+            .await
+            .iter()
+            .any(|r| r.join("steamapps") == dest_steamapps);
 
-        let dest_common = dest_steamapps.join("common").join(&installdir);
-        if dest_common.exists() {
-            bail!("destination already exists: {}", dest_common.display());
-        }
-        let dest_manifest = dest_steamapps.join(format!("appmanifest_{appid}.acf"));
+        // Sizing walks the whole install.
+        tokio::task::spawn_blocking(move || {
+            plan::plan_move(
+                &plan::MoveRequest {
+                    appid,
+                    src_manifest: &src_manifest,
+                    installdir: &installdir,
+                    dest_library: &dest_library,
+                    main_library: Path::new(&config.steam_library_path),
+                    prefix_dir: config.prefix_dir(appid),
+                    dest_registered,
+                },
+                &crate::core::paths::library_supports_symlinks,
+            )
+        })
+        .await
+        .context("move planning task failed")?
+    }
 
-        // Proton prefix, if this game has one.
-        let src_compat = src_steamapps.join("compatdata").join(appid.to_string());
-        let src_compat = src_compat.exists().then_some(src_compat);
-        let dest_compat = src_compat
-            .as_ref()
-            .map(|_| dest_steamapps.join("compatdata").join(appid.to_string()));
+    /// Move an installed game to a different Steam library folder.
+    ///
+    /// Relocates the game files (`steamapps/common/<installdir>`), the Proton
+    /// prefix (if present) and the `appmanifest_<appid>.acf`, then updates
+    /// `libraryfolders.vdf`'s `apps` index so the Steam client recognises the
+    /// game at its new path instead of reporting it as missing. Returns a
+    /// progress stream (`Moving` events).
+    ///
+    /// Steam should not be running during the move — it overwrites these files on
+    /// exit. A failed move restores the original layout.
+    pub async fn move_install(
+        &self,
+        plan: crate::library::relocate::plan::MovePlan,
+    ) -> Result<Receiver<DownloadProgress>> {
+        use crate::library::relocate;
 
-        // A rollback would delete it.
-        if let Some(dc) = dest_compat.as_ref().filter(|dc| dc.exists()) {
-            bail!("destination already exists: {}", dc.display());
-        }
-
-        // Locate the (single) libraryfolders.vdf and warn if the destination isn't
-        // a registered library — Steam won't scan an unregistered folder.
         let roots = crate::library::all_library_roots().await;
-        if !roots.iter().any(|r| r.join("steamapps") == dest_steamapps) {
-            tracing::warn!(
-                "{} is not a registered Steam library; Steam may not show the game until \
-                 the folder is added in Settings \u{2192} Storage",
-                dest_library.display()
-            );
-        }
         let libraryfolders = relocate::find_libraryfolders_vdf(&roots);
 
         let (tx, rx) = tokio::sync::mpsc::channel(64);
 
         tokio::task::spawn_blocking(move || {
             let result = (|| -> Result<()> {
-                let _ = tx.blocking_send(DownloadProgress::queued("sizing"));
-
-                let common_bytes = crate::core::fsutil::dir_size(&src_common);
-                let compat_bytes = src_compat
-                    .as_ref()
-                    .map(|p| crate::core::fsutil::dir_size(p))
-                    .unwrap_or(0);
-                let total = common_bytes + compat_bytes;
-
-                // Both phases emit identical `Moving` events; the prefix phase just
-                // offsets its byte count past the already-copied game files.
-                let send_moving = |base: u64, copied: u64, file: &str| {
+                relocate::plan::execute(&plan, |done, file| {
                     let _ = tx.blocking_send(DownloadProgress {
                         state: DownloadProgressState::Moving,
-                        bytes_downloaded: base + copied,
-                        total_bytes: total,
+                        bytes_downloaded: done,
+                        total_bytes: plan.total_bytes,
                         current_file: file.to_string(),
                         ..Default::default()
                     });
-                };
-
-                // Sources stay until everything is placed.
-                let mut transfers: Vec<relocate::Transfer> = Vec::new();
-                let placed = (|| -> Result<()> {
-                    // Game files; reserve prefix space too.
-                    transfers.push(
-                        relocate::transfer_dir(
-                            &src_common,
-                            &dest_common,
-                            common_bytes,
-                            total,
-                            |copied, file| send_moving(0, copied, file),
-                        )
-                        .with_context(|| {
-                            format!("failed moving game files to {}", dest_common.display())
-                        })?,
-                    );
-
-                    // Proton prefix.
-                    if let (Some(sc), Some(dc)) = (&src_compat, &dest_compat) {
-                        transfers.push(
-                            relocate::transfer_dir(
-                                sc,
-                                dc,
-                                compat_bytes,
-                                compat_bytes,
-                                |copied, file| send_moving(common_bytes, copied, file),
-                            )
-                            .with_context(|| {
-                                format!("failed moving Proton prefix to {}", dc.display())
-                            })?,
-                        );
-                    }
-
-                    // Steam must see one appmanifest.
-                    std::fs::copy(&src_manifest, &dest_manifest)
-                        .with_context(|| format!("failed writing {}", dest_manifest.display()))?;
-                    std::fs::remove_file(&src_manifest).with_context(|| {
-                        let _ = std::fs::remove_file(&dest_manifest);
-                        format!("failed removing {}", src_manifest.display())
-                    })?;
-                    Ok(())
-                })();
-
-                if let Err(e) = placed {
-                    let _ = std::fs::remove_file(&dest_manifest);
-                    for transfer in transfers.into_iter().rev() {
-                        if let Err(undo) = transfer.rollback() {
-                            tracing::warn!("could not fully undo the failed move: {undo}");
-                        }
-                    }
-                    return Err(e);
-                }
-
-                // Move succeeded; drop old copies.
-                for transfer in transfers {
-                    if let Err(e) = transfer.commit() {
-                        tracing::warn!("moved game but could not delete the old copy: {e}");
-                    }
-                }
+                })?;
 
                 // libraryfolders.vdf apps index (best-effort; Steam reconciles from
                 // the appmanifests on next launch if this can't be edited cleanly).
@@ -277,10 +227,10 @@ impl SteamClient {
                         Ok(text) => {
                             match relocate::update_libraryfolders_apps(
                                 &text,
-                                appid,
-                                &src_lib_root,
-                                &dest_library,
-                                common_bytes,
+                                plan.appid,
+                                &plan.src_library,
+                                &plan.dest_library,
+                                plan.game_bytes,
                             ) {
                                 Some(updated) => {
                                     if let Err(e) = crate::core::atomic::write_atomic(
@@ -338,9 +288,9 @@ impl SteamClient {
         }
     }
 
-    /// Relink
-    pub async fn relink_install(&self, appid: u32, dest_library: PathBuf) -> Result<PathBuf> {
-        let (src_manifest, src_steamapps, src_lib_root, installdir) = self
+    /// Check a relink without changing anything.
+    pub async fn plan_relink(&self, appid: u32, dest_library: PathBuf) -> Result<RelinkPlan> {
+        let (src_manifest, src_steamapps, src_library, installdir) = self
             .resolve_source_layout(
                 appid,
                 &format!("app {appid} is not registered (no appmanifest to relink)"),
@@ -368,16 +318,32 @@ impl SteamClient {
                 dest_common.display()
             );
         }
-        let dest_manifest = dest_steamapps.join(format!("appmanifest_{appid}.acf"));
+        Ok(RelinkPlan {
+            appid,
+            src_manifest,
+            src_library,
+            dest_manifest: dest_steamapps.join(format!("appmanifest_{appid}.acf")),
+            dest_library,
+            dest_common,
+        })
+    }
 
+    /// Relink
+    pub async fn relink_install(&self, plan: RelinkPlan) -> Result<PathBuf> {
         // Move only the manifest (files are already in place).
-        std::fs::copy(&src_manifest, &dest_manifest)
-            .with_context(|| format!("failed writing {}", dest_manifest.display()))?;
-        std::fs::remove_file(&src_manifest)
-            .with_context(|| format!("failed removing {}", src_manifest.display()))?;
+        std::fs::copy(&plan.src_manifest, &plan.dest_manifest)
+            .with_context(|| format!("failed writing {}", plan.dest_manifest.display()))?;
+        std::fs::remove_file(&plan.src_manifest)
+            .with_context(|| format!("failed removing {}", plan.src_manifest.display()))?;
 
-        update_libraryfolders_for(&src_lib_root, &dest_library, appid, &dest_common).await;
-        Ok(dest_common)
+        update_libraryfolders_for(
+            &plan.src_library,
+            &plan.dest_library,
+            plan.appid,
+            &plan.dest_common,
+        )
+        .await;
+        Ok(plan.dest_common)
     }
 
     /// Import an on-disk install that Steam doesn't know about: write an
@@ -385,12 +351,29 @@ impl SteamClient {
     /// it in `libraryfolders.vdf`. Depot manifests and the build id come from PICS
     /// so Steam sees the game as installed and up to date. Steam should not be
     /// running. Returns the install directory.
-    pub async fn import_install(
+    ///
+    /// This half only checks.
+    pub async fn plan_import(
         &self,
         appid: u32,
         library: PathBuf,
         platform: DepotPlatform,
-    ) -> Result<PathBuf> {
+    ) -> Result<ImportPlan> {
+        let steamapps = library.join("steamapps");
+        if !steamapps.exists() {
+            bail!(
+                "{} is not a Steam library folder (no steamapps/)",
+                library.display()
+            );
+        }
+        let manifest = steamapps.join(format!("appmanifest_{appid}.acf"));
+        if manifest.exists() {
+            bail!(
+                "app {appid} is already registered at {}",
+                manifest.display()
+            );
+        }
+
         let buffer = self
             .pics_buffer(appid, "failed requesting appinfo product info for import")
             .await?;
@@ -442,13 +425,6 @@ impl SteamClient {
             }
         }
 
-        let steamapps = library.join("steamapps");
-        if !steamapps.exists() {
-            bail!(
-                "{} is not a Steam library folder (no steamapps/)",
-                library.display()
-            );
-        }
         let common_dir = steamapps.join("common").join(&installdir);
         if !common_dir.exists() {
             bail!(
@@ -457,14 +433,30 @@ impl SteamClient {
                 common_dir.display()
             );
         }
-        let manifest = steamapps.join(format!("appmanifest_{appid}.acf"));
-        if manifest.exists() {
-            bail!(
-                "app {appid} is already registered at {}",
-                manifest.display()
-            );
-        }
+        Ok(ImportPlan {
+            appid,
+            name,
+            installdir,
+            installed_depots,
+            buildid,
+            library,
+            common_dir,
+            manifest,
+        })
+    }
 
+    /// Write the appmanifest for a checked import.
+    pub async fn import_install(&self, plan: ImportPlan) -> Result<PathBuf> {
+        let ImportPlan {
+            appid,
+            name,
+            installdir,
+            installed_depots,
+            buildid,
+            library,
+            common_dir,
+            manifest,
+        } = plan;
         Self::write_appmanifest(
             &manifest,
             AppManifestSpec {

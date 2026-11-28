@@ -13,6 +13,20 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
+pub mod plan;
+
+/// How a copy treats symlinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    /// Recreate each link.
+    Keep,
+    /// Copy what each link targets.
+    Materialize,
+}
+
+/// Nested directory links followed at most.
+const MAX_LINK_DEPTH: u32 = 8;
+
 /// A placed directory, not yet finalised.
 #[derive(Debug)]
 pub struct Transfer {
@@ -47,6 +61,7 @@ pub fn transfer_dir(
     dst: &Path,
     total_bytes: u64,
     required_free: u64,
+    links: LinkMode,
     mut on_progress: impl FnMut(u64, &str),
 ) -> io::Result<Transfer> {
     let parent = dst.parent().unwrap_or(dst);
@@ -76,7 +91,7 @@ pub fn transfer_dir(
         ));
     }
 
-    if let Err(e) = copy_dir(src, dst, &mut on_progress) {
+    if let Err(e) = copy_dir(src, dst, links, &mut on_progress) {
         // Drop the partial copy.
         let _ = std::fs::remove_dir_all(dst);
         return Err(e);
@@ -95,16 +110,40 @@ pub fn move_dir_with_progress(
     total_bytes: u64,
     on_progress: impl FnMut(u64, &str),
 ) -> io::Result<()> {
-    transfer_dir(src, dst, total_bytes, total_bytes, on_progress)?.commit()
+    transfer_dir(
+        src,
+        dst,
+        total_bytes,
+        total_bytes,
+        LinkMode::Keep,
+        on_progress,
+    )?
+    .commit()
 }
 
-/// Copy a tree, keeping links and modes.
-fn copy_dir(src: &Path, dst: &Path, on_progress: &mut impl FnMut(u64, &str)) -> io::Result<()> {
-    let mut copied: u64 = 0;
-    std::fs::create_dir_all(dst)?;
-
+/// Copy a tree, keeping modes and times.
+fn copy_dir(
+    src: &Path,
+    dst: &Path,
+    links: LinkMode,
+    on_progress: &mut dyn FnMut(u64, &str),
+) -> io::Result<()> {
     // One chunk buffer for all files.
     let mut buf = vec![0u8; 4 * 1024 * 1024];
+    let mut copied: u64 = 0;
+    copy_tree(src, dst, links, 0, &mut copied, &mut buf, on_progress)
+}
+
+fn copy_tree(
+    src: &Path,
+    dst: &Path,
+    links: LinkMode,
+    depth: u32,
+    copied: &mut u64,
+    buf: &mut [u8],
+    on_progress: &mut dyn FnMut(u64, &str),
+) -> io::Result<()> {
+    std::fs::create_dir_all(dst)?;
 
     // Read-only directories reject children.
     let mut dirs: Vec<(PathBuf, std::fs::Permissions)> = Vec::new();
@@ -116,12 +155,24 @@ fn copy_dir(src: &Path, dst: &Path, on_progress: &mut impl FnMut(u64, &str)) -> 
         let file_type = entry.file_type();
 
         if file_type.is_symlink() {
-            copy_symlink(entry.path(), &target)?;
+            match links {
+                LinkMode::Keep => copy_symlink(entry.path(), &target)?,
+                LinkMode::Materialize => match link_target(entry.path()) {
+                    LinkTarget::File => {
+                        copy_file_chunked(entry.path(), &target, copied, buf, on_progress)?
+                    }
+                    LinkTarget::Dir(real) if depth < MAX_LINK_DEPTH => {
+                        copy_tree(&real, &target, links, depth + 1, copied, buf, on_progress)?
+                    }
+                    // Dangling, cyclic or too deep.
+                    _ => {}
+                },
+            }
         } else if file_type.is_dir() {
             std::fs::create_dir_all(&target)?;
             dirs.push((target, entry.metadata()?.permissions()));
         } else if file_type.is_file() {
-            copy_file_chunked(entry.path(), &target, &mut copied, &mut buf, on_progress)?;
+            copy_file_chunked(entry.path(), &target, copied, buf, on_progress)?;
         }
         // Sockets, FIFOs, devices are skipped.
     }
@@ -130,6 +181,35 @@ fn copy_dir(src: &Path, dst: &Path, on_progress: &mut impl FnMut(u64, &str)) -> 
         std::fs::set_permissions(&dir, permissions)?;
     }
     Ok(())
+}
+
+/// What a symlink resolves to.
+pub(crate) enum LinkTarget {
+    File,
+    /// Resolved directory path.
+    Dir(PathBuf),
+    /// Dangling, cyclic or special.
+    Unusable,
+}
+
+/// Classify the link at `link`.
+pub(crate) fn link_target(link: &Path) -> LinkTarget {
+    let Ok(real) = std::fs::canonicalize(link) else {
+        return LinkTarget::Unusable;
+    };
+    if real.is_file() {
+        return LinkTarget::File;
+    }
+    // A link to an ancestor loops.
+    let loops = link
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .is_none_or(|parent| parent.starts_with(&real));
+    if real.is_dir() && !loops {
+        LinkTarget::Dir(real)
+    } else {
+        LinkTarget::Unusable
+    }
 }
 
 /// Recreate a symlink, target unresolved.
@@ -155,7 +235,7 @@ fn copy_file_chunked(
     dst: &Path,
     copied: &mut u64,
     buf: &mut [u8],
-    on_progress: &mut impl FnMut(u64, &str),
+    on_progress: &mut dyn FnMut(u64, &str),
 ) -> io::Result<()> {
     use io::{Read, Write};
 

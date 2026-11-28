@@ -73,7 +73,7 @@ impl SteamLayout {
             PathBuf::new()
         };
         // Compatdata follows the game's library.
-        let game_library = crate::core::paths::game_library_root(
+        let game_library = crate::core::paths::game_prefix_library(
             &ctx.launcher_config,
             ctx.app.app_id,
             ctx.app.install_path.as_deref().map(std::path::Path::new),

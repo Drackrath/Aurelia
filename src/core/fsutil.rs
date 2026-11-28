@@ -17,6 +17,47 @@ pub fn available_space(path: &Path) -> Option<u64> {
         .map(|disk| disk.available_space())
 }
 
+/// Whether `dir` can hold symlinks; cached.
+pub fn supports_symlinks(dir: &Path) -> bool {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(known) = cache.lock().ok().and_then(|c| c.get(dir).copied()) {
+        return known;
+    }
+    let supported = probe_symlinks(dir);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(dir.to_path_buf(), supported);
+    }
+    supported
+}
+
+/// Try creating a symlink in `dir`.
+#[cfg(unix)]
+fn probe_symlinks(dir: &Path) -> bool {
+    let probe = dir.join(format!(".aurelia-symlink-probe-{}", std::process::id()));
+    let _ = std::fs::remove_file(&probe);
+    let result = std::os::unix::fs::symlink("probe-target", &probe);
+    let _ = std::fs::remove_file(&probe);
+    match result {
+        Ok(()) => true,
+        // exFAT/FAT answer EPERM; others unknown.
+        Err(e) => !matches!(
+            e.raw_os_error(),
+            Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)
+        ),
+    }
+}
+
+/// Only Unix libraries carry Proton prefixes.
+#[cfg(not(unix))]
+fn probe_symlinks(_dir: &Path) -> bool {
+    true
+}
+
 /// Regular-file bytes under `path`; 0 if missing.
 pub fn dir_size(path: &Path) -> u64 {
     WalkDir::new(path)

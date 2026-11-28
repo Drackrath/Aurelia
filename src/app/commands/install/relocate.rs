@@ -8,19 +8,53 @@ pub(crate) async fn cmd_move(
     restart_steam: bool,
     json: bool,
 ) -> Result<()> {
+    use aurelia::library::relocate::plan::PrefixDirChange;
+
     let client = authed_client().await?;
+
+    // Every check runs before Steam stops.
+    let plan = client
+        .plan_move(app_id, library.clone())
+        .await
+        .with_context(|| format!("cannot move app {app_id}"))?;
+    let warnings = plan.warnings.clone();
+    let prefix_path = plan.prefix_path.clone();
+    let prefix_dir = plan.prefix_dir.clone();
+    let (links_copied, links_skipped) = (plan.links_copied, plan.links_skipped);
+    if !json {
+        for warning in &warnings {
+            cli_eprintln!("Warning: {warning}.");
+        }
+    }
 
     // Steam rewrites appmanifests and libraryfolders.vdf on exit, so it must not be
     // running while we move things.
     let managed = steam_guard_stop(restart_steam, json)?;
     with_steam_stopped(managed, json, async {
         let rx = client
-            .move_install(app_id, library.clone())
+            .move_install(plan)
             .await
             .with_context(|| format!("failed to start moving app {app_id}"))?;
         drive_progress(rx, json)
             .await
-            .with_context(|| format!("failed to move app {app_id}"))
+            .with_context(|| format!("failed to move app {app_id}"))?;
+
+        // Launch must find the prefix.
+        if prefix_dir != PrefixDirChange::Keep {
+            let mut cfg = load_launcher_config().await?;
+            let entry = cfg.game_configs.entry(app_id).or_default();
+            entry.prefix_dir = match prefix_dir {
+                PrefixDirChange::Set(dir) => Some(dir),
+                _ => None,
+            };
+            if *entry == Default::default() {
+                cfg.game_configs.remove(&app_id);
+            }
+            cfg.save()
+                .await
+                .context("moved, but failed saving the prefix location")?;
+        }
+        Ok(())
     })
     .await?;
 
@@ -30,6 +64,10 @@ pub(crate) async fn cmd_move(
             "status": "moved",
             "library": library.to_string_lossy(),
             "steam_restarted": managed,
+            "prefix_path": prefix_path.map(|p| p.to_string_lossy().into_owned()),
+            "links_copied": links_copied,
+            "links_skipped": links_skipped,
+            "warnings": warnings,
         }));
     } else {
         cli_println!("Moved app {app_id} to {}.", library.display());
@@ -38,32 +76,39 @@ pub(crate) async fn cmd_move(
 }
 
 /// Status and verb a relocate reports.
-pub(super) struct RelocateLabels {
+pub(super) struct RelocateLabels<'a> {
     /// JSON `status`, e.g. `relinked`.
     pub status: &'static str,
     /// Error-message verb, e.g. `relink`.
     pub verb: &'static str,
+    /// Success line from the install path.
+    pub human: Box<dyn FnOnce(&std::path::Path) -> String + Send + 'a>,
 }
 
 /// Steam-guarded relink/import shared body.
-pub(super) async fn steam_guarded_relocate<F, Fut>(
+///
+/// `plan` runs before Steam stops.
+pub(super) async fn steam_guarded_relocate<P>(
     app_id: u32,
     library: PathBuf,
     restart_steam: bool,
     json: bool,
-    labels: RelocateLabels,
-    human: impl FnOnce(&std::path::Path) -> String,
-    op: F,
-) -> Result<()>
-where
-    F: FnOnce(SteamClient, PathBuf) -> Fut,
-    Fut: Future<Output = Result<std::path::PathBuf>>,
-{
-    let RelocateLabels { status, verb } = labels;
+    labels: RelocateLabels<'_>,
+    plan: impl AsyncFnOnce(&SteamClient, PathBuf) -> Result<P>,
+    apply: impl AsyncFnOnce(&SteamClient, P) -> Result<std::path::PathBuf>,
+) -> Result<()> {
+    let RelocateLabels {
+        status,
+        verb,
+        human,
+    } = labels;
     let client = authed_client().await?;
+    let planned = plan(&client, library.clone())
+        .await
+        .with_context(|| format!("cannot {verb} app {app_id}"))?;
     let managed = steam_guard_stop(restart_steam, json)?;
     let path = with_steam_stopped(managed, json, async {
-        op(client, library.clone())
+        apply(&client, planned)
             .await
             .with_context(|| format!("failed to {verb} app {app_id}"))
     })
@@ -98,9 +143,10 @@ pub(crate) async fn cmd_relink(
         RelocateLabels {
             status: "relinked",
             verb: "relink",
+            human: Box::new(human),
         },
-        human,
-        |client, lib| async move { client.relink_install(app_id, lib).await },
+        async |client, lib| client.plan_relink(app_id, lib).await,
+        async |client, plan| client.relink_install(plan).await,
     )
     .await
 }
@@ -123,9 +169,10 @@ pub(crate) async fn cmd_import(
         RelocateLabels {
             status: "imported",
             verb: "import",
+            human: Box::new(human),
         },
-        human,
-        move |client, lib| async move { client.import_install(app_id, lib, platform).await },
+        async |client, lib| client.plan_import(app_id, lib, platform).await,
+        async |client, plan| client.import_install(plan).await,
     )
     .await
 }
