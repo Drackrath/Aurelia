@@ -159,14 +159,22 @@ impl SteamClient {
 
     /// If `appid` is a DLC, return the base game's appid it depends on.
     /// Returns `None` for base games (or if the relationship can't be determined).
-    /// Tries the authoritative PICS appinfo first, then the StoreBrowse service as
-    /// a fallback (some DLC don't carry the parent reference in their PICS appinfo).
-    /// Both sources go over the Steam CM connection — no storefront API.
+    /// Reads the PICS appinfo; asks the StoreBrowse service only for a DLC without
+    /// a parent reference, or when the appinfo is unavailable. Both sources go over
+    /// the Steam CM connection — no storefront API.
     pub async fn resolve_dlc_parent(&self, appid: u32) -> Option<u32> {
-        if let Some(base) = self.dlc_parent_from_pics(appid).await {
-            return Some(base);
+        let vdf = self
+            .pics_buffer(
+                appid,
+                "failed requesting appinfo product info for update metadata",
+            )
+            .await
+            .ok()
+            .and_then(|buffer| find_vdf_in_pics(&buffer).ok());
+        match vdf {
+            Some(vdf) => self.dlc_parent_in(appid, &vdf).await,
+            None => self.dlc_parent_from_store(appid).await,
         }
-        self.dlc_parent_from_store(appid).await
     }
 
     /// DLC → base-game lookup via `StoreBrowse.GetItems` (`related_items.parent_appid`).
@@ -192,17 +200,12 @@ impl SteamClient {
             .filter(|&base| base != 0 && base != appid)
     }
 
-    pub(crate) async fn dlc_parent_from_pics(&self, appid: u32) -> Option<u32> {
-        let connection = self.connection.as_ref()?;
-
-        let buffer = pics_app_buffer(
-            connection,
-            appid,
-            "failed requesting appinfo product info for update metadata",
-        )
-        .await
-        .ok()?;
-        let vdf = find_vdf_in_pics(&buffer).ok()?;
+    /// Base game of `appid`, if its parsed appinfo marks a DLC.
+    pub(crate) async fn dlc_parent_in(
+        &self,
+        appid: u32,
+        vdf: &steam_vdf_parser::Vdf<'_>,
+    ) -> Option<u32> {
         let section = pics_app_section(vdf.value());
 
         let is_dlc = section
@@ -213,7 +216,7 @@ impl SteamClient {
             return None;
         }
 
-        section
+        let base = section
             .get_str(&["extended", "dependantonapp"])
             .and_then(|s| s.trim().parse::<u32>().ok())
             .or_else(|| {
@@ -221,7 +224,11 @@ impl SteamClient {
                     .get_str(&["common", "parent"])
                     .and_then(|s| s.trim().parse::<u32>().ok())
             })
-            .filter(|&base| base != 0 && base != appid)
+            .filter(|&base| base != 0 && base != appid);
+        match base {
+            Some(base) => Some(base),
+            None => self.dlc_parent_from_store(appid).await,
+        }
     }
 
     /// Resolve the display name and Steam install directory for `appid` from PICS
@@ -1069,6 +1076,17 @@ pub(crate) fn installed_dlc_depots(raw: &str) -> HashSet<u64> {
         .unwrap_or_default()
         .into_iter()
         .filter(|d| d.is_dlc())
+        .map(|d| u64::from(d.id))
+        .collect()
+}
+
+/// Installed depots without a `dlcappid` tag.
+pub(crate) fn installed_base_depots(raw: &str) -> HashSet<u64> {
+    top_level_block(raw, "InstalledDepots")
+        .map(depot_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !d.is_dlc())
         .map(|d| u64::from(d.id))
         .collect()
 }

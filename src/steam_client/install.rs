@@ -178,7 +178,10 @@ impl SteamClient {
             );
             return Ok((vec![DepotPlatform::Windows, DepotPlatform::Linux], buffer));
         };
-        let platforms = available_platforms(pics_depots_value(&vdf).and_then(|v| v.as_obj()));
+        let platforms = match self.dlc_parent_in(appid, &vdf).await {
+            Some(parent) => self.dlc_platforms(parent, appid, &vdf).await?,
+            None => available_platforms(pics_depots_value(&vdf).and_then(|v| v.as_obj())),
+        };
 
         Ok((platforms, buffer))
     }
@@ -358,12 +361,22 @@ impl SteamClient {
 
             let mut has_windows = false;
             let mut switch = None;
+            let mut has_matching = false;
             if find_vdf_in_pics(appinfo_vdf_bytes).is_ok() {
                 if let Ok(vdf) = find_vdf_in_pics(appinfo_vdf_bytes) {
-                    let resolved = match depots::resolve(&connection, appid, vdf).await {
+                    let resolved = match dlc_parent {
+                        Some(parent) => client_clone.dlc_depots(parent, appid, &vdf).await,
+                        None => depots::resolve(&connection, appid, vdf).await,
+                    };
+                    let resolved = match resolved {
                         Ok(resolved) => resolved,
                         Err(error) => {
-                            emit_failed_err(&tx, "required shared depot metadata", &error).await;
+                            let stage = if dlc_parent.is_some() {
+                                "DLC depot metadata"
+                            } else {
+                                "required shared depot metadata"
+                            };
+                            emit_failed_err(&tx, stage, &error).await;
                             return;
                         }
                     };
@@ -424,6 +437,7 @@ impl SteamClient {
                                         .is_none_or(|list| list.contains(&depot_id_u64));
 
                                     if match_os && is_allowed {
+                                        has_matching = true;
                                         extract_manifest_id_robust(value, "public")
                                     } else {
                                         None
@@ -467,6 +481,14 @@ impl SteamClient {
                                 }
                             }
                         }
+                    }
+                    // Nothing for this build: license-only, or the base game has it all.
+                    if dlc_appid.is_some() && !has_matching && selections.is_empty() {
+                        match SteamClient::enable_dlc_in_appmanifest(&manifest_path, appid, &[]) {
+                            Ok(()) => emit_completed(&tx, "completed").await,
+                            Err(error) => emit_failed_err(&tx, "appmanifest", &error).await,
+                        }
+                        return;
                     }
                     switch = PlatformSwitch::plan(&installed, &selections, &resolved, platform);
                 }

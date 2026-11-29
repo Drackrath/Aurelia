@@ -94,6 +94,10 @@ fn installed_dlc_depots_reads_dlcappid_tags() {
         manifests::installed_dlc_depots(raw),
         [1977574u64].into_iter().collect()
     );
+    assert_eq!(
+        manifests::installed_base_depots(raw),
+        [977954u64].into_iter().collect()
+    );
 }
 
 fn api_error(result: steam_vent::EResult) -> anyhow::Error {

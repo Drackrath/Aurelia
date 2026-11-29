@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// Platform-matched non-DLC depot rows.
+/// Platform-matched depot rows of `app_id`, other DLC's excluded.
 pub(crate) fn platform_depot_rows<'a, 'text>(
     depots: &'a steam_vdf_parser::Obj<'text>,
+    app_id: u32,
     platform: DepotPlatform,
 ) -> Vec<(
     u32,
@@ -22,8 +23,8 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
             continue;
         }
         let Some(obj) = value.as_obj() else { continue };
-        // Exclude DLC content depots.
-        if obj.get("dlcappid").is_some() {
+        // Exclude other DLC's content depots.
+        if !depots::required_depot(value, app_id) {
             continue;
         }
         if !should_keep_depot(depots::depot_oslist(value), platform) {

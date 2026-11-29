@@ -213,8 +213,7 @@ pub(crate) async fn install_with(
     }
 
     // Refuse to start if the target drive can't hold the game. (DLC installs go
-    // into the base game's library and aren't covered by the base-game estimate,
-    // so they're skipped here.)
+    // into the base game's library, not this one, so they're skipped here.)
     let library_root = match &library {
         Some(lib) => lib.clone(),
         None => load_launcher_config().await?.steam_library_path,

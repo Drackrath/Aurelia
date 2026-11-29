@@ -235,6 +235,73 @@ async fn resolve_selected(
     .await
 }
 
+/// Depots DLC `dlc` installs into `parent`.
+///
+/// Steam lists them in the parent's appinfo, tagged `dlcappid`; keys and
+/// request codes then use the parent id. The DLC's own depots use the DLC
+/// id, unless the parent tags them. Empty for a license toggle DLC.
+pub(crate) async fn resolve_dlc(
+    connection: &Connection,
+    parent: u32,
+    parent_vdf: &Vdf<'_>,
+    dlc: u32,
+    dlc_vdf: &Vdf<'_>,
+) -> Result<ResolvedDepots> {
+    resolve_dlc_with(parent, parent_vdf, dlc, dlc_vdf, |app| {
+        shared_appinfo(connection, app)
+    })
+    .await
+}
+
+async fn resolve_dlc_with<F, Fut>(
+    parent: u32,
+    parent_vdf: &Vdf<'_>,
+    dlc: u32,
+    dlc_vdf: &Vdf<'_>,
+    mut fetch: F,
+) -> Result<ResolvedDepots>
+where
+    F: FnMut(u32) -> Fut + Send,
+    Fut: Future<Output = Result<Vdf<'static>>> + Send,
+{
+    let parent_rows = pics_depots_value(parent_vdf).and_then(Value::as_obj);
+    let mut tagged = Obj::new();
+    for (key, row) in parent_rows.into_iter().flat_map(Obj::iter) {
+        if dlc_app(row, parent) == Some(dlc) {
+            tagged.insert(key.to_string(), row.clone().into_owned());
+        }
+    }
+    let mut own = Obj::new();
+    for (key, row) in pics_depots_value(dlc_vdf)
+        .and_then(Value::as_obj)
+        .into_iter()
+        .flat_map(Obj::iter)
+    {
+        let parent_tag = parent_rows
+            .and_then(|rows| rows.get(key))
+            .and_then(|row| dlc_app(row, parent));
+        if key.parse::<u32>().is_ok() && parent_tag.is_none() {
+            own.insert(key.to_string(), row.clone().into_owned());
+        }
+    }
+    let mut resolved = resolve_with(parent, depots_section(tagged), None, &mut fetch).await?;
+    let own = resolve_with(dlc, depots_section(own), None, fetch).await?;
+    for (key, row) in own.rows.iter() {
+        // Unresolved rows too, else `source_app` falls back to the parent.
+        if let Ok(depot_id) = key.parse() {
+            resolved.sources.insert(depot_id, own.source_app(depot_id));
+        }
+        resolved.rows.insert(key.clone(), row.clone());
+    }
+    Ok(resolved)
+}
+
+fn depots_section(rows: Obj<'static>) -> Vdf<'static> {
+    let mut section = Obj::new();
+    section.insert("depots", Value::Obj(rows));
+    Vdf::new("appinfo", Value::Obj(section))
+}
+
 /// Appinfo of a shared depot's source.
 async fn shared_appinfo(connection: &Connection, source_app: u32) -> Result<Vdf<'static>> {
     let buffer = pics_app_buffer(
@@ -535,27 +602,97 @@ impl SteamClient {
                 "failed requesting appinfo product info for manifests",
             )
             .await?;
-        depots::resolve(
+        self.app_rows(app_id, find_vdf_in_pics(&buffer)?).await
+    }
+
+    /// `app_id`'s depot rows; a DLC's come from its parent.
+    async fn app_rows(&self, app_id: u32, vdf: Vdf<'static>) -> Result<ResolvedDepots> {
+        match self.dlc_parent_in(app_id, &vdf).await {
+            Some(parent) => self.dlc_depots(parent, app_id, &vdf).await,
+            None => depots::resolve(self.require_connection()?, app_id, vdf).await,
+        }
+    }
+
+    /// Appinfo of DLC parent `parent`.
+    async fn parent_appinfo(&self, parent: u32) -> Result<Vdf<'static>> {
+        let buffer = self
+            .pics_buffer(parent, "failed requesting DLC parent appinfo")
+            .await?;
+        find_vdf_in_pics(&buffer)
+            .with_context(|| format!("failed reading appinfo of DLC parent {parent}"))
+    }
+
+    /// Depots DLC `dlc` installs into `parent`.
+    pub(crate) async fn dlc_depots(
+        &self,
+        parent: u32,
+        dlc: u32,
+        dlc_vdf: &Vdf<'_>,
+    ) -> Result<ResolvedDepots> {
+        let parent_vdf = self.parent_appinfo(parent).await?;
+        let mut resolved = resolve_dlc(
             self.require_connection()?,
-            app_id,
-            find_vdf_in_pics(&buffer)?,
+            parent,
+            &parent_vdf,
+            dlc,
+            dlc_vdf,
         )
-        .await
+        .await?;
+        // The base game updates its own depots; a DLC must not rewrite them.
+        if let Some(raw) = self
+            .appmanifest_path(parent)
+            .await
+            .ok()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+        {
+            for depot in super::manifests::installed_base_depots(&raw) {
+                resolved.rows.remove(&depot.to_string());
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// Platforms DLC `dlc` installs as.
+    ///
+    /// The installed base game's build when its depots name one, else every
+    /// platform the DLC's depots list.
+    pub(crate) async fn dlc_platforms(
+        &self,
+        parent: u32,
+        dlc: u32,
+        dlc_vdf: &Vdf<'_>,
+    ) -> Result<Vec<DepotPlatform>> {
+        let parent_vdf = self.parent_appinfo(parent).await?;
+        if let Some(rows) = pics_depots_value(&parent_vdf).and_then(Value::as_obj)
+            && let Ok((installed, _)) = self.local_manifest_info_for_appid(parent).await
+            && let Some(platform) = super::pics::installed_depot_platform(rows, parent, &installed)
+        {
+            return Ok(vec![platform]);
+        }
+        let resolved = resolve_dlc(
+            self.require_connection()?,
+            parent,
+            &parent_vdf,
+            dlc,
+            dlc_vdf,
+        )
+        .await?;
+        Ok(available_platforms(Some(&resolved.rows)))
     }
 
     /// Estimate the download and on-disk size of installing `app_id` on `platform`,
     /// without fetching any manifests. Reads each depot's `manifests.public.size`
     /// (disk) and `manifests.public.download` (compressed) from PICS appinfo and
     /// sums the depots that match the target platform — mirroring the install
-    /// pipeline's [`should_keep_depot`] selection. DLC depots (`dlcappid`) are
-    /// excluded, so this estimates the base game; DLC sizing isn't covered.
+    /// pipeline's [`should_keep_depot`] selection. Depots of other DLC are
+    /// excluded; a DLC's estimate covers the depots it installs.
     pub async fn estimate_install_size(
         &self,
         app_id: u32,
         platform: DepotPlatform,
     ) -> Result<InstallSizeEstimate> {
         let resolved = self.estimate_rows(app_id).await?;
-        Ok(estimate_from_rows(&resolved.rows, platform))
+        Ok(estimate_from_rows(&resolved.rows, app_id, platform))
     }
 
     /// Size estimate plus language choices.
@@ -584,7 +721,7 @@ impl SteamClient {
             cfg_language.as_deref(),
         );
         Ok(InstallPreview {
-            estimate: estimate_from_rows(&resolved.rows, platform),
+            estimate: estimate_from_rows(&resolved.rows, app_id, platform),
             languages: super::language::language_choices(&resolved.rows, app_id, platform),
             default_language: Some(super::language::default_language(
                 &resolved.rows,
@@ -617,7 +754,7 @@ impl SteamClient {
             .await?;
         let vdf = find_vdf_in_pics(&buffer).context("failed to parse product info VDF")?;
         vdf.as_obj().context("root is not an object")?;
-        depots::resolve(self.require_connection()?, app_id, vdf).await
+        self.app_rows(app_id, vdf).await
     }
 
     pub async fn get_depot_key(&self, app_id: u32, depot_id: u32) -> Result<Vec<u8>> {
@@ -640,9 +777,13 @@ impl SteamClient {
 }
 
 /// Sum platform depot sizes from rows.
-pub(crate) fn estimate_from_rows(rows: &Obj<'_>, platform: DepotPlatform) -> InstallSizeEstimate {
+pub(crate) fn estimate_from_rows(
+    rows: &Obj<'_>,
+    app_id: u32,
+    platform: DepotPlatform,
+) -> InstallSizeEstimate {
     let mut est = InstallSizeEstimate::default();
-    for (_depot_id, obj, public) in platform_depot_rows(rows, platform) {
+    for (_depot_id, obj, public) in platform_depot_rows(rows, app_id, platform) {
         let disk = public
             .and_then(|p| p.get("size"))
             .and_then(|v| v.as_str())
