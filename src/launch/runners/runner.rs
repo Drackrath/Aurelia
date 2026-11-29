@@ -20,6 +20,8 @@ pub struct LaunchContext {
     /// Absolute path to the plugin-resolved `umu-run` executable, populated when
     /// `use_umu` is set.
     pub umu_run: Option<std::path::PathBuf>,
+    /// User umu variables; override defaults.
+    pub umu_env: Vec<(String, String)>,
     pub target_architecture: crate::core::models::ExecutableArchitecture,
     pub dll_resolutions: Vec<crate::launch::dll_provider_resolver::DllResolution>,
     /// Auto-resolved per-game fixups (env + DLL overrides) merged into the launch

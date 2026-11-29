@@ -250,6 +250,7 @@ pub(crate) struct PlayRun {
     pub windows: bool,
     pub native_engine: bool,
     pub umu: bool,
+    pub umu_request: aurelia::compat::umu::UmuRequest,
     pub script: Option<PathBuf>,
     pub no_script: bool,
     pub steam: bool,
@@ -395,10 +396,12 @@ pub(crate) async fn cmd_play(
         windows,
         native_engine,
         umu,
+        umu_request,
         script,
         no_script,
         steam,
     } = run;
+    let umu = umu || umu_request.is_set();
     let linux_target = matches!(target.platform, Some(PlatformArg::Linux));
     if linux_target && proton.is_some() {
         bail!("--platform linux runs the native build; it can't be combined with --proton");
@@ -746,6 +749,7 @@ pub(crate) async fn cmd_play(
                 force_windows,
                 force_native_engine: native_engine,
                 force_umu: umu,
+                umu: umu_request,
                 launch_script_override: script,
                 disable_launch_script: no_script,
                 steam_enabled: steam,

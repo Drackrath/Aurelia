@@ -59,6 +59,11 @@ impl Runner for NativeRunner {
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut env = self.build_env(ctx).await?;
 
+        #[cfg(target_os = "linux")]
+        if ctx.use_umu {
+            return umu_native_command(ctx, program, args, cwd, env, install_dir);
+        }
+
         // 32-bit natives need scout runtime libraries.
         #[cfg(target_os = "linux")]
         if needs_scout_libs(&program, install_dir) {
@@ -264,6 +269,46 @@ fn needs_scout_libs(program: &std::path::Path, install_dir: &std::path::Path) ->
         .any(|e| is_elf32(&e.path()))
 }
 
+/// Native game in umu's runtime container.
+#[cfg(target_os = "linux")]
+fn umu_native_command(
+    ctx: &LaunchContext,
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    mut env: HashMap<String, String>,
+    install_dir: &Path,
+) -> std::result::Result<CommandSpec, LaunchError> {
+    let umu_run = ctx.umu_run.clone().ok_or_else(|| {
+        LaunchError::new(
+            LaunchErrorKind::Runner,
+            "umu is active but no `umu-run` path was resolved",
+        )
+    })?;
+    let runtime = crate::compat::umu::native_runtime(needs_scout_libs(&program, install_dir));
+    env.insert("GAMEID".to_string(), ctx.app.app_id.to_string());
+    env.insert("PROTONPATH".to_string(), runtime.to_string());
+    // Container mounts the game dir.
+    env.insert(
+        "STEAM_COMPAT_INSTALL_PATH".to_string(),
+        install_dir.to_string_lossy().into_owned(),
+    );
+    crate::compat::umu::apply_env(&mut env, &ctx.umu_env);
+    tracing::info!(
+        runtime = env.get("PROTONPATH").map(String::as_str).unwrap_or(runtime),
+        "native game: running through umu-launcher"
+    );
+    let mut wrapped = Vec::with_capacity(args.len() + 1);
+    wrapped.push(program.to_string_lossy().into_owned());
+    wrapped.extend(args);
+    Ok(CommandSpec {
+        program: umu_run,
+        args: wrapped,
+        cwd: Some(cwd),
+        env,
+    })
+}
+
 /// The scout runtime's library search path, when installed.
 #[cfg(target_os = "linux")]
 fn scout_library_path() -> Option<String> {
@@ -315,7 +360,7 @@ fn wants_luxtorpeda(ctx: &PipelineContext) -> bool {
 /// Whether this launch should be wrapped through the umu-launcher plugin: either a
 /// one-off `--umu` override, or the game is pinned to it while the feature is enabled.
 fn wants_umu(ctx: &PipelineContext) -> bool {
-    if ctx.force_umu {
+    if ctx.force_umu || ctx.umu_request.is_set() {
         return true;
     }
     let Some(config) = &ctx.launcher_config else {
@@ -352,24 +397,27 @@ impl PipelineStage for ResolveComponentsStage {
             // but resolve the `umu-run` entry point (downloading on first use) so the
             // runner spawns the game through umu. A one-off `--umu` on a non-Linux host
             // is a hard error, matching the `--native-engine` guard.
-            if ctx.force_umu && !cfg!(target_os = "linux") {
+            if (ctx.force_umu || ctx.umu_request.is_set()) && !cfg!(target_os = "linux") {
                 return Err(LaunchError::new(
                     LaunchErrorKind::Validation,
                     "umu-launcher (`--umu`) is only available on Linux",
                 ));
             }
             if cfg!(target_os = "linux") && wants_umu(ctx) {
-                let custom = ctx
-                    .launcher_config
-                    .as_ref()
-                    .and_then(|c| c.umu_path.clone());
-                let custom_path = custom.as_deref().map(std::path::Path::new);
+                // `--umu-run` beats the configured path.
+                let custom = ctx.umu_request.run.clone().or_else(|| {
+                    ctx.launcher_config
+                        .as_ref()
+                        .and_then(|c| c.umu_path.clone())
+                        .map(PathBuf::from)
+                });
+                let custom_path = custom.as_deref();
                 let umu_run = crate::compat::umu::ensure_installed(custom_path)
                     .await
                     .map_err(|e| {
                         LaunchError::new(
                             LaunchErrorKind::Runner,
-                            format!("failed to resolve the umu-launcher plugin: {e:#}"),
+                            format!("failed to resolve umu-launcher: {e:#}"),
                         )
                         .with_source(e)
                     })?;

@@ -244,6 +244,23 @@ pub(crate) enum Command {
         /// Combine with `--proton` to pick the Proton build umu runs.
         #[arg(short = 'u', long, conflicts_with_all = ["windows", "native_engine"])]
         umu: bool,
+        /// Run this launch through an existing umu-launcher, such as Heroic's
+        /// (`~/.config/heroic/tools/runtimes/umu/umu_run.py`): the executable, under
+        /// any name, or a directory holding `umu-run`. Implies `--umu`; the plugin
+        /// doesn't need to be enabled and nothing is downloaded.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["windows", "native_engine"])]
+        umu_run: Option<PathBuf>,
+        /// Pass a variable to umu-launcher, for example `PROTONPATH=umu-scout`.
+        /// Repeatable; overrides Aurelia's own `GAMEID` and `PROTONPATH`. Native Linux
+        /// games run in a Steam Linux Runtime container through umu, by default
+        /// `umu-scout` for 32-bit games and `umu-sniper` otherwise. Implies `--umu`.
+        #[arg(
+            long,
+            value_name = "KEY=VALUE",
+            value_parser = aurelia::compat::umu::parse_env,
+            conflicts_with_all = ["windows", "native_engine"]
+        )]
+        umu_env: Vec<(String, String)>,
         /// Wrap this launch with a specific launch script, overriding the per-game
         /// config and the auto-detected `<script_dir>/<app_id>.sh`. The script runs
         /// with the resolved launch command as its arguments. See `aurelia scripts`.

@@ -281,10 +281,14 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
     };
     match command {
         Command::Play {
-            proton: p, script, ..
+            proton: p,
+            script,
+            umu_run,
+            ..
         } => {
             proton(p);
             opt_path(script);
+            opt_path(umu_run);
         }
         Command::Image { output, .. }
         | Command::Depots(DepotsArgs {
@@ -455,6 +459,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             windows,
             native_engine,
             umu,
+            umu_run,
+            umu_env,
             script,
             no_script,
             steam,
@@ -479,6 +485,10 @@ async fn run(mut cli: Cli) -> Result<()> {
                 windows,
                 native_engine,
                 umu,
+                umu_request: aurelia::compat::umu::UmuRequest {
+                    run: umu_run,
+                    env: umu_env,
+                },
                 script,
                 no_script,
                 steam,

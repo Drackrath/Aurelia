@@ -450,6 +450,10 @@ aurelia umu path ~/umu                # use an existing install instead (skips t
 aurelia umu status                    # show enabled state + installed version
 aurelia config game 1245620 --umu     # route one game through umu (Proton via umu-run)
 aurelia play 1245620 --umu            # one-off launch via umu
+aurelia play 70 --umu-run ~/.config/heroic/tools/runtimes/umu/umu_run.py
+                                      # use another launcher's umu (no plugin, no download)
+aurelia play 70 --umu-env PROTONPATH=umu-steamrt4
+                                      # pass umu variables; native games run in that runtime
 aurelia umu uninstall                 # remove the downloaded payload
 
 # Luxtorpeda native-engine plugin (Linux only, optional)
@@ -488,6 +492,13 @@ aurelia scripts remove 2270           # delete the dir-based script
 > Aurelia downloads it on the fly into `~/.config/Aurelia/plugins/umu` only when you enable the
 > feature and opt a game in, so the binary stays lean. Linux only. It **wraps Proton** rather
 > than replacing it, so `--umu` combines with `--proton` to pick the Proton build it runs.
+> Without a configured path or managed copy, a `umu-run` on `PATH` is used before anything
+> is downloaded. `play --umu-run <PATH>` uses an existing umu for one launch, such as
+> Heroic's, without enabling the plugin. `play --umu-env KEY=VALUE` passes variables to it
+> and overrides Aurelia's `GAMEID` and `PROTONPATH`. Native Linux games launched through umu
+> run in a Steam Linux Runtime container: `umu-scout` for 32-bit games, `umu-sniper`
+> otherwise, or the runtime named by `--umu-env PROTONPATH=umu-soldier|umu-steamrt4|…`.
+> umu releases older than 1.3 only know Proton and reject these runtime names.
 
 <!-- -->
 

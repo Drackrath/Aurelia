@@ -40,6 +40,7 @@ fn mock_context() -> LaunchContext {
         steam_enabled: false,
         use_umu: false,
         umu_run: None,
+        umu_env: Vec::new(),
         target_architecture: crate::core::models::ExecutableArchitecture::X86_64,
         dll_resolutions: Vec::new(),
         game_fixups: Default::default(),
@@ -129,6 +130,7 @@ async fn test_wine_tkg_runner_graphics_policy_autodetect() {
         steam_enabled: false,
         use_umu: false,
         umu_run: None,
+        umu_env: Vec::new(),
         target_architecture: crate::core::models::ExecutableArchitecture::X86_64,
         dll_resolutions: Vec::new(),
         game_fixups: Default::default(),
@@ -364,4 +366,19 @@ async fn test_wine_tkg_runner_stubs() {
     // build_env should succeed without real filesystem
     let env = runner.build_env(&ctx).await.unwrap();
     assert_eq!(env.get("SteamAppId").unwrap(), "123");
+}
+
+#[tokio::test]
+async fn umu_user_env_overrides_protonpath() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ctx = mock_context();
+    ctx.app.install_path = Some(tmp.path().to_string_lossy().into_owned());
+    ctx.use_umu = true;
+    ctx.umu_run = Some(PathBuf::from("/usr/bin/umu-run"));
+    ctx.umu_env = vec![("PROTONPATH".to_string(), "GE-Proton".to_string())];
+
+    let spec = WineTkgRunner.build_command(&ctx).await.unwrap();
+
+    assert_eq!(spec.env["PROTONPATH"], "GE-Proton");
+    assert!(spec.env.contains_key("GAMEID"));
 }

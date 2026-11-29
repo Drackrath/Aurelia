@@ -37,6 +37,7 @@ fn mac_launch(install: &Path, executable: &str) -> LaunchContext {
         steam_enabled: false,
         use_umu: false,
         umu_run: None,
+        umu_env: Vec::new(),
         target_architecture: Default::default(),
         dll_resolutions: Vec::new(),
         game_fixups: Default::default(),

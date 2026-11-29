@@ -50,6 +50,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "result.schema",
     // `config game --platform` is enforced.
     "play.pinned_platform",
+    // `play --umu-run` and `--umu-env`.
+    "play.umu_external",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

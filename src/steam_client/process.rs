@@ -675,6 +675,7 @@ NoSavePersonalInfo=1
         let super::LaunchFlags {
             force_native_engine,
             force_umu,
+            umu,
             launch_script_override,
             disable_launch_script,
             steam_enabled,
@@ -692,6 +693,7 @@ NoSavePersonalInfo=1
         ctx.proton_path = proton_path.map(|s| s.to_string());
         ctx.force_native_engine = force_native_engine;
         ctx.force_umu = force_umu;
+        ctx.umu_request = umu;
         ctx.launch_script_override = launch_script_override;
         ctx.disable_launch_script = disable_launch_script;
         ctx.steam_enabled = steam_enabled;

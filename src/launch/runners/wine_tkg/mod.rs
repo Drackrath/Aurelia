@@ -209,6 +209,7 @@ impl Runner for WineTkgRunner {
                 "PROTONPATH".to_string(),
                 proton_root.to_string_lossy().to_string(),
             );
+            crate::compat::umu::apply_env(&mut spec.env, &ctx.umu_env);
         }
 
         Ok(spec)
