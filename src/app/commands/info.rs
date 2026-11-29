@@ -114,6 +114,7 @@ pub(crate) struct ExtendedInfo {
     pub metacritic: Option<i64>,
     pub metacritic_url: Option<String>,
     pub website: Option<String>,
+    pub drm_notice: Option<String>,
     pub requirements_minimum: Vec<String>,
     pub requirements_recommended: Vec<String>,
 }
@@ -248,6 +249,7 @@ pub(crate) async fn cmd_info(
             if let Some(http) = &http {
                 match aurelia::web::store::fetch_requirements(http, id, &lang, &country).await {
                     Ok(Some(req)) => {
+                        ext.drm_notice = req.drm_notice;
                         ext.requirements_minimum = req.minimum;
                         ext.requirements_recommended = req.recommended;
                     }
@@ -356,6 +358,7 @@ pub(crate) fn info_json_value(
             "metacritic": web.metacritic,
             "metacritic_url": web.metacritic_url,
             "website": web.website,
+            "drm_notice": web.drm_notice,
             "requirements": {
                 "minimum": web.requirements_minimum,
                 "recommended": web.requirements_recommended,
@@ -476,6 +479,9 @@ pub(crate) fn print_info_human(
         }
         if !web.categories.is_empty() {
             cli_println!("Categories: {}", web.categories.join(", "));
+        }
+        if let Some(notice) = &web.drm_notice {
+            cli_println!("DRM       : {notice}");
         }
         if !web.requirements_minimum.is_empty() {
             cli_println!("\nMinimum requirements:");

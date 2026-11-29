@@ -8,11 +8,12 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Minimum / recommended requirement lines.
+/// Minimum / recommended requirement lines and the store DRM notice.
 #[derive(Debug, Clone, Default)]
 pub struct Requirements {
     pub minimum: Vec<String>,
     pub recommended: Vec<String>,
+    pub drm_notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +31,8 @@ struct RawRequirements {
     linux_requirements: serde_json::Value,
     #[serde(default)]
     mac_requirements: serde_json::Value,
+    #[serde(default)]
+    drm_notice: Option<String>,
 }
 
 /// Fetch requirements (`filters=` is ignored for these keys).
@@ -74,9 +77,16 @@ pub async fn fetch_requirements(
             .map(requirements_lines)
             .unwrap_or_default()
     };
+    let drm_notice = data
+        .drm_notice
+        .as_deref()
+        .map(strip_html)
+        .filter(|notice| !notice.is_empty());
+
     Ok(Some(Requirements {
         minimum: lines("minimum"),
         recommended: lines("recommended"),
+        drm_notice,
     }))
 }
 
