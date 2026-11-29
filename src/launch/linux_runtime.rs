@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use steam_vdf_parser::Value;
@@ -92,6 +93,30 @@ impl Runtime {
         }
     }
 }
+
+/// Runtime progress for the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeEvent {
+    /// Download of a missing runtime began.
+    Installing(Runtime),
+    /// Download progress in bytes.
+    Progress {
+        runtime: Runtime,
+        done: u64,
+        total: u64,
+    },
+    Installed(Runtime),
+    /// Download failed; launch continues.
+    InstallFailed {
+        runtime: Runtime,
+        error: String,
+    },
+    /// The game runs in it.
+    Applied(Runtime),
+}
+
+/// Receives [`RuntimeEvent`]s.
+pub type RuntimeEventFn = Arc<dyn Fn(RuntimeEvent) + Send + Sync>;
 
 /// What a Steam tool name selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

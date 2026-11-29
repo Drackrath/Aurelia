@@ -19,6 +19,7 @@ pub(crate) const EVENTS: &[&str] = &[
     "error",
     "game_invite",
     "guard_required",
+    "linux_runtime",
     "message",
     "not_found",
     "openid_challenge",

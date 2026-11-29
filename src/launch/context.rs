@@ -106,6 +106,8 @@ pub struct PipelineContext {
     pub skip_shaders: bool,
     /// Shader replay progress for the caller.
     pub on_shader_event: Option<crate::launch::shaders::ShaderProgressFn>,
+    /// Runtime events for the caller.
+    pub on_runtime_event: Option<crate::launch::linux_runtime::RuntimeEventFn>,
 
     pub resolved_install_dir: Option<std::path::PathBuf>,
     pub resolved_executable_path: Option<std::path::PathBuf>,
@@ -227,6 +229,7 @@ impl PipelineContext {
             steam_enabled: false,
             skip_shaders: false,
             on_shader_event: None,
+            on_runtime_event: None,
             resolved_install_dir: None,
             resolved_executable_path: None,
             executable_exists: false,

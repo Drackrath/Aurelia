@@ -680,6 +680,7 @@ NoSavePersonalInfo=1
             disable_launch_script,
             steam_enabled,
             shaders,
+            on_runtime,
             ..
         } = flags;
         use crate::launch::{context::PipelineContext, pipeline::LaunchPipeline};
@@ -699,6 +700,7 @@ NoSavePersonalInfo=1
         ctx.steam_enabled = steam_enabled;
         ctx.skip_shaders = shaders.skip;
         ctx.on_shader_event = shaders.on_event;
+        ctx.on_runtime_event = on_runtime;
 
         if let Ok(config_dir) = crate::core::config::config_dir() {
             let session = LaunchSession::new(&config_dir.join("logs"));

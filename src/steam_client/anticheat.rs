@@ -50,11 +50,16 @@ impl SteamClient {
     }
 
     async fn install_anticheat_runtime(&self, kind: AntiCheat) -> Result<()> {
-        self.install_tool_app(kind.runtime_app_id()).await
+        self.install_tool_app(kind.runtime_app_id(), &mut |_| {})
+            .await
     }
 
     /// Install a Steam tool app.
-    pub(crate) async fn install_tool_app(&self, app_id: u32) -> Result<()> {
+    pub(crate) async fn install_tool_app(
+        &self,
+        app_id: u32,
+        on_progress: &mut (dyn FnMut(&DownloadProgress) + Send),
+    ) -> Result<()> {
         let state = Arc::new(std::sync::RwLock::new(
             crate::core::models::DownloadState::default(),
         ));
@@ -67,6 +72,7 @@ impl SteamClient {
             )
             .await?;
         while let Some(progress) = rx.recv().await {
+            on_progress(&progress);
             match progress.state {
                 DownloadProgressState::Completed => return Ok(()),
                 DownloadProgressState::Failed => bail!("{}", progress.current_file),

@@ -441,25 +441,52 @@ pub(crate) async fn cmd_config_anticheat_auto_install(
     Ok(())
 }
 
-/// Effective runtime for `config game`.
-async fn linux_runtime_label(cfg: &aurelia::core::config::LauncherConfig, app_id: u32) -> String {
+/// Native runtime `play` would use.
+async fn native_runtime_pick(
+    cfg: &aurelia::core::config::LauncherConfig,
+    app_id: u32,
+) -> aurelia::launch::linux_runtime::Pick {
     use aurelia::launch::linux_runtime::{self, Pick};
     let choice = cfg
         .game_configs
         .get(&app_id)
         .map(|g| g.linux_runtime)
         .unwrap_or_default();
-    let describe = |pick: Pick| match pick {
+    match choice.pick() {
+        Some(pick) => pick,
+        None if !cfg.linux_runtime => Pick::Host,
+        None => linux_runtime::load_steam_native_pick(app_id).await,
+    }
+}
+
+/// JSON name of a pick.
+fn pick_name(pick: aurelia::launch::linux_runtime::Pick) -> &'static str {
+    match pick {
+        aurelia::launch::linux_runtime::Pick::Container(runtime) => runtime.name(),
+        aurelia::launch::linux_runtime::Pick::Host => "none",
+    }
+}
+
+/// Effective runtime for `config game`.
+fn linux_runtime_label(
+    cfg: &aurelia::core::config::LauncherConfig,
+    app_id: u32,
+    pick: aurelia::launch::linux_runtime::Pick,
+) -> String {
+    use aurelia::launch::linux_runtime::{Pick, RuntimeChoice};
+    let choice = cfg
+        .game_configs
+        .get(&app_id)
+        .map(|g| g.linux_runtime)
+        .unwrap_or_default();
+    let name = match pick {
         Pick::Container(runtime) => runtime.display_name().to_string(),
         Pick::Host => "host, no container".to_string(),
     };
-    match choice.pick() {
-        Some(pick) => describe(pick),
-        None if !cfg.linux_runtime => "auto (off, from global)".to_string(),
-        None => {
-            let steam = describe(linux_runtime::load_steam_native_pick(app_id).await);
-            format!("auto (native: {steam}; Proton: its own)")
-        }
+    match choice {
+        RuntimeChoice::Auto if !cfg.linux_runtime => "auto (off, from global)".to_string(),
+        RuntimeChoice::Auto => format!("auto (native: {name}; Proton: its own)"),
+        _ => name,
     }
 }
 
@@ -958,6 +985,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         None => format!("auto ({}, from global)", on_off(cloud_sync_effective)),
     };
     let wine_prefix = aurelia::core::paths::proton_compat_prefix(&cfg, app_id, None);
+    let runtime_pick = native_runtime_pick(&cfg, app_id).await;
     let prefix_mode_label = match ua.steam_prefix_mode {
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
@@ -978,6 +1006,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "prefix_dir": entry.prefix_dir,
             "wine_prefix": wine_prefix,
             "linux_runtime": entry.linux_runtime,
+            "linux_runtime_effective": pick_name(runtime_pick),
         }));
     } else {
         cli_println!("App {app_id}:");
@@ -1010,7 +1039,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         cli_println!("  Cloud sync   : {cloud_sync_label}");
         cli_println!(
             "  Linux runtime: {}",
-            linux_runtime_label(&cfg, app_id).await
+            linux_runtime_label(&cfg, app_id, runtime_pick)
         );
         cli_println!(
             "  Wine prefix  : {}{}",

@@ -97,8 +97,20 @@ async fn apply_wraps_resolved_native_command() {
         args: vec!["-steam".to_string()],
         ..Default::default()
     });
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    ctx.on_runtime_event = Some(std::sync::Arc::new(move |event| {
+        sink.lock().unwrap().push(event);
+    }));
 
     ApplyLinuxRuntimeStage.execute(&mut ctx).await.unwrap();
+
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![linux_runtime::RuntimeEvent::Applied(Runtime::Sniper)]
+        );
+    }
 
     let spec = ctx.command_spec.unwrap();
     if cfg!(target_os = "linux") {

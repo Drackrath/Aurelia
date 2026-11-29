@@ -20,6 +20,8 @@ pub struct LaunchFlags {
     pub steam_enabled: bool,
     pub prefer_native_target: bool,
     pub shaders: crate::launch::shaders::ShaderLaunch,
+    /// Runtime install and use.
+    pub on_runtime: Option<crate::launch::linux_runtime::RuntimeEventFn>,
 }
 
 /// Pick the launch entry to run.
@@ -402,6 +404,7 @@ impl SteamClient {
             steam_enabled,
             prefer_native_target,
             shaders,
+            on_runtime,
         } = flags;
         let steam_enabled = steam_enabled || forced_steam_reason(app).is_some();
 
@@ -527,7 +530,8 @@ impl SteamClient {
                     || game_runner != crate::core::config::GameRunner::Auto,
             };
             if let Some(runtime) = super::linux_runtime::needed_runtime(&need).await {
-                self.ensure_linux_runtime(runtime).await;
+                self.ensure_linux_runtime(runtime, on_runtime.as_ref())
+                    .await;
             }
         }
 
@@ -636,6 +640,7 @@ impl SteamClient {
                     steam_enabled,
                     prefer_native_target,
                     shaders,
+                    on_runtime,
                 },
             )
             .await?

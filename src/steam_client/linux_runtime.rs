@@ -1,6 +1,6 @@
 //! Steam Linux Runtime install before launch.
 use super::*;
-use crate::launch::linux_runtime::{self, Pick, Runtime, RuntimeChoice};
+use crate::launch::linux_runtime::{self, Pick, Runtime, RuntimeChoice, RuntimeEvent};
 
 /// Cap on a pre-launch install.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
@@ -66,7 +66,16 @@ pub(crate) async fn needed_runtime(need: &RuntimeNeed<'_>) -> Option<Runtime> {
 
 impl SteamClient {
     /// Install a missing runtime; best-effort.
-    pub(crate) async fn ensure_linux_runtime(&self, runtime: Runtime) {
+    pub(crate) async fn ensure_linux_runtime(
+        &self,
+        runtime: Runtime,
+        report: Option<&linux_runtime::RuntimeEventFn>,
+    ) {
+        let emit = |event| {
+            if let Some(report) = report {
+                report(event);
+            }
+        };
         let libraries = crate::library::all_library_roots().await;
         for &needed in runtime.requires() {
             if linux_runtime::locate(needed, &libraries).is_some() {
@@ -84,11 +93,32 @@ impl SteamClient {
                 needed.display_name(),
                 needed.app_id()
             );
-            let install =
-                tokio::time::timeout(INSTALL_TIMEOUT, self.install_tool_app(needed.app_id()));
+            emit(RuntimeEvent::Installing(needed));
+            let mut progress = |p: &DownloadProgress| {
+                if p.total_bytes > 0 {
+                    emit(RuntimeEvent::Progress {
+                        runtime: needed,
+                        done: p.bytes_downloaded,
+                        total: p.total_bytes,
+                    });
+                }
+            };
+            let install = tokio::time::timeout(
+                INSTALL_TIMEOUT,
+                self.install_tool_app(needed.app_id(), &mut progress),
+            );
             match install.await.unwrap_or_else(|_| Err(anyhow!("timed out"))) {
-                Ok(()) => tracing::info!("Installed {}", needed.display_name()),
-                Err(e) => tracing::warn!("Could not install {}: {e:#}", needed.display_name()),
+                Ok(()) => {
+                    tracing::info!("Installed {}", needed.display_name());
+                    emit(RuntimeEvent::Installed(needed));
+                }
+                Err(e) => {
+                    tracing::warn!("Could not install {}: {e:#}", needed.display_name());
+                    emit(RuntimeEvent::InstallFailed {
+                        runtime: needed,
+                        error: format!("{e:#}"),
+                    });
+                }
             }
         }
     }

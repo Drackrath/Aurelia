@@ -176,6 +176,9 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         linux_runtime::wrap(spec, &located, &env);
 
         tracing::info!("Running in {}", located.runtime.display_name());
+        if let Some(report) = &ctx.on_runtime_event {
+            report(linux_runtime::RuntimeEvent::Applied(located.runtime));
+        }
         let metadata = HashMap::from([
             ("runtime".to_string(), located.runtime.name().to_string()),
             (
