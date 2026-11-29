@@ -19,6 +19,7 @@ pub(crate) const EVENTS: &[&str] = &[
     "error",
     "game_invite",
     "guard_required",
+    "linux_runtime",
     "message",
     "not_found",
     "openid_challenge",
@@ -50,6 +51,10 @@ pub(crate) const FEATURES: &[&str] = &[
     "result.schema",
     // `config game --platform` is enforced.
     "play.pinned_platform",
+    // `play --umu-run` and `--umu-env`.
+    "play.umu_external",
+    // Steam Linux Runtime containers.
+    "play.linux_runtime",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

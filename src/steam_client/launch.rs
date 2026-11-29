@@ -13,11 +13,15 @@ pub struct LaunchFlags {
     pub force_windows: bool,
     pub force_native_engine: bool,
     pub force_umu: bool,
+    /// External umu and its variables.
+    pub umu: crate::compat::umu::UmuRequest,
     pub launch_script_override: Option<PathBuf>,
     pub disable_launch_script: bool,
     pub steam_enabled: bool,
     pub prefer_native_target: bool,
     pub shaders: crate::launch::shaders::ShaderLaunch,
+    /// Runtime install and use.
+    pub on_runtime: Option<crate::launch::linux_runtime::RuntimeEventFn>,
 }
 
 /// Pick the launch entry to run.
@@ -394,11 +398,13 @@ impl SteamClient {
             force_windows,
             force_native_engine,
             force_umu,
+            umu,
             launch_script_override,
             disable_launch_script,
             steam_enabled,
             prefer_native_target,
             shaders,
+            on_runtime,
         } = flags;
         let steam_enabled = steam_enabled || forced_steam_reason(app).is_some();
 
@@ -505,6 +511,30 @@ impl SteamClient {
             self.ensure_anticheat_runtimes(app).await;
         }
 
+        if launcher_config.linux_runtime_auto_install && !native_windows {
+            let game_runner = launcher_config
+                .game_configs
+                .get(&app.app_id)
+                .map(|g| g.runner)
+                .unwrap_or_default();
+            let need = super::linux_runtime::RuntimeNeed {
+                app,
+                target: launch_info.target,
+                proton: chosen_proton_path,
+                config: &launcher_config,
+                user_config,
+                steam_enabled,
+                own_container: force_umu
+                    || umu.is_set()
+                    || force_native_engine
+                    || game_runner != crate::core::config::GameRunner::Auto,
+            };
+            if let Some(runtime) = super::linux_runtime::needed_runtime(&need).await {
+                self.ensure_linux_runtime(runtime, on_runtime.as_ref())
+                    .await;
+            }
+        }
+
         let cloud_enabled = launcher_config.cloud_sync_enabled(app.app_id) && !self.is_offline();
         let mut cloud_client = None;
         let mut cloud_resolver = None;
@@ -604,11 +634,13 @@ impl SteamClient {
                     force_windows,
                     force_native_engine,
                     force_umu,
+                    umu,
                     launch_script_override,
                     disable_launch_script,
                     steam_enabled,
                     prefer_native_target,
                     shaders,
+                    on_runtime,
                 },
             )
             .await?

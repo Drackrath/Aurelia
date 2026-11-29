@@ -5,6 +5,7 @@ pub mod error;
 pub mod fixups;
 pub mod game_process;
 pub mod launch_script;
+pub mod linux_runtime;
 pub mod pipeline;
 pub mod runners;
 pub mod shaders;

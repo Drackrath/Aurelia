@@ -31,6 +31,60 @@ pub(crate) struct PlayWait {
 const DEFAULT_LAUNCH_TIMEOUT_SECS: u64 = 300;
 
 /// Prints shader replay progress.
+/// Report Steam Linux Runtime events.
+fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventFn {
+    use aurelia::launch::linux_runtime::RuntimeEvent;
+    // Four updates a second at most.
+    let last = std::sync::Mutex::new(None::<std::time::Instant>);
+    Arc::new(move |event: RuntimeEvent| {
+        if let RuntimeEvent::Progress { .. } = event {
+            let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+            let now = std::time::Instant::now();
+            if last.is_some_and(|t| now.duration_since(t).as_millis() < 250) {
+                return;
+            }
+            *last = Some(now);
+        }
+        let (state, runtime) = match &event {
+            RuntimeEvent::Installing(r) => ("installing", *r),
+            RuntimeEvent::Progress { runtime, .. } => ("progress", *runtime),
+            RuntimeEvent::Installed(r) => ("installed", *r),
+            RuntimeEvent::InstallFailed { runtime, .. } => ("install_failed", *runtime),
+            RuntimeEvent::Applied(r) => ("applied", *r),
+        };
+        if json {
+            let mut value = serde_json::json!({
+                "event": "linux_runtime",
+                "state": state,
+                "runtime": runtime.name(),
+                "name": runtime.display_name(),
+                "runtime_app_id": runtime.app_id(),
+            });
+            match &event {
+                RuntimeEvent::Progress { done, total, .. } => {
+                    value["bytes_downloaded"] = (*done).into();
+                    value["total_bytes"] = (*total).into();
+                    value["percent"] = percent_of(*done, *total).into();
+                }
+                RuntimeEvent::InstallFailed { error, .. } => value["error"] = error.clone().into(),
+                _ => {}
+            }
+            eprint_json_line(&value);
+            return;
+        }
+        let name = runtime.display_name();
+        match event {
+            RuntimeEvent::Installing(_) => cli_eprintln!("Installing {name} ..."),
+            RuntimeEvent::Progress { .. } => {}
+            RuntimeEvent::Installed(_) => cli_eprintln!("Installed {name}"),
+            RuntimeEvent::InstallFailed { error, .. } => {
+                cli_eprintln!("Could not install {name}: {error}")
+            }
+            RuntimeEvent::Applied(_) => cli_eprintln!("Running in {name}"),
+        }
+    })
+}
+
 fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::ShaderProgressFn {
     use aurelia::launch::shaders::ShaderEvent;
     // Four updates a second at most.
@@ -250,6 +304,7 @@ pub(crate) struct PlayRun {
     pub windows: bool,
     pub native_engine: bool,
     pub umu: bool,
+    pub umu_request: aurelia::compat::umu::UmuRequest,
     pub script: Option<PathBuf>,
     pub no_script: bool,
     pub steam: bool,
@@ -395,10 +450,12 @@ pub(crate) async fn cmd_play(
         windows,
         native_engine,
         umu,
+        umu_request,
         script,
         no_script,
         steam,
     } = run;
+    let umu = umu || umu_request.is_set();
     let linux_target = matches!(target.platform, Some(PlatformArg::Linux));
     if linux_target && proton.is_some() {
         bail!("--platform linux runs the native build; it can't be combined with --proton");
@@ -746,6 +803,7 @@ pub(crate) async fn cmd_play(
                 force_windows,
                 force_native_engine: native_engine,
                 force_umu: umu,
+                umu: umu_request,
                 launch_script_override: script,
                 disable_launch_script: no_script,
                 steam_enabled: steam,
@@ -754,6 +812,7 @@ pub(crate) async fn cmd_play(
                     skip: wait.skip_shaders,
                     on_event: Some(shader_reporter(json, true)),
                 },
+                on_runtime: Some(runtime_reporter(json)),
             },
         )
         .await

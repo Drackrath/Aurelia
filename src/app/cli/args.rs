@@ -125,6 +125,37 @@ impl From<InstallResumeArg> for aurelia::library::backlog::InstallResume {
     }
 }
 
+/// `--linux-runtime`: per-game Steam Linux Runtime.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum LinuxRuntimeArg {
+    /// What Steam would use (default).
+    Auto,
+    /// No container; run on the host.
+    None,
+    /// Steam Linux Runtime 1.0 (scout).
+    Scout,
+    /// Steam Linux Runtime 2.0 (soldier).
+    Soldier,
+    /// Steam Linux Runtime 3.0 (sniper).
+    Sniper,
+    /// Steam Linux Runtime 4.0.
+    Steamrt4,
+}
+
+impl From<LinuxRuntimeArg> for aurelia::launch::linux_runtime::RuntimeChoice {
+    fn from(value: LinuxRuntimeArg) -> Self {
+        use aurelia::launch::linux_runtime::RuntimeChoice;
+        match value {
+            LinuxRuntimeArg::Auto => RuntimeChoice::Auto,
+            LinuxRuntimeArg::None => RuntimeChoice::None,
+            LinuxRuntimeArg::Scout => RuntimeChoice::Scout,
+            LinuxRuntimeArg::Soldier => RuntimeChoice::Soldier,
+            LinuxRuntimeArg::Sniper => RuntimeChoice::Sniper,
+            LinuxRuntimeArg::Steamrt4 => RuntimeChoice::Steamrt4,
+        }
+    }
+}
+
 /// `--steam-runtime auto|on|off`: per-game policy for the self-contained Windows Steam
 /// runtime (background master Steam in Wine).
 #[derive(Clone, Copy, ValueEnum)]

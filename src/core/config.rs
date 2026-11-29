@@ -59,9 +59,17 @@ pub struct GameConfig {
     /// Custom compatdata folder; prefix is `<dir>/pfx`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_dir: Option<PathBuf>,
+    /// Steam Linux Runtime for this game.
+    #[serde(default, skip_serializing_if = "is_auto_runtime")]
+    pub linux_runtime: crate::launch::linux_runtime::RuntimeChoice,
     /// Unknown keys, kept on save.
     #[serde(flatten)]
     pub extra: ExtraKeys,
+}
+
+/// Skip serializing the default choice.
+fn is_auto_runtime(choice: &crate::launch::linux_runtime::RuntimeChoice) -> bool {
+    *choice == crate::launch::linux_runtime::RuntimeChoice::Auto
 }
 
 /// Per-game launch backend selection.
@@ -197,6 +205,12 @@ pub struct LauncherConfig {
     /// Auto-install Proton anti-cheat runtimes.
     #[serde(default = "crate::core::models::default_true")]
     pub anticheat_auto_install: bool,
+    /// Run games in Steam Linux Runtimes.
+    #[serde(default = "crate::core::models::default_true")]
+    pub linux_runtime: bool,
+    /// Auto-install missing Steam Linux Runtimes.
+    #[serde(default = "crate::core::models::default_true")]
+    pub linux_runtime_auto_install: bool,
     /// Opt-in gate for experimental features. Off by default. Currently gates the
     /// browser/OpenID identity check (`login --openid`) and web-token auth
     /// (`login --web-token`), which prove identity / enable web-surface commands
@@ -311,6 +325,8 @@ impl Default for LauncherConfig {
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
             hide_uninstalled_launch_options: true,
             anticheat_auto_install: true,
+            linux_runtime: true,
+            linux_runtime_auto_install: true,
             experimental: false,
             encrypt_session: false,
             persona_wait_secs: DEFAULT_PERSONA_WAIT_SECS,

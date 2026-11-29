@@ -42,31 +42,66 @@ pub fn entry_point(root: &Path) -> PathBuf {
     root.join(ENTRY_NAME)
 }
 
-/// Return the install in use, if any. A configured `custom` path (an externally-managed
-/// umu) takes precedence over Aurelia's managed plugin directory. A custom path may point
-/// at a directory containing `umu-run` **or** directly at a `umu-run` binary.
+/// Install in use: custom, managed, PATH.
 pub fn installed(custom: Option<&Path>) -> Option<InstalledPlugin> {
     if let Some(custom) = custom {
-        // A custom path may be the umu-run binary itself, or a directory holding it.
-        if custom.is_file() && custom.file_name().and_then(|n| n.to_str()) == Some(ENTRY_NAME) {
-            let root = custom
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| custom.to_path_buf());
-            return Some(InstalledPlugin {
-                version: "custom".to_string(),
-                entry: custom.to_path_buf(),
-                root,
-            });
-        }
-        let root = find_entry_root(custom)?;
+        return external(custom);
+    }
+    plugin::managed_install(&SPEC).or_else(system)
+}
+
+/// An externally-managed install at `path`.
+fn external(path: &Path) -> Option<InstalledPlugin> {
+    if path.is_file() {
+        let root = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| path.to_path_buf());
         return Some(InstalledPlugin {
             version: "custom".to_string(),
-            entry: entry_point(&root),
+            entry: path.to_path_buf(),
             root,
         });
     }
-    plugin::managed_install(&SPEC)
+    let root = find_entry_root(path)?;
+    Some(InstalledPlugin {
+        version: "custom".to_string(),
+        entry: entry_point(&root),
+        root,
+    })
+}
+
+/// The first `umu-run` on `PATH`.
+fn system() -> Option<InstalledPlugin> {
+    let path = std::env::var_os("PATH")?;
+    find_on_path(&path)
+}
+
+/// Search `path` like a shell would.
+fn find_on_path(path: &std::ffi::OsStr) -> Option<InstalledPlugin> {
+    std::env::split_paths(path)
+        // Relative entries depend on cwd.
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(ENTRY_NAME))
+        .find(|bin| is_executable(bin))
+        .map(|entry| InstalledPlugin {
+            version: "system".to_string(),
+            root: entry.parent().map(Path::to_path_buf).unwrap_or_default(),
+            entry,
+        })
+}
+
+/// A regular file with an exec bit.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 /// Download the latest umu-launcher release and extract it into the plugin directory,
@@ -75,23 +110,76 @@ pub async fn install(on_progress: &mut (dyn FnMut(u64, u64) + Send)) -> Result<P
     plugin::install(&SPEC, on_progress).await
 }
 
-/// Resolve a usable `umu-run` path for launching.
-///
-/// When `custom` is set, that externally-managed install is used as-is and **nothing is
-/// ever downloaded** (an error is returned if no `umu-run` is found). Otherwise the managed
-/// plugin is used, downloading it on first use.
+/// Usable `umu-run`; downloads only as fallback.
 pub async fn ensure_installed(custom: Option<&Path>) -> Result<PathBuf> {
     if let Some(custom) = custom {
         return installed(Some(custom))
             .map(|inst| inst.entry)
             .with_context(|| {
                 format!(
-                    "configured umu_path '{}' does not contain a `umu-run` executable",
+                    "umu path '{}' is not a `umu-run` executable or a directory holding one",
                     custom.display()
                 )
             });
     }
+    if let Some(inst) = installed(None) {
+        return Ok(inst.entry);
+    }
     plugin::ensure_managed(&SPEC).await
+}
+
+/// umu settings for one `play`.
+#[derive(Debug, Clone, Default)]
+pub struct UmuRequest {
+    /// External `umu-run`, never downloads.
+    pub run: Option<PathBuf>,
+    /// Variables for `umu-run`; these win.
+    pub env: Vec<(String, String)>,
+}
+
+impl UmuRequest {
+    /// Whether this asks for umu.
+    pub fn is_set(&self) -> bool {
+        self.run.is_some() || !self.env.is_empty()
+    }
+}
+
+/// Parse one `KEY=VALUE` umu variable.
+pub fn parse_env(arg: &str) -> std::result::Result<(String, String), String> {
+    let (key, value) = arg
+        .split_once('=')
+        .ok_or_else(|| format!("expected KEY=VALUE, got '{arg}'"))?;
+    let valid = key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        return Err(format!("'{key}' is not a valid variable name"));
+    }
+    Ok((key.to_string(), value.to_string()))
+}
+
+/// umu's id; sets `SteamAppId` from it.
+pub fn game_id(app_id: u32) -> String {
+    format!("umu-{app_id}")
+}
+
+/// Runtime for a native game.
+pub fn native_runtime(needs_scout: bool) -> &'static str {
+    if needs_scout {
+        "umu-scout"
+    } else {
+        "umu-sniper"
+    }
+}
+
+/// Apply user umu variables over defaults.
+pub fn apply_env(
+    env: &mut std::collections::HashMap<String, String>,
+    overrides: &[(String, String)],
+) {
+    env.extend(overrides.iter().cloned());
 }
 
 /// Remove the umu payload from disk. Returns `false` if nothing was installed.

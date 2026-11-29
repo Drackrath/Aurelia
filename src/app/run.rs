@@ -281,10 +281,14 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
     };
     match command {
         Command::Play {
-            proton: p, script, ..
+            proton: p,
+            script,
+            umu_run,
+            ..
         } => {
             proton(p);
             opt_path(script);
+            opt_path(umu_run);
         }
         Command::Image { output, .. }
         | Command::Depots(DepotsArgs {
@@ -455,6 +459,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             windows,
             native_engine,
             umu,
+            umu_run,
+            umu_env,
             script,
             no_script,
             steam,
@@ -479,6 +485,10 @@ async fn run(mut cli: Cli) -> Result<()> {
                 windows,
                 native_engine,
                 umu,
+                umu_request: aurelia::compat::umu::UmuRequest {
+                    run: umu_run,
+                    env: umu_env,
+                },
                 script,
                 no_script,
                 steam,
@@ -607,6 +617,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::CloudSync { mode } => cmd_config_cloud_sync(mode, json).await,
             ConfigCommand::AnticheatAutoInstall { mode } => {
                 cmd_config_anticheat_auto_install(mode, json).await
+            }
+            ConfigCommand::LinuxRuntime { mode } => cmd_config_linux_runtime(mode, json).await,
+            ConfigCommand::LinuxRuntimeAutoInstall { mode } => {
+                cmd_config_linux_runtime_auto_install(mode, json).await
             }
             ConfigCommand::SteamRuntimeRunner { runner } => {
                 cmd_config_steam_runtime_runner(runner, json).await

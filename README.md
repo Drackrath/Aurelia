@@ -122,6 +122,7 @@ sync, and Proton or Wine launching all work today.
 | **Steam Cloud** | ✅ | Enumerate, download, upload save data |
 | **Proton and Wine** | ✅ | Runtime discovery, a download manager (official Valve Proton, GE builds, and **Proton-CachyOS** with AVX2 or `x86_64_v3` microarch selection), automatic **modern unified-layout** discovery (Proton 11+, GE, CachyOS, WOW64-aware) with strict bitness filtering, per-game version pinning, and launch integration. Depot-aware executable selection (native vs Proton), running-game tracking, and graceful or forced stop (`running`, `stop --force`). Launch records survive crashes and reboots: each pairs the PID with the process start time, so a stale record with a recycled PID is cleared, never signalled |
 | **Self-contained Windows Steam runtime** | ✅ | Install or repair a master Wine Steam prefix (`steam-runtime install`, `repair`, `stop`, `uninstall`, `status`) to satisfy Steamworks and DRM handshakes without a host Steam client. `play --steam` falls back to it automatically when no host Steam is installed (`config steam-runtime-policy auto\|on\|off`). **Linux only**: Proton/Wine runners are Linux binaries, so on Windows Aurelia uses the installed Steam client instead |
+| **Steam Linux Runtime** | ✅ | Linux games and Proton run in Valve's pressure-vessel containers, like Steam: native games in the runtime Steam picks for them (Steam Linux Runtime 1.0 "scout" on soldier unless Steam or you mapped another), Proton in the runtime its `toolmanifest.vdf` requires (sniper, 4.0, …). Missing runtimes are installed before launch. `config linux-runtime on\|off`, `config linux-runtime-auto-install on\|off`, per game `config game <app> --linux-runtime auto\|none\|scout\|soldier\|sniper\|steamrt4` |
 | **Optional launch plugins** | ✅ | Linux, opt-in, never bundled: **luxtorpeda** native engines, and **umu-launcher** (Proton via `umu-run`). Both are downloaded on demand and routed per-game |
 | **Steam integration (opt-in)** | ✅ | Launch with real Steam integration (`play --steam`): the host Steam client bridged in, started silently if needed, or the in-Wine Steam runtime when no host Steam exists, for Steamworks and DRM. Auto-enabled on Family-Shared games |
 | **Depot browser** | ✅ | List depots, inspect manifest trees, download single files |
@@ -404,6 +405,8 @@ aurelia config dlc-cache --list 86400 --owned 3600   # `dlc` cache seconds: DLC 
 aurelia config game 1245620 --proton GE-Proton9-20  # pin a Proton version for one game
 aurelia config game 1245620 --launch-options "gamemoderun %command% -novid"  # Steam-style launch options
 aurelia config game 1245620 --prefix ~/Games/Prefixes/Elden  # own Wine prefix (DIR/pfx) instead of compatdata
+aurelia config game 70 --linux-runtime none   # run this game on the host, outside Steam's runtime container
+aurelia config linux-runtime off              # no runtime containers at all (on by default)
 aurelia config install-resume auto   # let the daemon resume interrupted installs when it starts
 aurelia config platform-switch-install switch  # download a game's other build when `config game --platform` sets it (play, the default: on the next play)
 aurelia config download-limit 50000  # cap all game downloads at 50000 kbit/s (off: no limit, the default)
@@ -450,6 +453,10 @@ aurelia umu path ~/umu                # use an existing install instead (skips t
 aurelia umu status                    # show enabled state + installed version
 aurelia config game 1245620 --umu     # route one game through umu (Proton via umu-run)
 aurelia play 1245620 --umu            # one-off launch via umu
+aurelia play 70 --umu-run ~/.config/heroic/tools/runtimes/umu/umu_run.py
+                                      # use another launcher's umu (no plugin, no download)
+aurelia play 70 --umu-env PROTONPATH=umu-steamrt4
+                                      # pass umu variables; native games run in that runtime
 aurelia umu uninstall                 # remove the downloaded payload
 
 # Luxtorpeda native-engine plugin (Linux only, optional)
@@ -488,6 +495,13 @@ aurelia scripts remove 2270           # delete the dir-based script
 > Aurelia downloads it on the fly into `~/.config/Aurelia/plugins/umu` only when you enable the
 > feature and opt a game in, so the binary stays lean. Linux only. It **wraps Proton** rather
 > than replacing it, so `--umu` combines with `--proton` to pick the Proton build it runs.
+> Without a configured path or managed copy, a `umu-run` on `PATH` is used before anything
+> is downloaded. `play --umu-run <PATH>` uses an existing umu for one launch, such as
+> Heroic's, without enabling the plugin. `play --umu-env KEY=VALUE` passes variables to it
+> and overrides Aurelia's `GAMEID` and `PROTONPATH`. Native Linux games launched through umu
+> run in a Steam Linux Runtime container: `umu-scout` for 32-bit games, `umu-sniper`
+> otherwise, or the runtime named by `--umu-env PROTONPATH=umu-soldier|umu-steamrt4|…`.
+> umu releases older than 1.3 only know Proton and reject these runtime names.
 
 <!-- -->
 

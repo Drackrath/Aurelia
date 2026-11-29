@@ -85,6 +85,8 @@ pub struct PipelineContext {
     /// One-off request (e.g. `aurelia play --umu`) to wrap this launch through the
     /// umu-launcher plugin regardless of the per-game config.
     pub force_umu: bool,
+    /// External `umu-run` and umu variables.
+    pub umu_request: crate::compat::umu::UmuRequest,
     /// One-off launch-script override (e.g. `aurelia play --script <PATH>`) that
     /// takes precedence over the per-game config and the auto-detected dir script.
     pub launch_script_override: Option<std::path::PathBuf>,
@@ -96,12 +98,16 @@ pub struct PipelineContext {
     pub use_umu: bool,
     /// The plugin-resolved absolute `umu-run` path (set when `use_umu`).
     pub umu_run: Option<std::path::PathBuf>,
+    /// Native game's runtime container.
+    pub linux_runtime: Option<crate::launch::linux_runtime::Located>,
     /// Run the game with real Steam integration
     pub steam_enabled: bool,
     /// `play --skip-shaders`: no replay.
     pub skip_shaders: bool,
     /// Shader replay progress for the caller.
     pub on_shader_event: Option<crate::launch::shaders::ShaderProgressFn>,
+    /// Runtime events for the caller.
+    pub on_runtime_event: Option<crate::launch::linux_runtime::RuntimeEventFn>,
 
     pub resolved_install_dir: Option<std::path::PathBuf>,
     pub resolved_executable_path: Option<std::path::PathBuf>,
@@ -195,6 +201,8 @@ impl PipelineContext {
             steam_enabled: self.steam_enabled,
             use_umu: self.use_umu,
             umu_run: self.umu_run.clone(),
+            umu_env: self.umu_request.env.clone(),
+            linux_runtime: self.linux_runtime.clone(),
             target_architecture: self.target_architecture,
             dll_resolutions: self.dll_resolutions.clone(),
             game_fixups: self.game_fixups.clone(),
@@ -212,13 +220,16 @@ impl PipelineContext {
             proton_path: None,
             force_native_engine: false,
             force_umu: false,
+            umu_request: Default::default(),
             launch_script_override: None,
             disable_launch_script: false,
             use_umu: false,
             umu_run: None,
+            linux_runtime: None,
             steam_enabled: false,
             skip_shaders: false,
             on_shader_event: None,
+            on_runtime_event: None,
             resolved_install_dir: None,
             resolved_executable_path: None,
             executable_exists: false,

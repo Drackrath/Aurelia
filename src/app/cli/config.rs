@@ -133,6 +133,23 @@ pub(crate) enum ConfigCommand {
         /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
     },
+    /// View or set whether `play` runs games in a Steam Linux Runtime container,
+    /// like Steam. `on` (default): native games use the runtime Steam picks for
+    /// them (Steam Linux Runtime 1.0 unless Steam or you mapped another), and
+    /// Proton runs in the runtime its `toolmanifest.vdf` requires. `off` runs
+    /// everything on the host. `config game --linux-runtime` overrides it per game.
+    /// umu, luxtorpeda and in-Wine Steam launches are never wrapped.
+    LinuxRuntime {
+        /// `on` or `off`. Omit to print the current setting.
+        mode: Option<OnOffArg>,
+    },
+    /// View or set whether `play` installs a missing Steam Linux Runtime before
+    /// launching. `on` (default) downloads it like Steam does; `off` runs the game
+    /// without the container instead.
+    LinuxRuntimeAutoInstall {
+        /// `on` or `off`. Omit to print the current setting.
+        mode: Option<OnOffArg>,
+    },
     /// View or set the network proxy used for all HTTP(S) communication.
     ///
     /// Applies to the Steam web endpoints, depot downloads, and Proton/plugin
@@ -188,7 +205,7 @@ pub(crate) struct GameConfigArgs {
     #[arg(long, conflicts_with_all = ["proton", "clear_proton", "platform", "no_platform",
         "native_engine", "no_native_engine", "umu", "no_umu", "launch_script",
         "no_launch_script", "steam_runtime", "steam_prefix_mode", "launch_options",
-        "no_launch_options", "cloud_sync", "prefix", "no_prefix"])]
+        "no_launch_options", "cloud_sync", "prefix", "no_prefix", "linux_runtime"])]
     pub(crate) clear: bool,
     /// Route this game through the luxtorpeda native-engine plugin (Linux only;
     /// requires `aurelia luxtorpeda enable`).
@@ -241,4 +258,9 @@ pub(crate) struct GameConfigArgs {
     /// Go back to Steam's compatdata folder.
     #[arg(long, conflicts_with = "prefix")]
     pub(crate) no_prefix: bool,
+    /// Steam Linux Runtime container for this game: `auto` (what Steam would
+    /// use), `none` (run on the host), or a specific runtime. For Proton games
+    /// only `none` changes anything; Proton picks its own runtime.
+    #[arg(long, value_name = "RUNTIME")]
+    pub(crate) linux_runtime: Option<LinuxRuntimeArg>,
 }
