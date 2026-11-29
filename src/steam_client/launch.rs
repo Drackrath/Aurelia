@@ -745,10 +745,19 @@ impl SteamClient {
         verify_mode: bool,
         shared_state: Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
     ) -> Result<Receiver<DownloadProgress>> {
-        let connection = self.require_connection_owned()?;
-
-        let install_root = self.install_root_for_app(appid).await?;
         let manifest_path = self.appmanifest_path(appid).await?;
+        // Only `install` creates a game; this changes one that exists.
+        if !manifest_path.exists() {
+            return Err(anyhow!(crate::core::error::TypedError::new(
+                crate::core::error::ErrorKind::NotFound,
+                format!(
+                    "app {appid} is not installed — install it with `aurelia install {appid}`, \
+                     or `aurelia import {appid} <library>` if its files are already on disk"
+                ),
+            )));
+        }
+        let connection = self.require_connection_owned()?;
+        let install_root = self.install_root_for_app(appid).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(128);
 
         let (local_manifests, active_branch) = self
