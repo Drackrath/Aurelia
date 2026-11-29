@@ -78,6 +78,7 @@ async fn resolve_components_runs_mac_builds_natively() {
 }
 
 /// A native context for umu tests.
+#[cfg(target_os = "linux")]
 fn umu_context(install: &Path, executable: &str) -> LaunchContext {
     LaunchContext {
         app: LibraryGame {

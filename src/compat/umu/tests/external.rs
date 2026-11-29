@@ -1,11 +1,13 @@
 use super::super::*;
-use std::os::unix::fs::PermissionsExt;
 
+#[cfg(unix)]
 fn write_exec(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, b"#!/bin/sh\n").unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn custom_path_accepts_any_executable_name() {
     // Heroic ships `umu_run.py`.
@@ -17,6 +19,7 @@ fn custom_path_accepts_any_executable_name() {
     assert_eq!(inst.version, "custom");
 }
 
+#[cfg(unix)]
 #[test]
 fn path_lookup_finds_executable_umu_run() {
     let tmp = tempfile::tempdir().unwrap();
@@ -26,6 +29,7 @@ fn path_lookup_finds_executable_umu_run() {
     assert_eq!(inst.version, "system");
 }
 
+#[cfg(unix)]
 #[test]
 fn path_lookup_skips_non_executable() {
     let first = tempfile::tempdir().unwrap();
@@ -37,6 +41,7 @@ fn path_lookup_skips_non_executable() {
     assert_eq!(inst.entry, second.path().join(ENTRY_NAME));
 }
 
+#[cfg(unix)]
 #[test]
 fn path_lookup_ignores_relative_entries() {
     let tmp = tempfile::tempdir().unwrap();
