@@ -8,11 +8,12 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Minimum / recommended requirement lines.
+/// Minimum / recommended requirement lines and the store DRM notice.
 #[derive(Debug, Clone, Default)]
 pub struct Requirements {
     pub minimum: Vec<String>,
     pub recommended: Vec<String>,
+    pub drm_notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +31,8 @@ struct RawRequirements {
     linux_requirements: serde_json::Value,
     #[serde(default)]
     mac_requirements: serde_json::Value,
+    #[serde(default)]
+    drm_notice: Option<String>,
 }
 
 /// Fetch requirements (`filters=` is ignored for these keys).
@@ -59,6 +62,11 @@ pub async fn fetch_requirements(
         return Ok(None);
     };
 
+    Ok(Some(requirements_from(data)))
+}
+
+/// Turn one `appdetails` payload into the extended store fields.
+fn requirements_from(data: &RawRequirements) -> Requirements {
     // Prefer Windows, then Linux, then macOS.
     let block = [
         &data.pc_requirements,
@@ -74,10 +82,23 @@ pub async fn fetch_requirements(
             .map(requirements_lines)
             .unwrap_or_default()
     };
-    Ok(Some(Requirements {
+
+    Requirements {
         minimum: lines("minimum"),
         recommended: lines("recommended"),
-    }))
+        drm_notice: data.drm_notice.as_deref().and_then(drm_notice_text),
+    }
+}
+
+/// Store DRM notice HTML → plain text.
+fn drm_notice_text(html: &str) -> Option<String> {
+    let normalized = html
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n");
+    let text = strip_html(&normalized);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// HTML blob → clean "Label: value" lines.
@@ -121,4 +142,28 @@ pub fn strip_html(input: &str) -> String {
         .replace("\r\n", "\n")
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(json: &str) -> RawRequirements {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn strips_the_drm_notice_html() {
+        let data = raw(r#"{"drm_notice":"Denuvo Anti-tamper<br>5 PCs","pc_requirements":{}}"#);
+        assert_eq!(
+            requirements_from(&data).drm_notice.as_deref(),
+            Some("Denuvo Anti-tamper\n5 PCs")
+        );
+    }
+
+    #[test]
+    fn absent_drm_notice_stays_none() {
+        let data = raw(r#"{"pc_requirements":{}}"#);
+        assert_eq!(requirements_from(&data).drm_notice, None);
+    }
 }
