@@ -441,6 +441,77 @@ pub(crate) async fn cmd_config_anticheat_auto_install(
     Ok(())
 }
 
+/// Effective runtime for `config game`.
+async fn linux_runtime_label(cfg: &aurelia::core::config::LauncherConfig, app_id: u32) -> String {
+    use aurelia::launch::linux_runtime::{self, Pick};
+    let choice = cfg
+        .game_configs
+        .get(&app_id)
+        .map(|g| g.linux_runtime)
+        .unwrap_or_default();
+    let describe = |pick: Pick| match pick {
+        Pick::Container(runtime) => runtime.display_name().to_string(),
+        Pick::Host => "host, no container".to_string(),
+    };
+    match choice.pick() {
+        Some(pick) => describe(pick),
+        None if !cfg.linux_runtime => "auto (off, from global)".to_string(),
+        None => {
+            let steam = describe(linux_runtime::load_steam_native_pick(app_id).await);
+            format!("auto (native: {steam}; Proton: its own)")
+        }
+    }
+}
+
+/// `config linux-runtime [on|off]`.
+pub(crate) async fn cmd_config_linux_runtime(mode: Option<OnOffArg>, json: bool) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.linux_runtime = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({ "linux_runtime": config.linux_runtime }));
+        return Ok(());
+    }
+    let label = if config.linux_runtime {
+        "on (games run in the Steam Linux Runtime Steam would use)"
+    } else {
+        "off (games run on the host unless a game sets --linux-runtime)"
+    };
+    cli_println!("Steam Linux Runtime: {label}");
+    if changed {
+        cli_println!("Saved. Applies to the next launch.");
+    }
+    Ok(())
+}
+
+/// `config linux-runtime-auto-install [on|off]`.
+pub(crate) async fn cmd_config_linux_runtime_auto_install(
+    mode: Option<OnOffArg>,
+    json: bool,
+) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.linux_runtime_auto_install = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({
+            "linux_runtime_auto_install": config.linux_runtime_auto_install
+        }));
+        return Ok(());
+    }
+    let label = if config.linux_runtime_auto_install {
+        "on (`play` installs a missing Steam Linux Runtime first)"
+    } else {
+        "off (a missing runtime means running on the host)"
+    };
+    cli_println!("Steam Linux Runtime auto-install: {label}");
+    if changed {
+        cli_println!("Saved. Applies to the next launch.");
+    }
+    Ok(())
+}
+
 /// Human form of a kbit/s limit.
 pub(crate) fn describe_download_limit(kbit: u64) -> String {
     if kbit == 0 {
@@ -715,6 +786,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         cloud_sync,
         prefix,
         no_prefix,
+        linux_runtime,
     } = args;
     let prefix = prefix.map(absolute_prefix_dir).transpose()?;
     if let Some(line) = &launch_options {
@@ -824,6 +896,9 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         } else if let Some(dir) = prefix {
             entry.prefix_dir = Some(dir);
         }
+        if let Some(choice) = linux_runtime {
+            entry.linux_runtime = choice.into();
+        }
     }
     let changed = settle_entry(&mut cfg.game_configs, app_id, before);
     if changed {
@@ -902,6 +977,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "cloud_sync_effective": cloud_sync_effective,
             "prefix_dir": entry.prefix_dir,
             "wine_prefix": wine_prefix,
+            "linux_runtime": entry.linux_runtime,
         }));
     } else {
         cli_println!("App {app_id}:");
@@ -932,6 +1008,10 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         cli_println!("  Steam runtime: {steam_runtime_label}");
         cli_println!("  Prefix mode  : {prefix_mode_label}");
         cli_println!("  Cloud sync   : {cloud_sync_label}");
+        cli_println!(
+            "  Linux runtime: {}",
+            linux_runtime_label(&cfg, app_id).await
+        );
         cli_println!(
             "  Wine prefix  : {}{}",
             wine_prefix.display(),

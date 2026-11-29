@@ -22,6 +22,8 @@ pub struct LaunchContext {
     pub umu_run: Option<std::path::PathBuf>,
     /// User umu variables; override defaults.
     pub umu_env: Vec<(String, String)>,
+    /// Native game's runtime container.
+    pub linux_runtime: Option<crate::launch::linux_runtime::Located>,
     pub target_architecture: crate::core::models::ExecutableArchitecture,
     pub dll_resolutions: Vec<crate::launch::dll_provider_resolver::DllResolution>,
     /// Auto-resolved per-game fixups (env + DLL overrides) merged into the launch

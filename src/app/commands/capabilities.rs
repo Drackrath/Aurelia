@@ -52,6 +52,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "play.pinned_platform",
     // `play --umu-run` and `--umu-env`.
     "play.umu_external",
+    // Steam Linux Runtime containers.
+    "play.linux_runtime",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

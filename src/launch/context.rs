@@ -98,6 +98,8 @@ pub struct PipelineContext {
     pub use_umu: bool,
     /// The plugin-resolved absolute `umu-run` path (set when `use_umu`).
     pub umu_run: Option<std::path::PathBuf>,
+    /// Native game's runtime container.
+    pub linux_runtime: Option<crate::launch::linux_runtime::Located>,
     /// Run the game with real Steam integration
     pub steam_enabled: bool,
     /// `play --skip-shaders`: no replay.
@@ -198,6 +200,7 @@ impl PipelineContext {
             use_umu: self.use_umu,
             umu_run: self.umu_run.clone(),
             umu_env: self.umu_request.env.clone(),
+            linux_runtime: self.linux_runtime.clone(),
             target_architecture: self.target_architecture,
             dll_resolutions: self.dll_resolutions.clone(),
             game_fixups: self.game_fixups.clone(),
@@ -220,6 +223,7 @@ impl PipelineContext {
             disable_launch_script: false,
             use_umu: false,
             umu_run: None,
+            linux_runtime: None,
             steam_enabled: false,
             skip_shaders: false,
             on_shader_event: None,

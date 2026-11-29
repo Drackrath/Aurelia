@@ -55,6 +55,9 @@ impl LaunchPipeline {
             crate::launch::stages::resolve_components::ResolveComponentsStage,
         ));
         pipeline.add_stage(Box::new(
+            crate::launch::stages::linux_runtime::ResolveLinuxRuntimeStage,
+        ));
+        pipeline.add_stage(Box::new(
             crate::launch::stages::resolve_dll_providers::ResolveDllProvidersStage,
         ));
         pipeline.add_stage(Box::new(
@@ -70,6 +73,9 @@ impl LaunchPipeline {
             crate::launch::stages::precache_shaders::PrecacheShadersStage,
         ));
         pipeline.add_stage(Box::new(crate::launch::stages::preflight::PreflightStage));
+        pipeline.add_stage(Box::new(
+            crate::launch::stages::linux_runtime::ApplyLinuxRuntimeStage,
+        ));
         pipeline.add_stage(Box::new(
             crate::launch::stages::user_launch_options::UserLaunchOptionsStage,
         ));

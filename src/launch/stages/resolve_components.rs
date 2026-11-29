@@ -66,7 +66,7 @@ impl Runner for NativeRunner {
 
         // 32-bit natives need scout runtime libraries.
         #[cfg(target_os = "linux")]
-        if needs_scout_libs(&program, install_dir) {
+        if ctx.linux_runtime.is_none() && needs_scout_libs(&program, install_dir) {
             if let Some(libs) = scout_library_path() {
                 let existing = env
                     .get("LD_LIBRARY_PATH")

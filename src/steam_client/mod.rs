@@ -105,6 +105,7 @@ pub struct SteamClient {
 
 // SteamClient methods are implemented across these submodules.
 mod anticheat;
+mod linux_runtime;
 
 mod chat;
 

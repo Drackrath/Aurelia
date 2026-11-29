@@ -618,6 +618,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::AnticheatAutoInstall { mode } => {
                 cmd_config_anticheat_auto_install(mode, json).await
             }
+            ConfigCommand::LinuxRuntime { mode } => cmd_config_linux_runtime(mode, json).await,
+            ConfigCommand::LinuxRuntimeAutoInstall { mode } => {
+                cmd_config_linux_runtime_auto_install(mode, json).await
+            }
             ConfigCommand::SteamRuntimeRunner { runner } => {
                 cmd_config_steam_runtime_runner(runner, json).await
             }

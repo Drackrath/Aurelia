@@ -457,6 +457,8 @@ Commands:
   hide-uninstalled-launch-options  View or set whether `launch-options` hides entries whose executable isn't installed, for installed games. `on` (default) lists only entries `play` can start; `off` lists every entry, with `installed` in `--json`
   cloud-sync                       Steam Cloud sync around `play`
   anticheat-auto-install           View or set whether `play` auto-installs a missing Proton anti-cheat runtime (EasyAntiCheat / BattlEye) for a game that ships one. `on` (default) downloads it before the Proton launch, like Steam; `off` never downloads (install manually with `aurelia proton anticheat`)
+  linux-runtime                    View or set whether `play` runs games in a Steam Linux Runtime container, like Steam. `on` (default): native games use the runtime Steam picks for them (Steam Linux Runtime 1.0 unless Steam or you mapped another), and Proton runs in the runtime its `toolmanifest.vdf` requires. `off` runs everything on the host. `config game --linux-runtime` overrides it per game. umu, luxtorpeda and in-Wine Steam launches are never wrapped
+  linux-runtime-auto-install       View or set whether `play` installs a missing Steam Linux Runtime before launching. `on` (default) downloads it like Steam does; `off` runs the game without the container instead
   proxy                            View or set the network proxy used for all HTTP(S) communication
   game                             View or set per-game launch settings (Proton version, platform)
   clear-games                      Reset the per-game settings of ALL games to defaults (both stores)
@@ -673,6 +675,17 @@ Options:
       --no-prefix
           Go back to Steam's compatdata folder
 
+      --linux-runtime <RUNTIME>
+          Steam Linux Runtime container for this game: `auto` (what Steam would use), `none` (run on the host), or a specific runtime. For Proton games only `none` changes anything; Proton picks its own runtime
+
+          Possible values:
+          - auto:     What Steam would use (default)
+          - none:     No container; run on the host
+          - scout:    Steam Linux Runtime 1.0 (scout)
+          - soldier:  Steam Linux Runtime 2.0 (soldier)
+          - sniper:   Steam Linux Runtime 3.0 (sniper)
+          - steamrt4: Steam Linux Runtime 4.0
+
   -j, --json
           Emit output (and errors) as JSON. Works with every command
 
@@ -740,6 +753,52 @@ Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
+
+===== aurelia config linux-runtime =====
+View or set whether `play` runs games in a Steam Linux Runtime container, like Steam. `on` (default): native games use the runtime Steam picks for them (Steam Linux Runtime 1.0 unless Steam or you mapped another), and Proton runs in the runtime its `toolmanifest.vdf` requires. `off` runs everything on the host. `config game --linux-runtime` overrides it per game. umu, luxtorpeda and in-Wine Steam launches are never wrapped
+
+Usage: aurelia config linux-runtime [OPTIONS] [MODE]
+
+Arguments:
+  [MODE]
+          `on` or `off`. Omit to print the current setting
+
+          Possible values:
+          - on:  Enable the setting
+          - off: Disable the setting
+
+Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+===== aurelia config linux-runtime-auto-install =====
+View or set whether `play` installs a missing Steam Linux Runtime before launching. `on` (default) downloads it like Steam does; `off` runs the game without the container instead
+
+Usage: aurelia config linux-runtime-auto-install [OPTIONS] [MODE]
+
+Arguments:
+  [MODE]
+          `on` or `off`. Omit to print the current setting
+
+          Possible values:
+          - on:  Enable the setting
+          - off: Disable the setting
+
+Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 ===== aurelia config persona-wait =====
 View or set `user` status wait
