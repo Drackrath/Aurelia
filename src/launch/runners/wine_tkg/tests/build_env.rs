@@ -380,5 +380,5 @@ async fn umu_user_env_overrides_protonpath() {
     let spec = WineTkgRunner.build_command(&ctx).await.unwrap();
 
     assert_eq!(spec.env["PROTONPATH"], "GE-Proton");
-    assert!(spec.env.contains_key("GAMEID"));
+    assert_eq!(spec.env["GAMEID"], format!("umu-{}", ctx.app.app_id));
 }

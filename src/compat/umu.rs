@@ -160,6 +160,11 @@ pub fn parse_env(arg: &str) -> std::result::Result<(String, String), String> {
     Ok((key.to_string(), value.to_string()))
 }
 
+/// umu's id; sets `SteamAppId` from it.
+pub fn game_id(app_id: u32) -> String {
+    format!("umu-{app_id}")
+}
+
 /// Runtime for a native game.
 pub fn native_runtime(needs_scout: bool) -> &'static str {
     if needs_scout {

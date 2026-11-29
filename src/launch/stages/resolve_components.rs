@@ -286,7 +286,10 @@ fn umu_native_command(
         )
     })?;
     let runtime = crate::compat::umu::native_runtime(needs_scout_libs(&program, install_dir));
-    env.insert("GAMEID".to_string(), ctx.app.app_id.to_string());
+    env.insert(
+        "GAMEID".to_string(),
+        crate::compat::umu::game_id(ctx.app.app_id),
+    );
     env.insert("PROTONPATH".to_string(), runtime.to_string());
     // Container mounts the game dir.
     env.insert(

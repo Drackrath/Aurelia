@@ -137,7 +137,7 @@ async fn umu_wraps_native_game_in_sniper() {
         .into_owned();
     assert_eq!(spec.args, vec![game, "-steam".to_string()]);
     assert_eq!(spec.env["PROTONPATH"], "umu-sniper");
-    assert_eq!(spec.env["GAMEID"], "70");
+    assert_eq!(spec.env["GAMEID"], "umu-70");
     assert_eq!(
         spec.env["STEAM_COMPAT_INSTALL_PATH"],
         tmp.path().to_string_lossy()
@@ -167,14 +167,14 @@ async fn umu_user_env_wins_for_native_game() {
     let mut ctx = umu_context(tmp.path(), "game.x86_64");
     ctx.umu_env = vec![
         ("PROTONPATH".to_string(), "umu-steamrt4".to_string()),
-        ("GAMEID".to_string(), "umu-70".to_string()),
+        ("GAMEID".to_string(), "umu-custom".to_string()),
         ("UMU_LOG".to_string(), "debug".to_string()),
     ];
 
     let spec = NativeRunner.build_command(&ctx).await.unwrap();
 
     assert_eq!(spec.env["PROTONPATH"], "umu-steamrt4");
-    assert_eq!(spec.env["GAMEID"], "umu-70");
+    assert_eq!(spec.env["GAMEID"], "umu-custom");
     assert_eq!(spec.env["UMU_LOG"], "debug");
 }
 

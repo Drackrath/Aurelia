@@ -200,11 +200,13 @@ impl Runner for WineTkgRunner {
         spec.env = self.build_env(ctx).await?;
 
         if use_umu {
-            // umu-run needs GAMEID (the Steam AppID) and PROTONPATH (the absolute
+            // umu-run needs GAMEID (`umu-<appid>`) and PROTONPATH (the absolute
             // directory of the resolved Proton tool) to select and run the game.
             let proton_root = crate::core::runner::derive_runner_root(&active_runner);
-            spec.env
-                .insert("GAMEID".to_string(), ctx.app.app_id.to_string());
+            spec.env.insert(
+                "GAMEID".to_string(),
+                crate::compat::umu::game_id(ctx.app.app_id),
+            );
             spec.env.insert(
                 "PROTONPATH".to_string(),
                 proton_root.to_string_lossy().to_string(),
