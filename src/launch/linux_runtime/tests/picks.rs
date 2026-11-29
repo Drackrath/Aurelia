@@ -20,13 +20,37 @@ fn tool_aliases_map_like_steam() {
 
 #[test]
 fn unmapped_native_game_runs_in_scout() {
-    let pick = steam_native_pick(70, &[], &HashMap::new());
+    let pick = steam_native_pick(70, &[], &SteamMappings::default());
     assert_eq!(pick, Pick::Container(Runtime::Scout));
 }
 
 #[test]
 fn steam_mapping_beats_default() {
-    let steam = HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())]);
+    let steam = SteamMappings {
+        global: HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())]),
+        ..Default::default()
+    };
+    let pick = steam_native_pick(730, &[], &steam);
+    assert_eq!(pick, Pick::Container(Runtime::Sniper));
+}
+
+#[test]
+fn games_own_mapping_beats_default() {
+    // Factorio declares steamrt4-any.
+    let steam = SteamMappings {
+        own: Some("steamrt4-any".to_string()),
+        ..Default::default()
+    };
+    let pick = steam_native_pick(427520, &[], &steam);
+    assert_eq!(pick, Pick::Container(Runtime::Steamrt4));
+}
+
+#[test]
+fn global_mapping_beats_games_own() {
+    let steam = SteamMappings {
+        global: HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())]),
+        own: Some("steamrt4-any".to_string()),
+    };
     let pick = steam_native_pick(730, &[], &steam);
     assert_eq!(pick, Pick::Container(Runtime::Sniper));
 }
@@ -34,7 +58,10 @@ fn steam_mapping_beats_default() {
 #[test]
 fn user_mapping_beats_steam() {
     let user = vec![(730, "legacysteamruntime".to_string())];
-    let steam = HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())]);
+    let steam = SteamMappings {
+        global: HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())]),
+        own: Some("steamrt4-any".to_string()),
+    };
     assert_eq!(steam_native_pick(730, &user, &steam), Pick::Host);
 }
 
@@ -43,7 +70,7 @@ fn proton_user_mapping_is_ignored_for_native() {
     // Proton tools don't apply here.
     let user = vec![(70, "GE-Proton10-4".to_string())];
     assert_eq!(
-        steam_native_pick(70, &user, &HashMap::new()),
+        steam_native_pick(70, &user, &SteamMappings::default()),
         Pick::Container(Runtime::Scout)
     );
 }
@@ -214,22 +241,6 @@ fn wrap_sets_container_paths_but_keeps_user_env() {
     assert_eq!(spec.env["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "/steam");
 }
 
-/// Minimal v28 appinfo with one app.
-fn appinfo_with(app_id: u32, body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend(0x07564428u32.to_le_bytes());
-    out.extend(1u32.to_le_bytes());
-    out.extend(app_id.to_le_bytes());
-    // Fixed header after the size.
-    let header = vec![0u8; 60];
-    out.extend(((header.len() + body.len()) as u32).to_le_bytes());
-    out.extend(header);
-    out.extend(body);
-    // Parser wants a full header.
-    out.extend([0u8; 68]);
-    out
-}
-
 /// Binary KV helpers.
 fn kv_obj(key: &str, inner: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8];
@@ -249,6 +260,31 @@ fn kv_str(key: &str, value: &str) -> Vec<u8> {
     out
 }
 
+/// One app record's bytes.
+fn app_record(app_id: u32, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(app_id.to_le_bytes());
+    // Fixed header after the size.
+    let header = vec![0u8; 60];
+    out.extend(((header.len() + body.len()) as u32).to_le_bytes());
+    out.extend(header);
+    out.extend(body);
+    out
+}
+
+/// Minimal v28 appinfo.
+fn appinfo(records: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(0x07564428u32.to_le_bytes());
+    out.extend(1u32.to_le_bytes());
+    for record in records {
+        out.extend(record);
+    }
+    // Parser wants a full header.
+    out.extend([0u8; 68]);
+    out
+}
+
 #[test]
 fn reads_app_mappings_from_appinfo() {
     let mut mappings = kv_obj(
@@ -263,22 +299,39 @@ fn reads_app_mappings_from_appinfo() {
         "999",
         &[kv_str("platform", "windows"), kv_str("tool", "x")].concat(),
     ));
-    let mut body = kv_obj(
+    let mut manifests = kv_obj(
         "appinfo",
         &kv_obj("extended", &kv_obj("app_mappings", &mappings)),
     );
-    body.push(8);
-    let bytes = appinfo_with(891390, &body);
+    manifests.push(8);
+    let own_mapping = kv_obj(
+        "3",
+        &[kv_str("platform", "linux"), kv_str("tool", "steamrt4-any")].concat(),
+    );
+    let mut factorio = kv_obj(
+        "appinfo",
+        &kv_obj("config", &kv_obj("app_mappings", &own_mapping)),
+    );
+    factorio.push(8);
+    let bytes = appinfo(&[
+        app_record(891390, &manifests),
+        app_record(427520, &factorio),
+    ]);
 
-    let found = steam_mappings_from_appinfo(&bytes);
+    let found = steam_mappings_from_appinfo(&bytes, 427520);
 
     assert_eq!(
-        found,
+        found.global,
         HashMap::from([(730, "SteamLinuxRuntime_sniper".to_string())])
     );
+    assert_eq!(found.own.as_deref(), Some("steamrt4-any"));
+    assert_eq!(steam_mappings_from_appinfo(&bytes, 70).own, None);
 }
 
 #[test]
 fn garbage_appinfo_has_no_mappings() {
-    assert!(steam_mappings_from_appinfo(b"nope").is_empty());
+    assert_eq!(
+        steam_mappings_from_appinfo(b"nope", 70),
+        SteamMappings::default()
+    );
 }

@@ -174,19 +174,29 @@ impl RuntimeChoice {
 /// App holding Steam's Linux tool mappings.
 const STEAMPLAY_MANIFESTS_APP: &str = "891390";
 
+/// Steam's non-user mappings for one app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteamMappings {
+    /// SteamPlay manifest list, priority 100.
+    pub global: HashMap<u32, String>,
+    /// The game's own appinfo, priority 90.
+    pub own: Option<String>,
+}
+
 /// Steam's choice for a native game.
 ///
-/// User mapping, then Steam's, then scout.
+/// User, global, game's own, then scout.
 pub fn steam_native_pick(
     app_id: u32,
     user_mappings: &[(u64, String)],
-    steam_mappings: &HashMap<u32, String>,
+    steam: &SteamMappings,
 ) -> Pick {
     user_mappings
         .iter()
         .find(|(id, _)| *id == u64::from(app_id))
         .and_then(|(_, tool)| pick_from_tool(tool))
-        .or_else(|| steam_mappings.get(&app_id).and_then(|t| pick_from_tool(t)))
+        .or_else(|| steam.global.get(&app_id).and_then(|t| pick_from_tool(t)))
+        .or_else(|| steam.own.as_deref().and_then(pick_from_tool))
         .unwrap_or(Pick::Container(Runtime::Scout))
 }
 
@@ -199,59 +209,76 @@ fn child<'a, 'b>(value: &'a Value<'b>, key: &str) -> Option<&'a Value<'b>> {
         .map(|(_, v)| v)
 }
 
-/// Linux `app_mappings` from `appinfo.vdf`.
-pub fn steam_mappings_from_appinfo(bytes: &[u8]) -> HashMap<u32, String> {
-    let Ok(vdf) = steam_vdf_parser::parse_appinfo(bytes) else {
-        return HashMap::new();
-    };
-    let mut node = vdf.value();
-    for key in [
-        STEAMPLAY_MANIFESTS_APP,
-        "appinfo",
-        "extended",
-        "app_mappings",
-    ] {
-        match child(node, key) {
-            Some(next) => node = next,
-            None => return HashMap::new(),
-        }
-    }
-    let Some(entries) = node.as_obj() else {
-        return HashMap::new();
-    };
-    entries
-        .iter()
-        .filter_map(|(app, entry)| {
-            let app_id = app.parse().ok()?;
+/// Walk `keys` below `node`.
+fn path<'a, 'b>(node: &'a Value<'b>, keys: &[&str]) -> Option<&'a Value<'b>> {
+    keys.iter().try_fold(node, |node, key| child(node, key))
+}
+
+/// Linux `(app, tool)` pairs of a mapping block.
+fn linux_tools<'a>(mappings: &'a Value<'_>) -> impl Iterator<Item = (&'a str, String)> + 'a {
+    mappings
+        .as_obj()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, entry)| {
             let platform = child(entry, "platform").and_then(Value::as_str);
             if platform.is_some_and(|p| !p.eq_ignore_ascii_case("linux")) {
                 return None;
             }
-            let tool = child(entry, "tool")?.as_str()?.to_string();
-            Some((app_id, tool))
+            let tool = child(entry, "tool")?.as_str()?.trim();
+            (!tool.is_empty()).then(|| (key.as_ref(), tool.to_string()))
         })
-        .collect()
+}
+
+/// Steam's mappings for `app_id` from `appinfo.vdf`.
+pub fn steam_mappings_from_appinfo(bytes: &[u8], app_id: u32) -> SteamMappings {
+    let Ok(vdf) = steam_vdf_parser::parse_appinfo(bytes) else {
+        return SteamMappings::default();
+    };
+    let root = vdf.value();
+    let global = path(
+        root,
+        &[
+            STEAMPLAY_MANIFESTS_APP,
+            "appinfo",
+            "extended",
+            "app_mappings",
+        ],
+    )
+    .map(|m| {
+        linux_tools(m)
+            .filter_map(|(app, tool)| Some((app.parse().ok()?, tool)))
+            .collect()
+    })
+    .unwrap_or_default();
+    let own = path(
+        root,
+        &[&app_id.to_string(), "appinfo", "config", "app_mappings"],
+    )
+    .and_then(|m| linux_tools(m).map(|(_, tool)| tool).next());
+    SteamMappings { global, own }
 }
 
 /// Steam's choice, read from disk.
 pub async fn load_steam_native_pick(app_id: u32) -> Pick {
     let mut user = Vec::new();
-    let mut steam = HashMap::new();
+    let mut steam = None;
     for root in crate::library::steam_root_candidates() {
         if user.is_empty()
             && let Ok(raw) = tokio::fs::read_to_string(root.join("config/config.vdf")).await
         {
             user = crate::compat::mapping::mappings_from_config(&raw);
         }
-        if steam.is_empty()
+        if steam.is_none()
             && let Ok(bytes) = tokio::fs::read(root.join("appcache/appinfo.vdf")).await
         {
-            steam = tokio::task::spawn_blocking(move || steam_mappings_from_appinfo(&bytes))
-                .await
-                .unwrap_or_default();
+            steam =
+                tokio::task::spawn_blocking(move || steam_mappings_from_appinfo(&bytes, app_id))
+                    .await
+                    .ok();
         }
     }
-    steam_native_pick(app_id, &user, &steam)
+    steam_native_pick(app_id, &user, &steam.unwrap_or_default())
 }
 
 /// Runtime a Proton build requires.
