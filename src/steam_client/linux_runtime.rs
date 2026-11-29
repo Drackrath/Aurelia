@@ -31,13 +31,9 @@ pub(crate) async fn needed_runtime(need: &RuntimeNeed<'_>) -> Option<Runtime> {
         .unwrap_or_default();
     match need.target {
         LaunchTarget::NativeLinux => {
-            let pick = match choice.pick() {
-                Some(pick) => pick,
-                None if need.config.linux_runtime => {
-                    linux_runtime::load_steam_native_pick(need.app.app_id).await
-                }
-                None => Pick::Host,
-            };
+            let pick =
+                linux_runtime::native_pick(choice, need.config.linux_runtime, need.app.app_id)
+                    .await;
             match pick {
                 Pick::Container(runtime) => Some(runtime),
                 Pick::Host => None,

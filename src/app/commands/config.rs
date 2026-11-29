@@ -441,24 +441,6 @@ pub(crate) async fn cmd_config_anticheat_auto_install(
     Ok(())
 }
 
-/// Native runtime `play` would use.
-async fn native_runtime_pick(
-    cfg: &aurelia::core::config::LauncherConfig,
-    app_id: u32,
-) -> aurelia::launch::linux_runtime::Pick {
-    use aurelia::launch::linux_runtime::{self, Pick};
-    let choice = cfg
-        .game_configs
-        .get(&app_id)
-        .map(|g| g.linux_runtime)
-        .unwrap_or_default();
-    match choice.pick() {
-        Some(pick) => pick,
-        None if !cfg.linux_runtime => Pick::Host,
-        None => linux_runtime::load_steam_native_pick(app_id).await,
-    }
-}
-
 /// JSON name of a pick.
 fn pick_name(pick: aurelia::launch::linux_runtime::Pick) -> &'static str {
     match pick {
@@ -985,7 +967,9 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         None => format!("auto ({}, from global)", on_off(cloud_sync_effective)),
     };
     let wine_prefix = aurelia::core::paths::proton_compat_prefix(&cfg, app_id, None);
-    let runtime_pick = native_runtime_pick(&cfg, app_id).await;
+    let runtime_pick =
+        aurelia::launch::linux_runtime::native_pick(entry.linux_runtime, cfg.linux_runtime, app_id)
+            .await;
     let prefix_mode_label = match ua.steam_prefix_mode {
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",

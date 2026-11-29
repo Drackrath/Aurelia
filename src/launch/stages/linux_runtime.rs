@@ -84,11 +84,7 @@ impl PipelineStage for ResolveLinuxRuntimeStage {
             return Ok(());
         }
         let choice = choice(ctx);
-        let pick = match choice.pick() {
-            Some(pick) => pick,
-            None if enabled(ctx) => linux_runtime::load_steam_native_pick(ctx.app_id).await,
-            None => Pick::Host,
-        };
+        let pick = linux_runtime::native_pick(choice, enabled(ctx), ctx.app_id).await;
         let Pick::Container(runtime) = pick else {
             return Ok(());
         };
