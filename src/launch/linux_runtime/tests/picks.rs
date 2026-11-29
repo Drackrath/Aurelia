@@ -224,9 +224,11 @@ fn wrap_sets_container_paths_but_keeps_user_env() {
         ]
     );
     assert_eq!(spec.env["STEAM_COMPAT_APP_ID"], "user");
+    // Joined with the platform's separator.
+    let steamapps = |root: &str| Path::new(root).join("steamapps").display().to_string();
     assert_eq!(
         spec.env["STEAM_COMPAT_LIBRARY_PATHS"],
-        "/lib/steamapps:/mnt/lib/steamapps"
+        format!("{}:{}", steamapps("/lib"), steamapps("/mnt/lib"))
     );
     let tools = &spec.env["STEAM_COMPAT_TOOL_PATHS"];
     assert!(tools.starts_with("/proton:"), "tools: {tools}");
