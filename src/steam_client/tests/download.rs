@@ -124,3 +124,17 @@ async fn steam_cache_hosts_skip_the_token_request() {
     let cdn = content::content_host("CDN", "d.example", "mandatory");
     assert_eq!(client.cdn_token_for(1, 2, &cdn).await, None);
 }
+
+#[tokio::test]
+async fn update_and_verify_need_an_appmanifest() {
+    use crate::core::error::{ErrorKind, classify};
+    // No appmanifest anywhere for this id.
+    let client = SteamClient::new().unwrap();
+    for verify in [false, true] {
+        let err = client
+            .start_manifest_download(4_000_000_000, verify, Arc::default())
+            .await
+            .unwrap_err();
+        assert_eq!(classify(&err).kind, ErrorKind::NotFound, "{err}");
+    }
+}
