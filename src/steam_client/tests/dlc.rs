@@ -85,6 +85,28 @@ fn dlc_ids_empty_when_no_listofdlc() {
 }
 
 #[test]
+fn dlc_parent_prefers_dependantonapp_over_parent() {
+    let parent = |raw: &str| {
+        let vdf = find_vdf_in_pics(raw.as_bytes()).expect("parse pics vdf");
+        dlc_parent_from_section(pics_app_section(vdf.value()), 378649)
+    };
+    let both =
+        r#""appinfo" { "common" { "parent" "1" } "extended" { "dependantonapp" "292030" } }"#;
+    assert_eq!(parent(both), Some(292030));
+    assert_eq!(
+        parent(r#""appinfo" { "common" { "parent" " 292030 " } }"#),
+        Some(292030)
+    );
+    // Zero, self or nothing: ask the store.
+    assert_eq!(parent(r#""appinfo" { "common" { "parent" "0" } }"#), None);
+    assert_eq!(
+        parent(r#""appinfo" { "common" { "parent" "378649" } }"#),
+        None
+    );
+    assert_eq!(parent(r#""appinfo" { "common" { "type" "DLC" } }"#), None);
+}
+
+#[test]
 fn installed_dlc_depots_reads_dlcappid_tags() {
     let raw = "\"AppState\"\n{\n\t\"InstalledDepots\"\n\t{\n\
         \t\t\"977954\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"1\"\n\t\t}\n\

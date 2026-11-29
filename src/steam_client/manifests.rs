@@ -216,16 +216,7 @@ impl SteamClient {
             return None;
         }
 
-        let base = section
-            .get_str(&["extended", "dependantonapp"])
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .or_else(|| {
-                section
-                    .get_str(&["common", "parent"])
-                    .and_then(|s| s.trim().parse::<u32>().ok())
-            })
-            .filter(|&base| base != 0 && base != appid);
-        match base {
+        match dlc_parent_from_section(section, appid) {
             Some(base) => Some(base),
             None => self.dlc_parent_from_store(appid).await,
         }
