@@ -260,7 +260,7 @@ pub fn steam_mappings_from_appinfo(bytes: &[u8], app_id: u32) -> SteamMappings {
 }
 
 /// Steam's choice, read from disk.
-pub async fn load_steam_native_pick(app_id: u32) -> Pick {
+async fn load_steam_native_pick(app_id: u32) -> Pick {
     let mut user = Vec::new();
     let mut steam = None;
     for root in crate::library::steam_root_candidates() {
@@ -279,6 +279,18 @@ pub async fn load_steam_native_pick(app_id: u32) -> Pick {
         }
     }
     steam_native_pick(app_id, &user, &steam.unwrap_or_default())
+}
+
+/// Where `play` runs a native game; `enabled` is the global switch.
+pub async fn native_pick(choice: RuntimeChoice, enabled: bool, app_id: u32) -> Pick {
+    if !cfg!(target_os = "linux") {
+        return Pick::Host;
+    }
+    match choice.pick() {
+        Some(pick) => pick,
+        None if enabled => load_steam_native_pick(app_id).await,
+        None => Pick::Host,
+    }
 }
 
 /// Runtime a Proton build requires.
