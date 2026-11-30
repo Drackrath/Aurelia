@@ -133,6 +133,38 @@ async fn dlc_resolves_its_parent_rows_and_own_depots() {
 }
 
 #[tokio::test]
+async fn base_game_selections_use_dlc_id_for_its_own_depots() {
+    let parent = appinfo(
+        r#""depots" {
+            "101" { "manifests" { "public" { "gid" "1" } } }
+            "102" { "dlcappid" "200" "manifests" { "public" { "gid" "2" } } }
+        }"#,
+    );
+    let dlc = appinfo(
+        r#""depots" {
+            "101" { "manifests" { "public" { "gid" "1" } } }
+            "201" { "manifests" { "public" { "gid" "5" } } }
+        }"#,
+    );
+    let installed: HashMap<u64, u64> = [(101, 1), (102, 2), (201, 4)].into_iter().collect();
+    let mut resolved = resolve_with(100, parent, Some(&installed), no_fetch)
+        .await
+        .unwrap();
+    resolved.extend(
+        resolve_with(200, dlc, Some(&installed), no_fetch)
+            .await
+            .unwrap(),
+    );
+    let mut apps: Vec<_> = resolved
+        .download_selections(&installed, "public", false)
+        .into_iter()
+        .map(|s| (s.depot_id, s.app_id, s.manifest_id))
+        .collect();
+    apps.sort();
+    assert_eq!(apps, vec![(101, 100, 1), (102, 100, 2), (201, 200, 5)]);
+}
+
+#[tokio::test]
 async fn license_only_dlc_has_no_rows() {
     let parent = appinfo(r#""depots" { "101" { "manifests" { "public" { "gid" "1" } } } }"#);
     // No depots object at all, as most DLC appinfo.
