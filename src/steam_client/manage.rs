@@ -410,7 +410,7 @@ impl SteamClient {
         // Platform-matched, non-DLC depots with a public manifest → InstalledDepots.
         let mut installed_depots: Vec<(u32, u64, u64)> = Vec::new();
         if let Some(depots) = depots_obj {
-            for (depot_id, _obj, public) in platform_depot_rows(depots, platform) {
+            for (depot_id, _obj, public) in platform_depot_rows(depots, appid, platform) {
                 let Some(public) = public else { continue };
                 if let Some(mid) = public
                     .get("gid")

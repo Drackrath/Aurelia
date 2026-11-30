@@ -35,6 +35,15 @@ pub enum PlatformOverride {
 }
 
 impl SteamClient {
+    /// Library root holding DLC `dlc`'s base game `parent`, and whether the
+    /// base game's appmanifest already records the DLC. `None` if not installed.
+    pub async fn dlc_install_target(&self, parent: u32, dlc: u32) -> Option<(PathBuf, bool)> {
+        let manifest = self.appmanifest_path(parent).await.ok()?;
+        let raw = tokio::fs::read_to_string(&manifest).await.ok()?;
+        let root = manifest.parent()?.parent()?.to_path_buf();
+        Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
+    }
+
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
@@ -159,14 +168,22 @@ impl SteamClient {
 
     /// If `appid` is a DLC, return the base game's appid it depends on.
     /// Returns `None` for base games (or if the relationship can't be determined).
-    /// Tries the authoritative PICS appinfo first, then the StoreBrowse service as
-    /// a fallback (some DLC don't carry the parent reference in their PICS appinfo).
-    /// Both sources go over the Steam CM connection — no storefront API.
+    /// Reads the PICS appinfo; asks the StoreBrowse service only for a DLC without
+    /// a parent reference, or when the appinfo is unavailable. Both sources go over
+    /// the Steam CM connection — no storefront API.
     pub async fn resolve_dlc_parent(&self, appid: u32) -> Option<u32> {
-        if let Some(base) = self.dlc_parent_from_pics(appid).await {
-            return Some(base);
+        let vdf = self
+            .pics_buffer(
+                appid,
+                "failed requesting appinfo product info for update metadata",
+            )
+            .await
+            .ok()
+            .and_then(|buffer| find_vdf_in_pics(&buffer).ok());
+        match vdf {
+            Some(vdf) => self.dlc_parent_in(appid, &vdf).await,
+            None => self.dlc_parent_from_store(appid).await,
         }
-        self.dlc_parent_from_store(appid).await
     }
 
     /// DLC → base-game lookup via `StoreBrowse.GetItems` (`related_items.parent_appid`).
@@ -192,17 +209,12 @@ impl SteamClient {
             .filter(|&base| base != 0 && base != appid)
     }
 
-    pub(crate) async fn dlc_parent_from_pics(&self, appid: u32) -> Option<u32> {
-        let connection = self.connection.as_ref()?;
-
-        let buffer = pics_app_buffer(
-            connection,
-            appid,
-            "failed requesting appinfo product info for update metadata",
-        )
-        .await
-        .ok()?;
-        let vdf = find_vdf_in_pics(&buffer).ok()?;
+    /// Base game of `appid`, if its parsed appinfo marks a DLC.
+    pub(crate) async fn dlc_parent_in(
+        &self,
+        appid: u32,
+        vdf: &steam_vdf_parser::Vdf<'_>,
+    ) -> Option<u32> {
         let section = pics_app_section(vdf.value());
 
         let is_dlc = section
@@ -213,15 +225,10 @@ impl SteamClient {
             return None;
         }
 
-        section
-            .get_str(&["extended", "dependantonapp"])
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .or_else(|| {
-                section
-                    .get_str(&["common", "parent"])
-                    .and_then(|s| s.trim().parse::<u32>().ok())
-            })
-            .filter(|&base| base != 0 && base != appid)
+        match dlc_parent_from_section(section, appid) {
+            Some(base) => Some(base),
+            None => self.dlc_parent_from_store(appid).await,
+        }
     }
 
     /// Resolve the display name and Steam install directory for `appid` from PICS
@@ -482,8 +489,11 @@ impl SteamClient {
         // 1. Ensure the DLC's depots are recorded with their dlcappid.
         let mut entries = String::new();
         for (depot_id, manifest_id, size) in depots {
-            if content.contains(&format!("\"{depot_id}\"")) {
-                continue; // already recorded
+            // Recorded already: refresh manifest and size.
+            if let Some(updated) = refresh_depot_entry(&content, *depot_id, *manifest_id, *size) {
+                changed |= updated != content;
+                content = updated;
+                continue;
             }
             entries.push_str(&format!(
                 "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n\t\t\t\"dlcappid\"\t\t\"{dlc_appid}\"\n\t\t}}\n"
@@ -1069,6 +1079,31 @@ pub(crate) fn installed_dlc_depots(raw: &str) -> HashSet<u64> {
         .unwrap_or_default()
         .into_iter()
         .filter(|d| d.is_dlc())
+        .map(|d| u64::from(d.id))
+        .collect()
+}
+
+/// `raw` with depot `id`'s manifest and size replaced; `None` if unrecorded.
+fn refresh_depot_entry(raw: &str, id: u32, manifest: u64, size: u64) -> Option<String> {
+    let block = top_level_block(raw, "InstalledDepots")?;
+    let offset = block.as_ptr() as usize - raw.as_ptr() as usize;
+    let (_, start, end) = child_blocks(block)
+        .into_iter()
+        .find(|(key, ..)| key.parse() == Ok(id))?;
+    let entry = block_set_key(&block[start..=end], "manifest", &manifest.to_string());
+    let entry = block_set_key(&entry, "size", &size.to_string());
+    let mut out = raw.to_string();
+    out.replace_range(offset + start..=offset + end, &entry);
+    Some(out)
+}
+
+/// Installed depots without a `dlcappid` tag.
+pub(crate) fn installed_base_depots(raw: &str) -> HashSet<u64> {
+    top_level_block(raw, "InstalledDepots")
+        .map(depot_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !d.is_dlc())
         .map(|d| u64::from(d.id))
         .collect()
 }

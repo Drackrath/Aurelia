@@ -85,6 +85,28 @@ fn dlc_ids_empty_when_no_listofdlc() {
 }
 
 #[test]
+fn dlc_parent_prefers_dependantonapp_over_parent() {
+    let parent = |raw: &str| {
+        let vdf = find_vdf_in_pics(raw.as_bytes()).expect("parse pics vdf");
+        dlc_parent_from_section(pics_app_section(vdf.value()), 378649)
+    };
+    let both =
+        r#""appinfo" { "common" { "parent" "1" } "extended" { "dependantonapp" "292030" } }"#;
+    assert_eq!(parent(both), Some(292030));
+    assert_eq!(
+        parent(r#""appinfo" { "common" { "parent" " 292030 " } }"#),
+        Some(292030)
+    );
+    // Zero, self or nothing: ask the store.
+    assert_eq!(parent(r#""appinfo" { "common" { "parent" "0" } }"#), None);
+    assert_eq!(
+        parent(r#""appinfo" { "common" { "parent" "378649" } }"#),
+        None
+    );
+    assert_eq!(parent(r#""appinfo" { "common" { "type" "DLC" } }"#), None);
+}
+
+#[test]
 fn installed_dlc_depots_reads_dlcappid_tags() {
     let raw = "\"AppState\"\n{\n\t\"InstalledDepots\"\n\t{\n\
         \t\t\"977954\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"1\"\n\t\t}\n\
@@ -93,6 +115,10 @@ fn installed_dlc_depots_reads_dlcappid_tags() {
     assert_eq!(
         manifests::installed_dlc_depots(raw),
         [1977574u64].into_iter().collect()
+    );
+    assert_eq!(
+        manifests::installed_base_depots(raw),
+        [977954u64].into_iter().collect()
     );
 }
 
@@ -121,4 +147,28 @@ fn denied_ownership_ticket_means_not_owned() {
     assert!(!manifests::ownership_check_inconclusive(&anyhow::anyhow!(
         "Steam returned an empty app ownership ticket for app 10"
     )));
+}
+
+#[test]
+fn reinstalled_dlc_depot_gets_its_new_manifest() {
+    // Depot 1002 collides with the buildid.
+    let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1000\"\n\t\"buildid\"\t\t\"1002\"\n\
+        \t\"InstalledDepots\"\n\t{\n\t\t\"1001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"123\"\n\
+        \t\t\t\"size\"\t\t\"456\"\n\t\t\t\"dlcappid\"\t\t\"2001\"\n\t\t}\n\t}\n}\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("appmanifest_1000.acf");
+    std::fs::write(&path, manifest).unwrap();
+
+    SteamClient::enable_dlc_in_appmanifest(&path, 2001, &[(1001, 999, 77), (1002, 555, 5)])
+        .unwrap();
+
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let depots = crate::core::acf::installed_depots(&raw);
+    assert_eq!(depots.get(&1001), Some(&999));
+    // Matched only a buildid before.
+    assert_eq!(depots.get(&1002), Some(&555));
+    assert_eq!(depots.len(), 2);
+    assert!(raw.contains("\"size\"\t\t\"77\""));
+    assert!(raw.contains("\"buildid\"\t\t\"1002\""));
+    assert_eq!(parse_installed_dlc_appids(&raw), HashSet::from([2001]));
 }

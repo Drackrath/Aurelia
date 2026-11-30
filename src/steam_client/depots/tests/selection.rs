@@ -546,13 +546,13 @@ fn legacy_32bit_depots_yield_to_a_64bit_sibling() {
     // No 64-bit sibling: the only build.
     assert!(superseded_32bit(rows, DepotPlatform::Macos).is_empty());
 
-    let kept: Vec<u32> = pics::platform_depot_rows(rows, DepotPlatform::Windows)
+    let kept: Vec<u32> = pics::platform_depot_rows(rows, 427520, DepotPlatform::Windows)
         .into_iter()
         .map(|(id, ..)| id)
         .collect();
     assert_eq!(kept, vec![427521]);
     assert_eq!(
-        estimate_from_rows(rows, DepotPlatform::Windows).disk_size,
+        estimate_from_rows(rows, 427520, DepotPlatform::Windows).disk_size,
         100
     );
 }

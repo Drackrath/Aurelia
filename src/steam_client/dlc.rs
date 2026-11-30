@@ -82,3 +82,18 @@ pub(crate) fn dlc_ids_from_section(section: &steam_vdf_parser::Value) -> Vec<u32
     }
     dlcs
 }
+
+/// Base game a DLC's appinfo section names, if any.
+pub(crate) fn dlc_parent_from_section(
+    section: &steam_vdf_parser::Value,
+    appid: u32,
+) -> Option<u32> {
+    let id = |path: &[&str]| {
+        section
+            .get_str(path)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    };
+    id(&["extended", "dependantonapp"])
+        .or_else(|| id(&["common", "parent"]))
+        .filter(|&base| base != 0 && base != appid)
+}
