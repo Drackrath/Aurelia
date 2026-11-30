@@ -33,12 +33,14 @@ fn enabled(ctx: &PipelineContext) -> bool {
 
 /// Launches that bring their own setup.
 fn skipped(ctx: &PipelineContext) -> bool {
-    !cfg!(target_os = "linux")
-        || ctx.use_umu
-        || ctx
-            .runner
-            .as_ref()
-            .is_some_and(|r| r.name() == "Luxtorpeda")
+    !cfg!(target_os = "linux") || ctx.use_umu
+}
+
+/// Routed through the luxtorpeda plugin.
+fn luxtorpeda(ctx: &PipelineContext) -> bool {
+    ctx.runner
+        .as_ref()
+        .is_some_and(|r| r.name() == "Luxtorpeda")
 }
 
 /// Find `runtime`, or explain why not.
@@ -80,7 +82,7 @@ impl PipelineStage for ResolveLinuxRuntimeStage {
             .launch_info
             .as_ref()
             .is_some_and(|i| i.target == LaunchTarget::NativeLinux);
-        if !native || skipped(ctx) {
+        if !native || skipped(ctx) || luxtorpeda(ctx) {
             return Ok(());
         }
         let choice = choice(ctx);
@@ -94,12 +96,17 @@ impl PipelineStage for ResolveLinuxRuntimeStage {
     }
 }
 
-/// Proton runtime from its toolmanifest.
-async fn proton_runtime(ctx: &PipelineContext) -> Option<(Runtime, PathBuf)> {
+/// Runtime a compat tool's toolmanifest requires.
+async fn tool_runtime(ctx: &PipelineContext) -> Option<(Runtime, PathBuf)> {
     if !enabled(ctx) || choice(ctx) == RuntimeChoice::None {
         return None;
     }
     let spec = ctx.command_spec.as_ref()?;
+    if luxtorpeda(ctx) {
+        let root = tool_root(&spec.program)?;
+        let runtime = linux_runtime::proton_runtime(&root)?;
+        return Some((runtime, root));
+    }
     if spec.program.file_name().is_none_or(|n| n != "proton") {
         return None;
     }
@@ -118,7 +125,16 @@ async fn proton_runtime(ctx: &PipelineContext) -> Option<(Runtime, PathBuf)> {
     Some((runtime, root))
 }
 
-/// Container exits with Proton; wait.
+/// Nearest folder holding a toolmanifest.
+fn tool_root(program: &std::path::Path) -> Option<PathBuf> {
+    program
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("toolmanifest.vdf").is_file())
+        .map(std::path::Path::to_path_buf)
+}
+
+/// Container exits with the tool; wait.
 fn wait_for_proton(spec: &mut crate::launch::runners::CommandSpec) {
     if let Some(verb) = spec.args.first_mut()
         && verb == "run"
@@ -147,7 +163,7 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         let libraries = crate::library::all_library_roots().await;
         let (located, extra_tools) = match ctx.linux_runtime.clone() {
             Some(located) => (located, Vec::new()),
-            None => match proton_runtime(ctx).await {
+            None => match tool_runtime(ctx).await {
                 Some((runtime, root)) => match find(runtime, false, &libraries)? {
                     Some(located) => (located, vec![root]),
                     None => return Ok(()),

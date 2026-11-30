@@ -526,8 +526,10 @@ impl SteamClient {
                 steam_enabled,
                 own_container: force_umu
                     || umu.is_set()
-                    || force_native_engine
-                    || game_runner != crate::core::config::GameRunner::Auto,
+                    || game_runner == crate::core::config::GameRunner::Umu,
+                luxtorpeda: force_native_engine
+                    || (launcher_config.luxtorpeda_enabled
+                        && game_runner == crate::core::config::GameRunner::Luxtorpeda),
             };
             if let Some(runtime) = super::linux_runtime::needed_runtime(&need).await {
                 self.ensure_linux_runtime(runtime, on_runtime.as_ref())
