@@ -356,6 +356,7 @@ impl SteamClient {
             // used to report overall download progress across depots.
             let mut grand_total_bytes: u64 = 0;
             let mut depot_sizes = HashMap::new();
+            let mut dlc_tags = HashMap::new();
             // UserConfig language, if chosen.
             let mut recorded_language = None;
 
@@ -464,6 +465,9 @@ impl SteamClient {
                                         .unwrap_or(0);
                                     grand_total_bytes += depot_size;
                                     depot_sizes.insert(d_id, depot_size);
+                                    if let Some(dlc) = depots::dlc_app(value, appid) {
+                                        dlc_tags.insert(d_id, dlc);
+                                    }
                                     selections.push(ManifestSelection {
                                         app_id: resolved.source_app(d_id),
                                         depot_id: d_id,
@@ -692,6 +696,15 @@ impl SteamClient {
                         owner: client_clone.steam_id(),
                     },
                 )
+                .map(|()| {
+                    if let Err(e) = super::manifests::tag_dlc_depots(
+                        &manifest_path,
+                        &successful_depots,
+                        &dlc_tags,
+                    ) {
+                        tracing::warn!("failed tagging DLC depots for app {appid}: {e:#}");
+                    }
+                })
             };
             let manifest_result = manifest_result.and_then(|()| match &switch {
                 Some(switch) => switch.finish(&install_dir, &manifest_path, &successful_depots),

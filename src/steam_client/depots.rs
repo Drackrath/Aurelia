@@ -42,9 +42,12 @@ pub(crate) fn accessible_total(total: u64, sizes: &HashMap<u32, u64>, skipped: &
 }
 
 /// Installed DLC depots are optional.
-pub(crate) fn mark_dlc_optional(selections: &mut [ManifestSelection], dlc_depots: &HashSet<u64>) {
+pub(crate) fn mark_dlc_optional(
+    selections: &mut [ManifestSelection],
+    dlc_depots: &HashMap<u64, u32>,
+) {
     for selection in selections {
-        if dlc_depots.contains(&(selection.depot_id as u64)) {
+        if dlc_depots.contains_key(&(selection.depot_id as u64)) {
             selection.required = false;
         }
     }
@@ -67,6 +70,19 @@ pub(crate) struct ResolvedDepots {
 impl ResolvedDepots {
     pub fn source_app(&self, depot_id: u32) -> u32 {
         self.sources.get(&depot_id).copied().unwrap_or(self.app_id)
+    }
+
+    /// Add `other`'s depots missing here.
+    pub fn extend(&mut self, other: ResolvedDepots) {
+        for (key, row) in other.rows.iter() {
+            if let Ok(depot_id) = key.parse()
+                && !self.rows.contains_key(key)
+            {
+                // Unresolved rows too, else `source_app` falls back to this app.
+                self.sources.insert(depot_id, other.source_app(depot_id));
+                self.rows.insert(key.clone(), row.clone());
+            }
+        }
     }
 
     pub fn manifest_ids(&self, branch: &str) -> HashMap<u64, u64> {
@@ -285,14 +301,7 @@ where
         }
     }
     let mut resolved = resolve_with(parent, depots_section(tagged), None, &mut fetch).await?;
-    let own = resolve_with(dlc, depots_section(own), None, fetch).await?;
-    for (key, row) in own.rows.iter() {
-        // Unresolved rows too, else `source_app` falls back to the parent.
-        if let Ok(depot_id) = key.parse() {
-            resolved.sources.insert(depot_id, own.source_app(depot_id));
-        }
-        resolved.rows.insert(key.clone(), row.clone());
-    }
+    resolved.extend(resolve_with(dlc, depots_section(own), None, fetch).await?);
     Ok(resolved)
 }
 
