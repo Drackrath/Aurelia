@@ -500,13 +500,13 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Running => cmd_running(json),
         Command::Stop { app_id, force } => cmd_stop(app_id, force, json).await,
         Command::Enable {
-            app_id,
+            app_ids,
             restart_steam,
-        } => cmd_set_dlc(app_id, true, restart_steam, json).await,
+        } => cmd_set_dlc(&app_ids, true, restart_steam, json).await,
         Command::Disable {
-            app_id,
+            app_ids,
             restart_steam,
-        } => cmd_set_dlc(app_id, false, restart_steam, json).await,
+        } => cmd_set_dlc(&app_ids, false, restart_steam, json).await,
         Command::Branches { app_id } => cmd_branches(app_id, json).await,
         Command::SetBranch { app_id, branch } => cmd_set_branch(app_id, branch, json).await,
         Command::SetLanguage { app_id, language } => cmd_set_language(app_id, language, json).await,

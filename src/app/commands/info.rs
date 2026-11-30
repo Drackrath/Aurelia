@@ -16,27 +16,32 @@ use std::path::PathBuf;
 type DlcList = Vec<(u32, Option<String>)>;
 
 pub(crate) async fn cmd_set_dlc(
-    app_id: u32,
+    app_ids: &[u32],
     enable: bool,
     restart_steam: bool,
     json: bool,
 ) -> Result<()> {
     let client = restored_client().await?;
+    let verb = if enable { "enable" } else { "disable" };
 
     // Steam flushes its in-memory app state on exit, so the edit must happen while
     // Steam is stopped to survive. With --restart-steam: stop → edit → start.
+    // Several DLC share that one restart.
     let manage_steam = steam_guard_stop_optional(restart_steam, json)?;
 
-    let base = with_steam_stopped(manage_steam, json, async {
-        client
-            .set_dlc_enabled(app_id, enable)
-            .await
-            .with_context(|| {
-                format!(
-                    "failed to {} DLC {app_id}",
-                    if enable { "enable" } else { "disable" }
-                )
-            })
+    let bases = with_steam_stopped(manage_steam, json, async {
+        let mut bases = Vec::with_capacity(app_ids.len());
+        let mut failed = Vec::new();
+        for &app_id in app_ids {
+            match client.set_dlc_enabled(app_id, enable).await {
+                Ok(base) => bases.push((app_id, base)),
+                Err(error) => failed.push(format!("{app_id}: {error:#}")),
+            }
+        }
+        if !failed.is_empty() {
+            bail!("failed to {verb} DLC {}", failed.join("; "));
+        }
+        Ok(bases)
     })
     .await?;
     let steam_restarted = manage_steam;
@@ -45,9 +50,12 @@ pub(crate) async fn cmd_set_dlc(
     let restart_required = !manage_steam && SteamClient::steam_is_running();
 
     if json {
+        // First id keeps the old shape.
+        let (first, first_base) = bases.first().copied().unzip();
         print_json(&serde_json::json!({
-            "app_id": app_id,
-            "base_app_id": base,
+            "app_id": first,
+            "base_app_id": first_base,
+            "app_ids": bases.iter().map(|(id, _)| id).collect::<Vec<_>>(),
             "status": action,
             "steam_restarted": steam_restarted,
             "steam_restart_required": restart_required,
@@ -55,10 +63,12 @@ pub(crate) async fn cmd_set_dlc(
         return Ok(());
     }
 
-    cli_println!("DLC {app_id} {action} for base game {base}.");
+    for (app_id, base) in &bases {
+        cli_println!("DLC {app_id} {action} for base game {base}.");
+    }
     if enable {
         cli_println!(
-            "(Toggles the flag only — run `aurelia install {app_id}` if the content isn't downloaded.)"
+            "(Toggles the flag only — run `aurelia install <dlc>` if the content isn't downloaded.)"
         );
     }
     if restart_required {

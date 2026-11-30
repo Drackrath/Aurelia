@@ -363,7 +363,9 @@ pub(crate) enum Command {
     },
     /// Enable an installed DLC for its base game.
     Enable {
-        app_id: u32,
+        /// One or more DLC app ids; several share a single Steam restart.
+        #[arg(required = true, value_name = "APP_ID")]
+        app_ids: Vec<u32>,
         /// Stop Steam while applying the change, then restart it, so the running
         /// client picks it up. Steam reads DLC state only at startup.
         #[arg(short = 'r', long)]
@@ -371,7 +373,9 @@ pub(crate) enum Command {
     },
     /// Disable a DLC for its base game.
     Disable {
-        app_id: u32,
+        /// One or more DLC app ids; several share a single Steam restart.
+        #[arg(required = true, value_name = "APP_ID")]
+        app_ids: Vec<u32>,
         /// Stop Steam while applying the change, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
