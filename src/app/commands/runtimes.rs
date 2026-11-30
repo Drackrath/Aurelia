@@ -494,6 +494,8 @@ pub(crate) async fn cmd_steam_runtime_status(json: bool) -> Result<()> {
     let runner_configured = !runner.is_empty();
     let running =
         aurelia::steam_client::SteamClient::is_steam_running_in_prefix(&steam_cfg.wine_prefix);
+    let logged_in = running && aurelia::core::steam_host::master_steam_is_logged_on();
+    let saved_login = aurelia::core::steam_host::master_steam_has_saved_login();
 
     if json {
         print_json(&serde_json::json!({
@@ -502,8 +504,8 @@ pub(crate) async fn cmd_steam_runtime_status(json: bool) -> Result<()> {
             "layout_kind": steam_cfg.layout_kind,
             "steam_exe": steam_cfg.steam_exe,
             "steam_exe_present": steam_exe_present,
-            "logged_in": running
-                && aurelia::core::steam_host::master_steam_is_logged_on(),
+            "logged_in": logged_in,
+            "saved_login": saved_login,
             "running": running,
             "steam_runtime_runner": runner_configured.then_some(runner.clone()),
             "steam_runtime_runner_configured": runner_configured,
@@ -525,11 +527,11 @@ pub(crate) async fn cmd_steam_runtime_status(json: bool) -> Result<()> {
         );
         cli_println!(
             "Logged in         : {}",
-            if running && aurelia::core::steam_host::master_steam_is_logged_on() {
-                "yes"
-            } else {
-                "no"
-            }
+            if logged_in { "yes" } else { "no" }
+        );
+        cli_println!(
+            "Saved login       : {}",
+            if saved_login { "yes" } else { "no" }
         );
         cli_println!("Steam running     : {}", if running { "yes" } else { "no" });
         if let Some(exe) = &steam_cfg.steam_exe {

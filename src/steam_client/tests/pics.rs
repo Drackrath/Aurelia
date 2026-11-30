@@ -51,7 +51,10 @@ fn untagged_entry_target_follows_the_host() {
         parsed_targets(&vdf, DepotPlatform::Windows),
         [WindowsProton, WindowsProton]
     );
-    assert_eq!(parsed_targets(&vdf, DepotPlatform::Macos), [NativeMacos]);
+    assert_eq!(
+        parsed_targets(&vdf, DepotPlatform::Macos),
+        [NativeMacos, WindowsProton]
+    );
 }
 
 #[test]
@@ -62,14 +65,17 @@ fn mac_builds_run_only_on_a_mac() {
            "1" { "executable" "Balatro.app" "config" { "oslist" "macos" } }
            "2" { "executable" "balatro.sh" "config" { "oslist" "linux" } }"#,
     );
-    assert_eq!(parsed_targets(&vdf, DepotPlatform::Macos), [NativeMacos]);
+    assert_eq!(
+        parsed_targets(&vdf, DepotPlatform::Macos),
+        [WindowsProton, NativeMacos]
+    );
     assert_eq!(
         parsed_targets(&vdf, DepotPlatform::Linux),
         [WindowsProton, NativeLinux]
     );
     assert_eq!(
         parsed_targets(&vdf, DepotPlatform::Windows),
-        [WindowsProton, NativeLinux]
+        [WindowsProton]
     );
 
     let mac_only =

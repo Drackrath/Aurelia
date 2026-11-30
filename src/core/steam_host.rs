@@ -331,6 +331,37 @@ pub fn start_steam_detached(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Whether `loginusers.vdf` records an account Steam signs in on its own.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn loginusers_auto_login(text: &str) -> bool {
+    let mut account = false;
+    let mut auto_login = false;
+    for line in text.lines() {
+        let parts = crate::core::acf::extract_quoted_values(line.trim());
+        match parts.as_slice() {
+            // SteamID64 starts a new account block
+            [id] if id.len() >= 17 && id.chars().all(|c| c.is_ascii_digit()) => {
+                account = false;
+                auto_login = false;
+            }
+            [key, value] if key.eq_ignore_ascii_case("AccountName") => {
+                account = !value.is_empty();
+            }
+            [key, value]
+                if key.eq_ignore_ascii_case("AutoLogin")
+                    || key.eq_ignore_ascii_case("AllowAutoLogin") =>
+            {
+                auto_login = value == "1";
+            }
+            _ => {}
+        }
+        if account && auto_login {
+            return true;
+        }
+    }
+    false
+}
+
 /// Latest logged-on state in connection-log text.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn connection_log_logged_on(text: &str) -> Option<bool> {
@@ -418,6 +449,27 @@ pub fn master_steam_is_logged_on() -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn master_steam_is_logged_on() -> bool {
+    false
+}
+
+/// The master prefix remembers an account, so the client signs in without
+/// asking. Works while Steam is closed, unlike the connection log.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn master_steam_has_saved_login() -> bool {
+    let Some(steam_exe) = get_master_steam_config().steam_exe else {
+        return false;
+    };
+    let Some(steam_dir) = steam_exe.parent() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(steam_dir.join("config/loginusers.vdf")) else {
+        return false;
+    };
+    loginusers_auto_login(&text)
+}
+
+#[cfg(target_os = "windows")]
+pub fn master_steam_has_saved_login() -> bool {
     false
 }
 
