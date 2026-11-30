@@ -460,6 +460,7 @@ async fn ensure_pinned_build(
         on_disk: 0,
         auto_attempts: 0,
         language: None,
+        steam_deck: false,
     };
     let installed = crate::app::commands::install::install_with(client, request, json).await;
     announce(if installed.is_ok() {

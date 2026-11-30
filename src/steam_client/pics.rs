@@ -27,7 +27,7 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
         if !depots::required_depot(value, app_id) {
             continue;
         }
-        if !should_keep_depot(depots::depot_oslist(value), platform) {
+        if !should_keep_depot(depots::depot_oslist(value), platform) || depots::deck_only(value) {
             continue;
         }
         let public = obj

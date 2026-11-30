@@ -556,3 +556,42 @@ fn legacy_32bit_depots_yield_to_a_64bit_sibling() {
         100
     );
 }
+
+#[test]
+fn steam_deck_depots_are_skipped() {
+    let vdf = appinfo(
+        r#""depots" {
+            "252373" { "config" { "oslist" "linux" } }
+            "252374" { "config" { "oslist" "linux" "steamdeck" "1" } }
+        }"#,
+    );
+    let rows = vdf.value().get_obj(&["depots"]).unwrap();
+    let kept: Vec<u32> = pics::platform_depot_rows(rows, 252370, DepotPlatform::Linux)
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert_eq!(kept, vec![252373]);
+}
+
+#[tokio::test]
+async fn update_keeps_appinfo_depot_order() {
+    let child = appinfo(
+        r#""depots" {
+            "252373" { "manifests" { "public" { "gid" "1" } } }
+            "252374" { "manifests" { "public" { "gid" "2" } } }
+            "252371" { "manifests" { "public" { "gid" "3" } } }
+        }"#,
+    );
+    let resolved = resolve_with(252370, child, None, |_| {
+        std::future::ready(Err(anyhow!("ordinary depots need no parent request")))
+    })
+    .await
+    .unwrap();
+    let installed: HashMap<u64, u64> = [(252374, 2), (252371, 3), (252373, 1)].into();
+    let order: Vec<u32> = resolved
+        .download_selections(&installed, "public", false)
+        .iter()
+        .map(|s| s.depot_id)
+        .collect();
+    assert_eq!(order, vec![252373, 252374, 252371]);
+}

@@ -97,6 +97,7 @@ pub struct InstallOptions {
     pub branch: Option<String>,
     /// Chosen language, already validated.
     pub language: Option<String>,
+    pub steam_deck: bool,
     /// Manifest platform override handling.
     pub platform_override: crate::steam_client::PlatformOverride,
 }
@@ -213,6 +214,7 @@ impl SteamClient {
             branch,
             language: chosen_language,
             platform_override,
+            steam_deck,
         } = opts;
         let connection = self.require_connection_owned()?;
 
@@ -428,6 +430,9 @@ impl SteamClient {
                                     Some(mid)
                                 } else {
                                     let match_os = should_keep_depot(oslist, platform)
+                                        && (steam_deck
+                                            || !depots::deck_only(value)
+                                            || installed.contains_key(&u64::from(d_id)))
                                         && depots::depot_matches_language(value, &language)
                                         && !superseded.contains(&d_id);
 
