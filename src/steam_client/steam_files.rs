@@ -228,6 +228,16 @@ impl SteamClient {
         }
     }
 
+    /// Fails as [`Self::lease_steam_files`] would now, without stopping Steam. For
+    /// long work that leases only once it is done, so a refusal still comes first.
+    pub fn check_steam_files(&self, files: &[&Path]) -> Result<()> {
+        let held = (HOST_HOLD.steam.running)() && files.iter().any(|f| f.exists());
+        if held && !self.steam_files.may_restart {
+            return Err(steam_running_error());
+        }
+        Ok(())
+    }
+
     /// Writers take this before any long work, so a refusal comes first.
     pub async fn lease_steam_files(&self, files: &[&Path]) -> Result<Lease> {
         let files = files.iter().map(|f| f.to_path_buf()).collect();

@@ -82,11 +82,18 @@ pub(crate) struct InstallRequest {
     pub(crate) language: Option<String>,
 }
 
+/// `app_id`'s appmanifest in `library`.
+fn appmanifest(library: &str, app_id: u32) -> std::path::PathBuf {
+    std::path::Path::new(library)
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"))
+}
+
 /// Install, keeping the backlog in step.
 /// Bytes already installed for `app_id` in `library`.
 fn installed_size(library: &str, app_id: u32) -> u64 {
     let steamapps = std::path::Path::new(library).join("steamapps");
-    std::fs::read_to_string(steamapps.join(format!("appmanifest_{app_id}.acf")))
+    std::fs::read_to_string(appmanifest(library, app_id))
         .ok()
         .and_then(|raw| aurelia::core::acf::parse_app_manifest(&raw).install_dir)
         .map_or(0, |dir| {
@@ -263,12 +270,24 @@ pub(crate) async fn install_with(
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
-    // Steam must stay closed from the mapping until the install ends.
-    let mapping_lease = match &pending_mapping {
+    // Over an installed build, Steam must stay closed from the mapping until the
+    // install ends, or it switches the build itself. A fresh install leaves Steam
+    // nothing to switch, so its mapping waits for the end and Steam stays open, but
+    // a refusal still comes first. A Steam restarted before the download would read
+    // the new appmanifest.
+    let fresh = !is_dlc && !appmanifest(&library_root, app_id).exists();
+    let (early_mapping, late_mapping) = match pending_mapping {
+        Some(pending) if fresh => (None, Some(pending)),
+        pending => (pending, None),
+    };
+    let mapping_lease = match &early_mapping {
         Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
         None => None,
     };
-    let applied = pending_mapping
+    if let Some(pending) = &late_mapping {
+        client.check_steam_files(&[&pending.config_vdf()])?;
+    }
+    let mut applied = early_mapping
         .as_ref()
         .map(|p| windows_build::apply_mapping(p, app_id, json))
         .unwrap_or_default();
@@ -338,6 +357,11 @@ pub(crate) async fn install_with(
     if refused && let Ok(prior) = prior {
         restore_backlog(app_id, prior, auto_attempts > 0);
         return outcome.map(|()| serde_json::Value::Null);
+    }
+    if outcome.is_ok()
+        && let Some(pending) = &late_mapping
+    {
+        applied = windows_build::apply_mapping_leased(client, pending, app_id, json).await;
     }
     finish_backlog(app_id, record, &state, outcome)?;
     drop(mapping_lease);
