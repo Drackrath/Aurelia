@@ -76,7 +76,7 @@ fn installed_dlc_depots_become_optional() {
             pinned: false,
         },
     ];
-    let dlc: HashSet<u64> = [1977574].into_iter().collect();
+    let dlc: HashMap<u64, u32> = [(1977574, 1977570)].into_iter().collect();
     mark_dlc_optional(&mut selections, &dlc);
     assert!(selections[0].required);
     assert!(!selections[1].required);

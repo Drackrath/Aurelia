@@ -824,7 +824,7 @@ impl SteamClient {
                 (Vec::new(), None)
             } else {
                 let selected = (!local_manifests.is_empty()).then_some(&local_manifests);
-                let resolved = match depots::fetch(&connection, appid, selected).await {
+                let mut resolved = match depots::fetch(&connection, appid, selected).await {
                     Ok(resolved) => resolved,
                     Err(error) => {
                         emit_failed_err(&tx, "depot metadata", &error).await;
@@ -834,6 +834,18 @@ impl SteamClient {
                         return;
                     }
                 };
+                // A DLC's own depots are only in its own appinfo.
+                let own: HashSet<u32> = dlc_depots
+                    .iter()
+                    .filter(|(depot, _)| !resolved.rows.contains_key(&depot.to_string()))
+                    .map(|(_, &dlc)| dlc)
+                    .collect();
+                for dlc in own {
+                    match depots::fetch(&connection, dlc, selected).await {
+                        Ok(dlc_resolved) => resolved.extend(dlc_resolved),
+                        Err(error) => tracing::warn!("Skipping DLC {dlc} depots: {error:#}"),
+                    }
+                }
                 let mut selections =
                     resolved.download_selections(&local_manifests, &active_branch, verify_mode);
                 depots::mark_dlc_optional(&mut selections, &dlc_depots);

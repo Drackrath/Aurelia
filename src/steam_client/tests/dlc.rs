@@ -114,7 +114,7 @@ fn installed_dlc_depots_reads_dlcappid_tags() {
         \t}\n}\n";
     assert_eq!(
         manifests::installed_dlc_depots(raw),
-        [1977574u64].into_iter().collect()
+        [(1977574u64, 1977570)].into_iter().collect()
     );
     assert_eq!(
         manifests::installed_base_depots(raw),
@@ -165,4 +165,24 @@ fn reinstalled_dlc_depot_gets_its_new_manifest() {
     assert!(raw.contains("\"size\"\t\t\"77\""));
     assert!(raw.contains("\"buildid\"\t\t\"1002\""));
     assert_eq!(parse_installed_dlc_appids(&raw), HashSet::from([2001]));
+}
+
+#[test]
+fn base_install_tags_dlc_depots() {
+    let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1000\"\n\t\"SizeOnDisk\"\t\t\"30\"\n\
+        \t\"InstalledDepots\"\n\t{\n\
+        \t\t\"1001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"11\"\n\t\t\t\"size\"\t\t\"10\"\n\t\t}\n\
+        \t\t\"2001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"21\"\n\t\t\t\"size\"\t\t\"20\"\n\t\t}\n\
+        \t}\n}\n";
+    let depots = [(1001, 11, 10), (2001, 21, 20)];
+    let raw = manifests::tag_dlc_depots(manifest, &depots, &HashMap::from([(2001, 2000)]));
+    assert_eq!(
+        manifests::installed_dlc_depots(&raw),
+        HashMap::from([(2001, 2000)])
+    );
+    assert_eq!(
+        crate::core::acf::installed_depots(&raw),
+        HashMap::from([(1001, 11), (2001, 21)])
+    );
+    assert!(raw.contains("\"SizeOnDisk\"\t\t\"30\""));
 }
