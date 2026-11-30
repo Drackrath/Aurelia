@@ -161,7 +161,7 @@ pub use manifests::{AppManifestSpec, PlatformOverride};
 mod process;
 
 mod steam_files;
-pub use steam_files::{Lease, restart_stopped_steam};
+pub use steam_files::{Lease, restart_stopped_steam, steam_running};
 
 mod storequery;
 

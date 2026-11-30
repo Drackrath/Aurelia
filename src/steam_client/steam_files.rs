@@ -69,7 +69,7 @@ impl Hold {
         let held = running && files.iter().any(|f| f.exists());
         let stopped_steam = match (held, access.may_restart) {
             (false, _) => false,
-            (true, false) => return Err(steam_running_error()),
+            (true, false) => return Err(undone()),
             (true, true) => {
                 tracing::warn!("Stopping Steam until Aurelia's change is done");
                 (self.steam.stop)()?;
@@ -186,12 +186,17 @@ impl Drop for Lease {
     }
 }
 
-fn steam_running_error() -> anyhow::Error {
+/// Refuse a change because Steam is running; `why` says what Steam would do.
+pub fn steam_running(why: impl std::fmt::Display) -> anyhow::Error {
     TypedError::new(
         ErrorKind::SteamRunning,
-        "Steam is running and would undo this change",
+        format!("{why}. Close Steam and run the command again, or add -r."),
     )
     .into()
+}
+
+fn undone() -> anyhow::Error {
+    steam_running("Steam is running and would undo this change")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -233,7 +238,7 @@ impl SteamClient {
     pub fn check_steam_files(&self, files: &[&Path]) -> Result<()> {
         let held = (HOST_HOLD.steam.running)() && files.iter().any(|f| f.exists());
         if held && !self.steam_files.may_restart {
-            return Err(steam_running_error());
+            return Err(undone());
         }
         Ok(())
     }

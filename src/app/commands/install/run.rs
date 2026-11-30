@@ -161,12 +161,12 @@ pub(crate) async fn install_with(
         if windows_build::steam_prefers_linux(host, platform, available, is_dlc) {
             (
                 PlatformOverride::WindowsOnLinux,
-                windows_build::plan_mapping(app_id, restart_steam)?,
+                windows_build::plan_mapping(client, app_id)?,
             )
         } else if windows_build::native_with_windows_twin(host, platform, available, is_dlc) {
             (
                 PlatformOverride::Clear,
-                windows_build::plan_unmapping(app_id, restart_steam)?,
+                windows_build::plan_unmapping(client, app_id)?,
             )
         } else {
             (PlatformOverride::Keep, None)
@@ -275,11 +275,18 @@ pub(crate) async fn install_with(
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
+    // An unattended resume never stops Steam. With Steam open it would re-check
+    // every downloaded file only to be refused, so it waits.
+    if auto_attempts > 0
+        && let Some(manifest) = &manifest
+    {
+        client.check_steam_files(&[manifest])?;
+    }
+
     // Over an installed build, Steam must stay closed from the mapping until the
     // install ends, or it switches the build itself. A fresh install leaves Steam
-    // nothing to switch, so its mapping waits for the end and Steam stays open, but
-    // a refusal still comes first. A Steam restarted before the download would read
-    // the new appmanifest.
+    // nothing to switch, so its mapping waits for the end and Steam stays open. A
+    // Steam restarted before the download would read the new appmanifest.
     let fresh = !is_dlc && manifest.as_ref().is_some_and(|m| !m.exists());
     let (early_mapping, late_mapping) = match pending_mapping {
         Some(pending) if fresh => (None, Some(pending)),
@@ -289,9 +296,6 @@ pub(crate) async fn install_with(
         Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
         None => None,
     };
-    if let Some(pending) = &late_mapping {
-        client.check_steam_files(&[&pending.config_vdf()])?;
-    }
     let mut applied = early_mapping
         .as_ref()
         .map(|p| windows_build::apply_mapping(p, app_id, json))
@@ -319,54 +323,48 @@ pub(crate) async fn install_with(
     };
     note_backlog(backlog::upsert(record.clone()));
 
-    let outcome: Result<()> = async {
-        // An unattended resume never stops Steam. With Steam open it would
-        // re-check every downloaded file only to be refused, so it waits.
-        if auto_attempts > 0
-            && let Some(manifest) = &manifest
-        {
-            client.check_steam_files(&[manifest])?;
+    let outcome = match client
+        .install_game(
+            app_id,
+            platform,
+            InstallOptions {
+                cached_vdf,
+                library_override: Some(library_root.clone()),
+                language,
+                platform_override,
+                ..Default::default()
+            },
+            Arc::clone(&state),
+        )
+        .await
+    {
+        Ok(rx) => {
+            // `install_game` resolves and creates the target before returning.
+            // Persist it now so a daemon crash still leaves `forget --delete-files`
+            // with enough information to safely clean up the partial directory.
+            if let Ok(s) = state.read() {
+                record.name = s.app_name.clone();
+                record.install_dir = s.install_dir.clone();
+                record.total_bytes = s.total_bytes;
+            }
+            note_backlog(backlog::upsert(record.clone()));
+            match drive_progress_until(rx, json).await {
+                Ok(true) => Ok(()),
+                Ok(false) if stop_requested(&state) => Err(anyhow::anyhow!(TypedError::new(
+                    ErrorKind::Cancelled,
+                    "download stopped"
+                ))),
+                Ok(false) => bail!("install of app {app_id} ended without a result"),
+                Err(err) => Err(err),
+            }
         }
-        let rx = client
-            .install_game(
-                app_id,
-                platform,
-                InstallOptions {
-                    cached_vdf,
-                    library_override: Some(library_root.clone()),
-                    language,
-                    platform_override,
-                    ..Default::default()
-                },
-                Arc::clone(&state),
-            )
-            .await
-            .with_context(|| format!("failed to start install for app {app_id}"))?;
-        // `install_game` resolves and creates the target before returning.
-        // Persist it now so a daemon crash still leaves `forget --delete-files`
-        // with enough information to safely clean up the partial directory.
-        if let Ok(s) = state.read() {
-            record.name = s.app_name.clone();
-            record.install_dir = s.install_dir.clone();
-            record.total_bytes = s.total_bytes;
-        }
-        note_backlog(backlog::upsert(record.clone()));
-        match drive_progress_until(rx, json).await {
-            Ok(true) => Ok(()),
-            Ok(false) if stop_requested(&state) => Err(anyhow::anyhow!(TypedError::new(
-                ErrorKind::Cancelled,
-                "download stopped"
-            ))),
-            Ok(false) => bail!("install of app {app_id} ended without a result"),
-            Err(err) => Err(err),
-        }
-    }
-    .await;
+        Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
+    };
     // A refusal left the install as it was, and any download waits in the stage,
-    // so put the backlog back as it was, attempt count included.
+    // so put the backlog back as it was.
     let refused = matches!(&outcome, Err(e) if classify(e).kind == ErrorKind::SteamRunning);
     if refused && let Ok(prior) = prior {
-        restore_backlog(app_id, prior, auto_attempts > 0);
+        restore_backlog(app_id, prior);
         return outcome.map(|()| serde_json::Value::Null);
     }
     if outcome.is_ok()
@@ -390,15 +388,11 @@ pub(crate) async fn install_with(
 }
 
 /// Put back the backlog entry an install replaced before Steam refused it.
-fn restore_backlog(app_id: u32, prior: Option<backlog::BacklogEntry>, unattended: bool) {
-    let Some(mut entry) = prior else {
-        return note_backlog(backlog::remove(app_id));
-    };
-    if unattended {
-        // Steam refused the attempt this resume counted.
-        entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
-    }
-    note_backlog(backlog::upsert(entry));
+fn restore_backlog(app_id: u32, prior: Option<backlog::BacklogEntry>) {
+    note_backlog(match prior {
+        Some(entry) => backlog::upsert(entry),
+        None => backlog::remove(app_id).map(drop),
+    });
 }
 
 /// Log, never fail on, backlog writes.
@@ -611,7 +605,16 @@ pub(crate) async fn resume_entries(
             // Manifest keeps the earlier choice.
             language: None,
         };
-        if let Err(e) = run_install(request, json).await {
+        let result = run_install(request, json).await;
+        if auto && matches!(&result, Err(e) if classify(e).kind == ErrorKind::SteamRunning) {
+            // Steam refused it before it changed anything, so it doesn't count.
+            note_backlog(backlog::update(|entries| {
+                if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
+                    entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
+                }
+            }));
+        }
+        if let Err(e) = result {
             if ids.len() == 1 {
                 return Err(e);
             }

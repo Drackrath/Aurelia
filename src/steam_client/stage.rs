@@ -8,7 +8,7 @@ use super::platform_switch::{Depot, NoRoom, OldContent, SwitchFiles, key, rebuil
 use super::steam_files::Lease;
 use super::*;
 use crate::core::acf;
-use crate::core::error::{ErrorKind, TypedError, classify};
+use crate::core::error::{ErrorKind, classify};
 use crate::library::depot_browser::{EntryKind, entry_kind};
 
 /// A new build staged beside the live install. A running Steam keeps a whole old
@@ -315,11 +315,9 @@ pub(crate) async fn lease_to_apply(
     download: &str,
 ) -> Result<Lease> {
     match client.lease_steam_files(&[manifest_path]).await {
-        Err(err) if classify(&err).kind == ErrorKind::SteamRunning => Err(TypedError::new(
-            ErrorKind::SteamRunning,
-            format!("{download}. Close Steam and run the command again, or add -r, to apply it."),
-        )
-        .into()),
+        Err(err) if classify(&err).kind == ErrorKind::SteamRunning => {
+            Err(super::steam_running(download))
+        }
         leased => leased,
     }
 }
