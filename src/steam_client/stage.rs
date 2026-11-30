@@ -305,27 +305,28 @@ pub(crate) async fn lease_to_apply(
 /// Where `appid`'s change to the install at `root` stages:
 /// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores. Never under
 /// `common`, where it could pass for a game's folder. Moving files in needs one
-/// volume, so an install on another volume stages inside itself.
+/// volume, so an install not known to share the record's stages inside itself.
 fn location(record: &Path, appid: u32, root: &Path) -> PathBuf {
     match record.parent() {
-        Some(steamapps) if !same_volume(steamapps, root) => root.join(".aurelia-staging"),
-        _ => record
+        Some(steamapps) if same_volume(steamapps, root) => record
             .with_file_name("aurelia-staging")
             .join(appid.to_string()),
+        _ => root.join(".aurelia-staging"),
     }
 }
 
-/// Whether `a` and `b` are on one volume, as far as can be told.
+/// Whether `a` and `b` are known to be on one volume.
 #[cfg(unix)]
 fn same_volume(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => true,
+        _ => false,
     }
 }
 
+/// Windows can't tell a junctioned install's volume this way.
 #[cfg(not(unix))]
 fn same_volume(_: &Path, _: &Path) -> bool {
-    true
+    false
 }
