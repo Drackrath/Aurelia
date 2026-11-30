@@ -19,9 +19,9 @@ pub(crate) struct Stage {
     /// The live install.
     root: PathBuf,
     /// The game's appmanifest.
-    record: PathBuf,
-    /// Steam's record when staging began. Commit refuses once it changes.
-    base: SteamRecord,
+    manifest_path: PathBuf,
+    /// The appmanifest when staging began. Commit refuses once it changes.
+    base: ManifestSnapshot,
     /// Changed or new files, the only ones the download writes.
     pub(super) changed: Arc<HashSet<String>>,
     /// New-build symlinks.
@@ -32,10 +32,10 @@ pub(crate) struct Stage {
     pub(super) removed: Vec<String>,
 }
 
-/// Steam's record of a game, as far as staging cares: the installed build and
-/// how far Steam's own update of it has got.
+/// What Steam records of a game, as far as staging cares: the installed build
+/// and how far Steam's own update of it has got.
 #[derive(PartialEq)]
-pub(super) struct SteamRecord {
+pub(super) struct ManifestSnapshot {
     depots: HashMap<u64, u64>,
     /// `StateFlags` without update-required (2), which Steam sets on its own
     /// before it touches any file.
@@ -44,12 +44,12 @@ pub(super) struct SteamRecord {
     downloading: bool,
 }
 
-impl SteamRecord {
-    pub(super) fn read(record: &Path) -> Self {
-        let raw = std::fs::read_to_string(record).unwrap_or_default();
+impl ManifestSnapshot {
+    pub(super) fn read(manifest_path: &Path) -> Self {
+        let raw = std::fs::read_to_string(manifest_path).unwrap_or_default();
         let manifest = acf::parse_app_manifest(&raw);
         let downloading = manifest.app_id.is_some_and(|appid| {
-            record
+            manifest_path
                 .with_file_name("downloading")
                 .join(appid.to_string())
                 .exists()
@@ -63,19 +63,19 @@ impl SteamRecord {
 }
 
 impl Stage {
-    /// Stage the change from the build `record` lists at `root` to
+    /// Stage the change from the build `manifest_path` records at `root` to
     /// `selections`, with the `dropped` depots removed. Fails with `DiskFull`
     /// before writing anything.
     pub(crate) async fn prepare(
         client: &SteamClient,
-        record: &Path,
+        manifest_path: &Path,
         appid: u32,
         root: &Path,
         dropped: &[u32],
         selections: &mut Vec<ManifestSelection>,
         resolved: &depots::ResolvedDepots,
     ) -> Result<Self> {
-        let base = SteamRecord::read(record);
+        let base = ManifestSnapshot::read(manifest_path);
         let replaced =
             |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
         let (old, mut kept): (Vec<Depot>, Vec<Depot>) = base
@@ -93,12 +93,14 @@ impl Stage {
             .collect();
         let files = client.switch_files(&old, &new, &kept, |_| {}).await;
         skip_unreadable(selections, &files.unknown, appid)?;
-        let dir = location(record, appid, root);
+        let dir = location(manifest_path, appid, root);
         let free = crate::core::fsutil::available_space(root);
-        let (root, record) = (root.to_path_buf(), record.to_path_buf());
-        tokio::task::spawn_blocking(move || Self::build(dir, root, record, base, &files, free))
-            .await?
-            .map_err(|no_room| no_room.error("stage the download"))
+        let (root, manifest_path) = (root.to_path_buf(), manifest_path.to_path_buf());
+        tokio::task::spawn_blocking(move || {
+            Self::build(dir, root, manifest_path, base, &files, free)
+        })
+        .await?
+        .map_err(|no_room| no_room.error("stage the download"))
     }
 
     /// Plan the stage from both builds' listings and seed changed files from
@@ -106,8 +108,8 @@ impl Stage {
     pub(super) fn build(
         dir: PathBuf,
         root: PathBuf,
-        record: PathBuf,
-        base: SteamRecord,
+        manifest_path: PathBuf,
+        base: ManifestSnapshot,
         files: &SwitchFiles,
         free: Option<u64>,
     ) -> Result<Self, NoRoom> {
@@ -190,7 +192,7 @@ impl Stage {
         Ok(Self {
             dir,
             root,
-            record,
+            manifest_path,
             base,
             changed: Arc::new(changed),
             links,
@@ -199,24 +201,31 @@ impl Stage {
         })
     }
 
-    /// Lease the record to apply the stage. If Steam is open and may not be
-    /// stopped, the refusal says the download waits in the stage for the next run.
-    pub(crate) async fn lease(&self, client: &SteamClient, what: &str) -> Result<Lease> {
-        if self.changed.is_empty() {
-            return client.lease_steam_files(&[&self.record]).await;
-        }
-        lease_to_apply(
-            client,
-            &self.record,
-            &format!("{what} is downloaded and staged"),
-        )
-        .await
+    /// Close Steam and move the staged build in, returning the lease to record
+    /// it under. If Steam is open and may not be stopped, the refusal says
+    /// `what` waits in the stage for the next run.
+    pub(crate) async fn apply(&self, client: &SteamClient, what: &str) -> Result<Lease> {
+        let lease = if self.changed.is_empty() {
+            client.lease_steam_files(&[&self.manifest_path]).await?
+        } else {
+            let download = format!("{what} is downloaded and staged");
+            lease_to_apply(client, &self.manifest_path, &download).await?
+        };
+        self.commit(&lease)?;
+        Ok(lease)
+    }
+
+    /// End `lease`, so Steam can start, then remove the stage, which takes a
+    /// while when it is large.
+    pub(crate) async fn finish(self, lease: Lease) {
+        lease.finish();
+        let _ = tokio::task::spawn_blocking(move || self.discard()).await;
     }
 
     /// Move the staged build into the install. Refuses if Steam changed the
     /// game since staging began, keeping the stage for the next run to reuse.
-    pub(crate) fn commit(&self, _steam_closed: &Lease) -> Result<()> {
-        if SteamRecord::read(&self.record) != self.base {
+    pub(super) fn commit(&self, _steam_closed: &Lease) -> Result<()> {
+        if ManifestSnapshot::read(&self.manifest_path) != self.base {
             bail!("Steam changed the game while Aurelia was downloading; run the command again");
         }
         // A partial stage would leave old files under the new build's record.
@@ -260,9 +269,8 @@ impl Stage {
         Ok(())
     }
 
-    /// Remove the stage. Call it once Steam may start, as removing a large
-    /// stage takes a while.
-    pub(crate) fn discard(self) {
+    /// Remove the stage.
+    pub(super) fn discard(self) {
         if let Err(e) = std::fs::remove_dir_all(&self.dir) {
             tracing::warn!("could not remove {}: {e}", self.dir.display());
         }
@@ -317,12 +325,12 @@ pub(crate) async fn lease_to_apply(
 }
 
 /// Where `appid`'s change to the install at `root` stages:
-/// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores. Never under
-/// `common`, where it could pass for a game's folder. Moving files in needs one
-/// volume, so an install not known to share the record's stages inside itself.
-fn location(record: &Path, appid: u32, root: &Path) -> PathBuf {
-    match record.parent() {
-        Some(steamapps) if same_volume(steamapps, root) => record
+/// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores and which can't
+/// pass for a game's folder under `common`. Moving files in needs one volume,
+/// so an install not known to share its appmanifest's stages inside itself.
+fn location(manifest_path: &Path, appid: u32, root: &Path) -> PathBuf {
+    match manifest_path.parent() {
+        Some(steamapps) if same_volume(steamapps, root) => manifest_path
             .with_file_name("aurelia-staging")
             .join(appid.to_string()),
         _ => root.join(".aurelia-staging"),

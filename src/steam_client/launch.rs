@@ -795,7 +795,7 @@ impl SteamClient {
             .ok()
             .and_then(|raw| acf::parse_app_manifest(&raw).display_name())
             .filter(|n| !n.starts_with("App "));
-        let game_name = match recorded_name.clone() {
+        let game_name = match recorded_name {
             Some(name) => name,
             None => self.resolve_install_game_name(appid).await,
         };
@@ -961,36 +961,10 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            if verify_mode {
+            // Verify repairs in place and leaves the record alone.
+            let Some(stage) = stage else {
                 emit_completed(&tx, "verify completed").await;
                 return;
-            }
-            // Steam closes only now, to apply the update.
-            let lease = match &stage {
-                Some(stage) => {
-                    let what = format!("The update of {game_name}");
-                    stage.lease(&client_clone, &what).await
-                }
-                None => client_clone.lease_steam_files(&[&manifest_path]).await,
-            };
-            let lease = match lease {
-                Ok(lease) => lease,
-                Err(err) => {
-                    emit_failed_err(&tx, "update", &err).await;
-                    return;
-                }
-            };
-            if let Some(stage) = &stage
-                && let Err(err) = stage.commit(&lease)
-            {
-                emit_failed_err(&tx, "update", &err).await;
-                return;
-            }
-
-            // The content was written into `install_root`
-            let game_name = match recorded_name {
-                Some(name) => name,
-                None => client_clone.resolve_install_game_name(appid).await,
             };
             let installdir = install_root
                 .file_name()
@@ -1001,6 +975,15 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
+            // Steam closes only now, to apply the update.
+            let what = format!("The update of {game_name}");
+            let lease = match stage.apply(&client_clone, &what).await {
+                Ok(lease) => lease,
+                Err(err) => {
+                    emit_failed_err(&tx, "update", &err).await;
+                    return;
+                }
+            };
             let spec = AppManifestSpec {
                 appid,
                 game_name: &game_name,
@@ -1018,10 +1001,7 @@ impl SteamClient {
             }) {
                 tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
             }
-            lease.finish();
-            if let Some(stage) = stage {
-                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
-            }
+            stage.finish(lease).await;
             emit_completed(&tx, "update completed").await;
         });
 

@@ -1,7 +1,7 @@
 use super::super::*;
 use super::platform_switch::file;
 use platform_switch::SwitchFiles;
-use stage::{Stage, SteamRecord, skip_unreadable};
+use stage::{ManifestSnapshot, Stage, skip_unreadable};
 use steam_files::tests::hold::lease;
 
 /// An install of `same.bin`, `changed.bin` and `gone.bin` in `common/Game`, and
@@ -42,13 +42,13 @@ fn acf(flags: u32, manifest: u64) -> String {
 /// `files` staged and downloaded, with depot 11 at manifest 100 recorded
 /// under `flags`.
 fn downloaded(steamapps: &Path, files: &SwitchFiles, flags: u32) -> Stage {
-    let record = steamapps.join("appmanifest_10.acf");
-    std::fs::write(&record, acf(flags, 100)).unwrap();
+    let manifest_path = steamapps.join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(flags, 100)).unwrap();
     let stage = Stage::build(
         steamapps.join("aurelia-staging/10"),
         steamapps.join("common/Game"),
-        record.clone(),
-        SteamRecord::read(&record),
+        manifest_path.clone(),
+        ManifestSnapshot::read(&manifest_path),
         files,
         None,
     )
@@ -67,9 +67,9 @@ fn stage_takes_only_changed_files_seeded_from_the_install() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fresh.bin"), b"ffff").unwrap();
 
-    let record = steamapps.path().join("appmanifest_10.acf");
-    let base = SteamRecord::read(&record);
-    let stage = Stage::build(dir.clone(), root.clone(), record, base, &files, None).unwrap();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    let base = ManifestSnapshot::read(&manifest_path);
+    let stage = Stage::build(dir.clone(), root.clone(), manifest_path, base, &files, None).unwrap();
 
     assert_eq!(
         *stage.changed,

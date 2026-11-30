@@ -382,17 +382,13 @@ impl SteamClient {
             }
 
             let what = format!("The {language} version of {game_name}");
-            let lease = match stage.lease(&client, &what).await {
+            let lease = match stage.apply(&client, &what).await {
                 Ok(lease) => lease,
                 Err(err) => {
                     emit_failed_err(&tx, "language switch", &err).await;
                     return;
                 }
             };
-            if let Err(err) = stage.commit(&lease) {
-                emit_failed_err(&tx, "language switch", &err).await;
-                return;
-            }
             let remove: HashSet<u32> = dropped.into_iter().collect();
             let result = lease.rewrite(&manifest_path, |raw| {
                 let raw = raw.context("the file is missing")?;
@@ -404,8 +400,7 @@ impl SteamClient {
                 emit_failed_err(&tx, "appmanifest", &err).await;
                 return;
             }
-            lease.finish();
-            let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+            stage.finish(lease).await;
             if let Ok(mut state) = shared_state.write() {
                 state.finish("Language switched");
             }
