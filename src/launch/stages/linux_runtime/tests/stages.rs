@@ -132,3 +132,72 @@ async fn apply_wraps_resolved_native_command() {
         assert_eq!(spec.program, PathBuf::from("/games/game.x86_64"));
     }
 }
+
+/// A luxtorpeda tool dir needing `require`.
+fn luxtorpeda_tool(require: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("luxtorpeda");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("toolmanifest.vdf"),
+        format!(
+            "\"manifest\"\n{{\n  \"commandline\" \"/luxtorpeda.sh %verb%\"\n  \
+             \"require_tool_appid\" \"{require}\"\n}}\n"
+        ),
+    )
+    .unwrap();
+    tmp
+}
+
+fn luxtorpeda_ctx(tool: &std::path::Path, choice: RuntimeChoice) -> PipelineContext {
+    let mut ctx = ctx_with(LaunchTarget::WindowsProton, choice, true);
+    ctx.runner = Some(Box::new(crate::launch::runners::LuxtorpedaRunner));
+    ctx.command_spec = Some(CommandSpec {
+        program: tool.join("luxtorpeda/luxtorpeda.sh"),
+        args: vec!["run".to_string(), "game.exe".to_string()],
+        ..Default::default()
+    });
+    ctx
+}
+
+#[tokio::test]
+async fn luxtorpeda_uses_its_toolmanifest_runtime() {
+    let tool = luxtorpeda_tool("1628350");
+    let ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::Auto);
+    let (runtime, root) = tool_runtime(&ctx).await.unwrap();
+    assert_eq!(runtime, Runtime::Sniper);
+    assert_eq!(root, tool.path().join("luxtorpeda"));
+}
+
+#[tokio::test]
+async fn luxtorpeda_none_choice_stays_on_host() {
+    let tool = luxtorpeda_tool("1628350");
+    let ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::None);
+    assert!(tool_runtime(&ctx).await.is_none());
+}
+
+#[tokio::test]
+async fn luxtorpeda_without_requirement_stays_on_host() {
+    let tool = luxtorpeda_tool("");
+    let ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::Auto);
+    assert!(tool_runtime(&ctx).await.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn luxtorpeda_skips_native_runtime_pick() {
+    let tool = luxtorpeda_tool("1628350");
+    let mut ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::Sniper);
+    ctx.launch_info.as_mut().unwrap().target = LaunchTarget::NativeLinux;
+    ResolveLinuxRuntimeStage.execute(&mut ctx).await.unwrap();
+    assert!(ctx.linux_runtime.is_none());
+}
+
+#[test]
+fn tool_root_finds_nested_entry() {
+    let tool = luxtorpeda_tool("1628350");
+    let root = tool.path().join("luxtorpeda");
+    assert_eq!(tool_root(&root.join("bin/luxtorpeda")), Some(root.clone()));
+    assert_eq!(tool_root(&root.join("luxtorpeda.sh")), Some(root));
+    assert_eq!(tool_root(std::path::Path::new("/nowhere/x")), None);
+}

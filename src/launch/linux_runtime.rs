@@ -293,7 +293,7 @@ pub async fn native_pick(choice: RuntimeChoice, enabled: bool, app_id: u32) -> P
     }
 }
 
-/// Runtime a Proton build requires.
+/// Runtime a compat tool requires.
 pub fn proton_runtime(proton_root: &Path) -> Option<Runtime> {
     let raw = std::fs::read_to_string(proton_root.join("toolmanifest.vdf")).ok()?;
     let vdf = steam_vdf_parser::parse_text(&raw).ok()?;

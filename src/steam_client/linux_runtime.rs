@@ -14,8 +14,10 @@ pub(crate) struct RuntimeNeed<'a> {
     pub config: &'a crate::core::config::LauncherConfig,
     pub user_config: Option<&'a crate::core::models::UserAppConfig>,
     pub steam_enabled: bool,
-    /// umu or luxtorpeda handle it.
+    /// umu handles it.
     pub own_container: bool,
+    /// Routed through luxtorpeda.
+    pub luxtorpeda: bool,
 }
 
 /// Runtime this launch will need.
@@ -29,6 +31,12 @@ pub(crate) async fn needed_runtime(need: &RuntimeNeed<'_>) -> Option<Runtime> {
         .get(&need.app.app_id)
         .map(|g| g.linux_runtime)
         .unwrap_or_default();
+    if need.luxtorpeda {
+        if !need.config.linux_runtime || choice == RuntimeChoice::None {
+            return None;
+        }
+        return luxtorpeda_runtime(need.config).await;
+    }
     match need.target {
         LaunchTarget::NativeLinux => {
             let pick =
@@ -58,6 +66,22 @@ pub(crate) async fn needed_runtime(need: &RuntimeNeed<'_>) -> Option<Runtime> {
         }
         LaunchTarget::NativeMacos => None,
     }
+}
+
+/// Runtime luxtorpeda's toolmanifest requires.
+async fn luxtorpeda_runtime(config: &crate::core::config::LauncherConfig) -> Option<Runtime> {
+    let custom = config
+        .luxtorpeda_path
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    // Fetch now; launch would anyway.
+    if let Err(e) = crate::compat::luxtorpeda::ensure_installed(custom.as_deref()).await {
+        tracing::warn!("luxtorpeda is not available yet: {e:#}");
+        return None;
+    }
+    let installed = crate::compat::luxtorpeda::installed(custom.as_deref())?;
+    linux_runtime::proton_runtime(&installed.root)
 }
 
 impl SteamClient {
