@@ -113,6 +113,8 @@ pub(crate) struct DepotJob {
     pub verify_mode: bool,
     /// Files already in place, not read back.
     pub trusted_files: Arc<HashSet<String>>,
+    /// The only files to write, when set.
+    pub only_files: Option<Arc<HashSet<String>>>,
 }
 
 impl SteamClient {
@@ -661,6 +663,7 @@ impl SteamClient {
                                 .as_ref()
                                 .map(|s| Arc::clone(&s.in_place))
                                 .unwrap_or_default(),
+                            only_files: None,
                         },
                     )
                     .await
@@ -761,6 +764,7 @@ impl SteamClient {
                 grand_total_bytes: 0,
                 verify_mode: false,
                 trusted_files: Arc::default(),
+                only_files: None,
             },
             dest,
             shared_state,
@@ -794,6 +798,7 @@ impl SteamClient {
             grand_total_bytes,
             verify_mode,
             trusted_files,
+            only_files,
         } = job;
         // A valid depot key is exactly 32 bytes; a short/all-zero key would
         // decrypt chunks to garbage (the chunk path then fails the zip parse
@@ -849,10 +854,13 @@ impl SteamClient {
                 state.depot_downloaded_bytes = 0;
             }
 
-            let cdn_client =
+            let mut cdn_client =
                 steam_cdn::CDNClient::with_servers(Arc::new(connection.clone()), servers)
                     .with_rate_limiter(DOWNLOAD_LIMITER.clone())
                     .with_trusted_files(trusted_files.clone());
+            if let Some(only) = &only_files {
+                cdn_client = cdn_client.with_only_files(Arc::clone(only));
+            }
 
             let state_for_closure = shared_state.clone();
             let on_progress: steam_cdn::ProgressFn = Arc::new(move |bytes: u64, reused: bool| {

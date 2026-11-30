@@ -224,7 +224,7 @@ pub(crate) enum Command {
         /// Update even if the game is pinned (see `aurelia pin`), overriding the lock.
         #[arg(short = 'f', long)]
         force: bool,
-        /// Stop Steam while updating, then restart it.
+        /// Stop Steam only to apply the downloaded update, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },

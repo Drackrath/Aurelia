@@ -9,7 +9,7 @@ use crate::app::cli::{PlatformArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::load_user_configs;
-use aurelia::core::error::{ErrorKind, classify};
+use aurelia::core::error::{ErrorKind, TypedError, classify};
 use aurelia::core::models::{DepotPlatform, DownloadState, LibraryGame};
 use aurelia::steam_client::SteamClient;
 use std::path::PathBuf;
@@ -740,7 +740,12 @@ pub(crate) async fn cmd_play(
             tracing::warn!("pre-launch update check failed ({e:#}); launching current version");
         }
         if game.update_available {
-            let result = update_before_launch(&client, &game, update_required, json).await;
+            // The update would apply only once Steam closes, after the whole download.
+            let result = if SteamClient::steam_is_running() {
+                Err(TypedError::new(ErrorKind::SteamRunning, "Steam is running").into())
+            } else {
+                update_before_launch(&client, &game, update_required, json).await
+            };
             let steam_running =
                 matches!(&result, Err(e) if classify(e).kind == ErrorKind::SteamRunning);
             match result {

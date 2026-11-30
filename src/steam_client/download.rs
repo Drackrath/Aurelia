@@ -54,6 +54,8 @@ pub(crate) struct DepotLoopOpts {
     pub depot_sizes: std::collections::HashMap<u32, u64>,
     /// Files already in place, not read back.
     pub trusted_files: Arc<HashSet<String>>,
+    /// The only files to write, when set.
+    pub only_files: Option<Arc<HashSet<String>>>,
 }
 
 /// Depot fetch loop; `None` reports failure.
@@ -220,6 +222,7 @@ pub(crate) async fn run_depot_loop(
                     grand_total_bytes: opts.grand_total_bytes,
                     verify_mode: opts.verify_mode,
                     trusted_files: opts.trusted_files.clone(),
+                    only_files: opts.only_files.clone(),
                 },
                 dest,
                 shared_state.clone(),

@@ -1,8 +1,10 @@
 //! `SteamClient` methods: play/launch, update/verify, download driver.
 //!
 //! Shares the parent's imports via `use super::*`.
+use super::stage::Stage;
 use super::*;
 use crate::core::acf;
+use crate::core::error::{ErrorKind, TypedError, classify};
 
 /// Called with the resolved launch target.
 pub type TargetCallback = dyn Fn(Option<&str>) + Send + Sync;
@@ -770,12 +772,6 @@ impl SteamClient {
         }
         let connection = self.require_connection_owned()?;
         let install_root = self.install_root_for_app(appid).await?;
-        // Verify repairs against the recorded manifests and leaves the record alone.
-        let lease = if verify_mode {
-            None
-        } else {
-            Some(self.lease_steam_files(&[&manifest_path]).await?)
-        };
         let (tx, rx) = tokio::sync::mpsc::channel(128);
 
         let (local_manifests, active_branch) = self
@@ -825,8 +821,8 @@ impl SteamClient {
             )
             .await;
 
-            let selections = if verify_mode && local_manifests.is_empty() {
-                Vec::new()
+            let (mut selections, resolved) = if verify_mode && local_manifests.is_empty() {
+                (Vec::new(), None)
             } else {
                 let selected = (!local_manifests.is_empty()).then_some(&local_manifests);
                 let resolved = match depots::fetch(&connection, appid, selected).await {
@@ -842,7 +838,7 @@ impl SteamClient {
                 let mut selections =
                     resolved.download_selections(&local_manifests, &active_branch, verify_mode);
                 depots::mark_dlc_optional(&mut selections, &dlc_depots);
-                selections
+                (selections, Some(resolved))
             };
 
             if selections.is_empty() {
@@ -887,6 +883,31 @@ impl SteamClient {
                 return;
             }
 
+            // An update stages while Steam runs. Verify repairs in place against
+            // the recorded manifests and leaves the record alone.
+            let stage = match &resolved {
+                Some(resolved) if !verify_mode => match Stage::prepare(
+                    &client_clone,
+                    Stage::location(&manifest_path, appid, &install_root),
+                    &install_root,
+                    &local_manifests,
+                    &mut selections,
+                    resolved,
+                )
+                .await
+                {
+                    Ok(stage) => Some(stage),
+                    Err(err) => {
+                        emit_failed_err(&tx, "staging the update", &err).await;
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Operation failed or paused");
+                        }
+                        return;
+                    }
+                },
+                _ => None,
+            };
+
             // Hosts first: fail before reporter spawns.
             let Some(hosts) = fetch_content_hosts(&client_clone, &connection, &tx, appid).await
             else {
@@ -917,7 +938,7 @@ impl SteamClient {
                 },
                 appid,
                 selections,
-                &install_root,
+                stage.as_ref().map_or(&install_root, |stage| &stage.dir),
                 &hosts,
                 &DepotLoopOpts {
                     verify_mode,
@@ -925,6 +946,7 @@ impl SteamClient {
                     manifest_overrides: None,
                     depot_sizes: HashMap::new(),
                     trusted_files: Arc::default(),
+                    only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
                 },
             )
             .await
@@ -940,10 +962,36 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            let Some(lease) = lease else {
+            if verify_mode {
                 emit_completed(&tx, "verify completed").await;
                 return;
+            }
+            // Steam closes only now, to apply the update.
+            let lease = match client_clone.lease_steam_files(&[&manifest_path]).await {
+                Ok(lease) => lease,
+                Err(err) => {
+                    let err = if classify(&err).kind == ErrorKind::SteamRunning {
+                        anyhow!(TypedError::new(
+                            ErrorKind::SteamRunning,
+                            format!(
+                                "The update of {game_name} is downloaded and staged. Close \
+                                 Steam and run `aurelia update {appid}` again, or add -r, to \
+                                 apply it."
+                            ),
+                        ))
+                    } else {
+                        err
+                    };
+                    emit_failed_err(&tx, "update", &err).await;
+                    return;
+                }
             };
+            if let Some(stage) = &stage
+                && let Err(err) = stage.commit(&lease, &manifest_path)
+            {
+                emit_failed_err(&tx, "update", &err).await;
+                return;
+            }
 
             // The content was written into `install_root`
             let game_name = match recorded_name {
@@ -977,6 +1025,9 @@ impl SteamClient {
                 tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
             }
             lease.finish();
+            if let Some(stage) = stage {
+                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+            }
             emit_completed(&tx, "update completed").await;
         });
 
