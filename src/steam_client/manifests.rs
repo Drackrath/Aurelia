@@ -935,7 +935,7 @@ fn switch_language_tail(mut out: String, language: &str) -> String {
     out
 }
 
-/// Top-level keys `write_appmanifest` writes itself.
+/// Top-level keys `render_appmanifest` writes itself.
 const OWNED_KEYS: &[&str] = &[
     "appid",
     "universe",
