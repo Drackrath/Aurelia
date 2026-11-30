@@ -1109,10 +1109,10 @@ Options:
 ===== aurelia disable =====
 Disable a DLC for its base game
 
-Usage: aurelia disable [OPTIONS] <APP_ID>
+Usage: aurelia disable [OPTIONS] <APP_ID>...
 
 Arguments:
-  <APP_ID>  
+  <APP_ID>...  One or more DLC app ids; several share a single Steam restart
 
 Options:
   -r, --restart-steam  Stop Steam while applying the change, then restart it
@@ -1198,10 +1198,10 @@ Options:
 ===== aurelia enable =====
 Enable an installed DLC for its base game
 
-Usage: aurelia enable [OPTIONS] <APP_ID>
+Usage: aurelia enable [OPTIONS] <APP_ID>...
 
 Arguments:
-  <APP_ID>  
+  <APP_ID>...  One or more DLC app ids; several share a single Steam restart
 
 Options:
   -r, --restart-steam  Stop Steam while applying the change, then restart it, so the running client picks it up. Steam reads DLC state only at startup
