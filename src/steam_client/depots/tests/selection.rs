@@ -16,14 +16,31 @@ fn key_failures_skip_only_automatic_optional_or_denied_depots() {
         })
         .context("request failed");
         // Required: only access denied skips.
-        assert_eq!(skip_key_failure(&error, false, true), eresult == 15);
+        assert_eq!(skip_key_failure(&error, &depot(true, false)), eresult == 15);
         // Optional: any Steam refusal skips.
-        assert!(skip_key_failure(&error, false, false));
-        assert!(!skip_key_failure(&error, true, false));
+        assert!(skip_key_failure(&error, &depot(false, false)));
+        assert!(!skip_key_failure(&error, &depot(false, true)));
     }
     // Transport errors never skip.
-    assert!(!skip_key_failure(&anyhow!("network timeout"), false, false));
-    assert!(!skip_key_failure(&anyhow!("eresult 15"), false, true));
+    assert!(!skip_key_failure(
+        &anyhow!("network timeout"),
+        &depot(false, false)
+    ));
+    assert!(!skip_key_failure(
+        &anyhow!("eresult 15"),
+        &depot(true, false)
+    ));
+}
+
+fn depot(required: bool, pinned: bool) -> ManifestSelection {
+    ManifestSelection {
+        app_id: 476600,
+        depot_id: 476604,
+        manifest_id: 1,
+        appinfo_vdf: String::new(),
+        required,
+        pinned,
+    }
 }
 
 #[test]
@@ -48,6 +65,7 @@ fn installed_dlc_depots_become_optional() {
             manifest_id: 1,
             appinfo_vdf: String::new(),
             required: true,
+            pinned: false,
         },
         ManifestSelection {
             app_id: 977950,
@@ -55,6 +73,7 @@ fn installed_dlc_depots_become_optional() {
             manifest_id: 7,
             appinfo_vdf: String::new(),
             required: true,
+            pinned: false,
         },
     ];
     let dlc: HashSet<u64> = [1977574].into_iter().collect();

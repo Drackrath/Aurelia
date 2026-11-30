@@ -303,6 +303,8 @@ pub struct ManifestSelection {
     pub appinfo_vdf: String,
     /// Required game content must fail installation if its depot key is unavailable.
     pub required: bool,
+    /// Pinned by the user to this manifest, as a downgrade does: never skipped.
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

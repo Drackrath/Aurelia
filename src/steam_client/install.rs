@@ -491,6 +491,7 @@ impl SteamClient {
                                         appinfo_vdf: String::new(),
                                         required: dlc_appid.is_some()
                                             || depots::required_depot(value, appid),
+                                        pinned: override_mid.is_some(),
                                     });
                                 }
                             }
@@ -715,7 +716,6 @@ impl SteamClient {
                         &DepotLoopOpts {
                             verify_mode: false,
                             grand_total_bytes,
-                            manifest_overrides,
                             depot_sizes,
                             trusted_files: switch
                                 .as_ref()

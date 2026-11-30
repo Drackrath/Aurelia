@@ -319,6 +319,7 @@ impl SteamClient {
                     manifest_id,
                     appinfo_vdf: String::new(),
                     required: true,
+                    pinned: false,
                 })
                 .collect();
             let dropped: Vec<u32> = plan.remove.iter().map(|&(depot, _)| depot).collect();
@@ -365,7 +366,6 @@ impl SteamClient {
                     &DepotLoopOpts {
                         verify_mode: false,
                         grand_total_bytes: 0,
-                        manifest_overrides: None,
                         depot_sizes: HashMap::new(),
                         trusted_files: Arc::default(),
                         only_files: Some(Arc::clone(&stage.changed)),

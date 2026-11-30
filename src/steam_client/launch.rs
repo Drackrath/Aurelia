@@ -943,7 +943,6 @@ impl SteamClient {
                 &DepotLoopOpts {
                     verify_mode,
                     grand_total_bytes: 0,
-                    manifest_overrides: None,
                     depot_sizes: HashMap::new(),
                     trusted_files: Arc::default(),
                     only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),

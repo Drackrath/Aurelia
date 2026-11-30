@@ -45,9 +45,10 @@ impl Stage {
     }
 
     /// Stage the change from the `installed` build at `root` to `selections`,
-    /// with the `dropped` depots removed. Selected DLC depots whose manifests
-    /// can't be read are dropped from `selections`, as the download would skip
-    /// them. Fails with `DiskFull` before writing anything.
+    /// with the `dropped` depots removed. As the download would, skips a
+    /// selected depot whose key Steam denies, dropping it from `selections`, and
+    /// fails on any other unreadable one. Fails with `DiskFull` before writing
+    /// anything.
     pub(crate) async fn prepare(
         client: &SteamClient,
         dir: PathBuf,
@@ -72,16 +73,17 @@ impl Stage {
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
             .collect();
         let files = client.switch_files(&old, &new, &kept, |_| {}).await;
-        if let Some(s) = selections
-            .iter()
-            .find(|s| s.required && files.unknown.contains(&s.depot_id))
-        {
-            bail!(
-                "could not read the manifest of depot {} to stage the download",
-                s.depot_id
-            );
+        for s in selections.iter() {
+            if let Some(e) = files.unknown.get(&s.depot_id)
+                && !depots::skip_key_failure(e, s)
+            {
+                bail!(
+                    "could not read the manifest of depot {} to stage the download: {e:#}",
+                    s.depot_id
+                );
+            }
         }
-        selections.retain(|s| !files.unknown.contains(&s.depot_id));
+        selections.retain(|s| !files.unknown.contains_key(&s.depot_id));
         let free = crate::core::fsutil::available_space(root);
         let (root, base) = (root.to_path_buf(), installed.clone());
         tokio::task::spawn_blocking(move || Self::build(dir, root, base, &files, free))

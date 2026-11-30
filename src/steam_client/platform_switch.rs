@@ -31,8 +31,8 @@ pub(super) struct SwitchFiles {
     pub(super) old: Vec<ListedFile>,
     pub(super) new: Vec<ListedFile>,
     pub(super) kept: Vec<ListedFile>,
-    /// New or kept depots whose manifests couldn't be read.
-    pub(super) unknown: HashSet<u32>,
+    /// New or kept depots whose manifests couldn't be read, and why.
+    pub(super) unknown: HashMap<u32, anyhow::Error>,
 }
 
 impl PlatformSwitch {
@@ -137,7 +137,7 @@ impl PlatformSwitch {
         installed: &[(u32, u64, u64)],
     ) -> Result<()> {
         if let Some(files) = &self.files {
-            let unread = files.unknown.iter().any(|d| {
+            let unread = files.unknown.keys().any(|d| {
                 installed.iter().any(|(id, ..)| id == d)
                     || self.kept.iter().any(|&(_, id, _)| id == *d)
             });
@@ -490,8 +490,8 @@ impl SteamClient {
                 (1, Ok(list)) => files.new.extend(list),
                 (_, Ok(list)) => files.kept.extend(list),
                 (0, Err(e)) => tracing::warn!("manifest of old depot {depot}: {e}"),
-                (_, Err(_)) => {
-                    files.unknown.insert(depot);
+                (_, Err(e)) => {
+                    files.unknown.insert(depot, e);
                 }
             }
         }
