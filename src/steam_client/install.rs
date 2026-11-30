@@ -309,15 +309,17 @@ impl SteamClient {
             )
         });
 
-        // A change to a build Steam has on record downloads beside the install
-        // with Steam open, and leases the record only to apply.
+        // Only a new install leases its record now, to write it before Steam can
+        // read it. Otherwise Steam stays open for the download and the record is
+        // leased only to apply: a change to a recorded build stages beside the
+        // install, and an interrupted install resumes in place.
         let recorded = std::fs::read_to_string(&manifest_path)
             .map(|raw| acf::installed_depots(&raw))
             .unwrap_or_default();
-        let lease = if recorded.is_empty() {
-            Some(self.lease_steam_files(&[&manifest_path]).await?)
-        } else {
+        let lease = if manifest_path.exists() {
             None
+        } else {
+            Some(self.lease_steam_files(&[&manifest_path]).await?)
         };
         std::fs::create_dir_all(&install_dir)
             .with_context(|| format!("failed creating {}", install_dir.display()))?;
@@ -553,7 +555,7 @@ impl SteamClient {
                 }
             }
             let stage = match &resolved_depots {
-                Some(resolved) if lease.is_none() => match Stage::prepare(
+                Some(resolved) if lease.is_none() && !recorded.is_empty() => match Stage::prepare(
                     &client_clone,
                     Stage::location(&manifest_path, appid, &install_dir),
                     &install_dir,
@@ -655,7 +657,8 @@ impl SteamClient {
             // appmanifest up front so the launcher sees the app as installing rather
             // than missing. (Skipped for DLC, whose content lives in the base game's
             // manifest — overwriting that here would mark the base game for re-download,
-            // and for a staged download, which leaves the recorded build in place.)
+            // for a staged download, which leaves the recorded build in place, and for
+            // a resume, whose record already says so.)
             if dlc_appid.is_none()
                 && let Some(lease) = &lease
             {
@@ -737,13 +740,17 @@ impl SteamClient {
                 state.status_text = "Download complete".to_string();
             }
 
-            // A staged download closes Steam only now, to apply it.
+            // A staged or resumed download closes Steam only now, to apply it.
             let lease = match lease {
                 Some(lease) => lease,
                 None => {
                     let leased = match &stage {
                         Some(stage) => stage.lease(&client_clone, &manifest_path, &game_name).await,
-                        None => client_clone.lease_steam_files(&[&manifest_path]).await,
+                        None => {
+                            let download = format!("{game_name} is downloaded");
+                            super::stage::lease_to_apply(&client_clone, &manifest_path, &download)
+                                .await
+                        }
                     };
                     match leased {
                         Ok(lease) => lease,

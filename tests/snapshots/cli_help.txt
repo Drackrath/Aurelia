@@ -1357,7 +1357,7 @@ Arguments:
 
 Options:
   -p, --platform <PLATFORM>  Depot platform to install. Auto-detected if omitted [possible values: windows, linux]
-  -r, --restart-steam        Stop Steam where the install needs it closed, then restart it. A DLC or a reinstall downloads with Steam open and closes it only to apply
+  -r, --restart-steam        Stop Steam where the install needs it closed, then restart it. A DLC, a reinstall or an interrupted install downloads with Steam open and closes it only to apply
   -d, --dry-run              Don't install — just report the estimated download and on-disk size and the language choices (from PICS, no files fetched). Pair with `--json` for tooling
   -l, --library <LIBRARY>    Steam library folder (drive/location) to install into. A library root containing a `steamapps` directory, as listed by `aurelia libraries`. Defaults to the configured `steam_library_path`
       --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the manifest, Steam client or config language, falling back to English

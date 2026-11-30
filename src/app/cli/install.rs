@@ -15,8 +15,9 @@ pub(crate) struct InstallArgs {
     /// Depot platform to install. Auto-detected if omitted.
     #[arg(short, long)]
     pub(crate) platform: Option<PlatformArg>,
-    /// Stop Steam where the install needs it closed, then restart it. A DLC or a
-    /// reinstall downloads with Steam open and closes it only to apply.
+    /// Stop Steam where the install needs it closed, then restart it. A DLC, a
+    /// reinstall or an interrupted install downloads with Steam open and closes it
+    /// only to apply.
     #[arg(short = 'r', long)]
     pub(crate) restart_steam: bool,
     /// Don't install — just report the estimated download and on-disk size

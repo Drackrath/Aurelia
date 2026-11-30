@@ -193,21 +193,15 @@ impl Stage {
         manifest_path: &Path,
         what: &str,
     ) -> Result<Lease> {
-        match client.lease_steam_files(&[manifest_path]).await {
-            Err(err)
-                if classify(&err).kind == ErrorKind::SteamRunning && !self.changed.is_empty() =>
-            {
-                Err(TypedError::new(
-                    ErrorKind::SteamRunning,
-                    format!(
-                        "{what} is downloaded and staged. Close Steam and run the command \
-                         again, or add -r, to apply it."
-                    ),
-                )
-                .into())
-            }
-            leased => leased,
+        if self.changed.is_empty() {
+            return client.lease_steam_files(&[manifest_path]).await;
         }
+        lease_to_apply(
+            client,
+            manifest_path,
+            &format!("{what} is downloaded and staged"),
+        )
+        .await
     }
 
     /// Move the staged build into the install. Refuses, dropping the stage, if
@@ -284,6 +278,23 @@ impl Stage {
         if let Some(staging) = self.dir.parent().filter(|p| p.ends_with("aurelia-staging")) {
             let _ = std::fs::remove_dir(staging);
         }
+    }
+}
+
+/// Lease the record to apply a finished download. If Steam is open and may not
+/// be stopped, the refusal says the `download` waits for the next run.
+pub(crate) async fn lease_to_apply(
+    client: &SteamClient,
+    manifest_path: &Path,
+    download: &str,
+) -> Result<Lease> {
+    match client.lease_steam_files(&[manifest_path]).await {
+        Err(err) if classify(&err).kind == ErrorKind::SteamRunning => Err(TypedError::new(
+            ErrorKind::SteamRunning,
+            format!("{download}. Close Steam and run the command again, or add -r, to apply it."),
+        )
+        .into()),
+        leased => leased,
     }
 }
 
