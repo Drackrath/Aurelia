@@ -4,7 +4,6 @@
 use super::stage::Stage;
 use super::*;
 use crate::core::acf;
-use crate::core::error::{ErrorKind, TypedError, classify};
 
 /// Called with the resolved launch target.
 pub type TargetCallback = dyn Fn(Option<&str>) + Send + Sync;
@@ -891,6 +890,7 @@ impl SteamClient {
                     Stage::location(&manifest_path, appid, &install_root),
                     &install_root,
                     &local_manifests,
+                    &[],
                     &mut selections,
                     resolved,
                 )
@@ -967,21 +967,16 @@ impl SteamClient {
                 return;
             }
             // Steam closes only now, to apply the update.
-            let lease = match client_clone.lease_steam_files(&[&manifest_path]).await {
+            let lease = match &stage {
+                Some(stage) => {
+                    let what = format!("The update of {game_name}");
+                    stage.lease(&client_clone, &manifest_path, &what).await
+                }
+                None => client_clone.lease_steam_files(&[&manifest_path]).await,
+            };
+            let lease = match lease {
                 Ok(lease) => lease,
                 Err(err) => {
-                    let err = if classify(&err).kind == ErrorKind::SteamRunning {
-                        anyhow!(TypedError::new(
-                            ErrorKind::SteamRunning,
-                            format!(
-                                "The update of {game_name} is downloaded and staged. Close \
-                                 Steam and run `aurelia update {appid}` again, or add -r, to \
-                                 apply it."
-                            ),
-                        ))
-                    } else {
-                        err
-                    };
                     emit_failed_err(&tx, "update", &err).await;
                     return;
                 }

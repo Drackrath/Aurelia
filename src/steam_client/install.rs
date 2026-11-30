@@ -2,6 +2,7 @@
 //!
 //! Shares the parent's imports via `use super::*`.
 use super::platform_switch::PlatformSwitch;
+use super::stage::Stage;
 use super::*;
 use crate::core::acf;
 use crate::core::error::{ErrorKind, TypedError, io_kind, message_kind};
@@ -308,7 +309,16 @@ impl SteamClient {
             )
         });
 
-        let lease = self.lease_steam_files(&[&manifest_path]).await?;
+        // A change to a build Steam has on record downloads beside the install
+        // with Steam open, and leases the record only to apply.
+        let recorded = std::fs::read_to_string(&manifest_path)
+            .map(|raw| acf::installed_depots(&raw))
+            .unwrap_or_default();
+        let lease = if recorded.is_empty() {
+            Some(self.lease_steam_files(&[&manifest_path]).await?)
+        } else {
+            None
+        };
         std::fs::create_dir_all(&install_dir)
             .with_context(|| format!("failed creating {}", install_dir.display()))?;
         if let Ok(mut state) = shared_state.write() {
@@ -316,9 +326,7 @@ impl SteamClient {
         }
 
         let installed = if dlc_appid.is_none() && filter_depots.is_none() {
-            std::fs::read_to_string(&manifest_path)
-                .map(|raw| acf::installed_depots(&raw))
-                .unwrap_or_default()
+            recorded.clone()
         } else {
             HashMap::new()
         };
@@ -365,6 +373,7 @@ impl SteamClient {
             let mut has_windows = false;
             let mut switch = None;
             let mut has_matching = false;
+            let mut resolved_depots = None;
             if find_vdf_in_pics(appinfo_vdf_bytes).is_ok() {
                 if let Ok(vdf) = find_vdf_in_pics(appinfo_vdf_bytes) {
                     let resolved = match dlc_parent {
@@ -487,11 +496,18 @@ impl SteamClient {
                     }
                     // Nothing for this build: license-only, or the base game has it all.
                     if dlc_appid.is_some() && !has_matching && selections.is_empty() {
-                        let enabled = lease.rewrite(&manifest_path, |raw| {
-                            let raw = raw.context("the base game's appmanifest is missing")?;
-                            super::manifests::enable_dlc_text(raw, appid, &[])
+                        let lease = match lease {
+                            Some(lease) => Ok(lease),
+                            None => client_clone.lease_steam_files(&[&manifest_path]).await,
+                        };
+                        let enabled = lease.and_then(|lease| {
+                            let enabled = lease.rewrite(&manifest_path, |raw| {
+                                let raw = raw.context("the base game's appmanifest is missing")?;
+                                super::manifests::enable_dlc_text(raw, appid, &[])
+                            });
+                            lease.finish();
+                            enabled
                         });
-                        lease.finish();
                         match enabled {
                             Ok(()) => emit_completed(&tx, "completed").await,
                             Err(error) => emit_failed_err(&tx, "appmanifest", &error).await,
@@ -499,6 +515,7 @@ impl SteamClient {
                         return;
                     }
                     switch = PlatformSwitch::plan(&installed, &selections, &resolved, platform);
+                    resolved_depots = Some(resolved);
                 }
             } else {
                 tracing::error!("VDF parse failed for app {appid}");
@@ -523,6 +540,41 @@ impl SteamClient {
             {
                 build_id = Some(bid);
             }
+
+            // A platform switch rebuilds the install in place, so Steam closes now.
+            let mut lease = lease;
+            if lease.is_none() && switch.is_some() {
+                match client_clone.lease_steam_files(&[&manifest_path]).await {
+                    Ok(leased) => lease = Some(leased),
+                    Err(err) => {
+                        emit_failed_err(&tx, "platform switch", &err).await;
+                        return;
+                    }
+                }
+            }
+            let stage = match &resolved_depots {
+                Some(resolved) if lease.is_none() => match Stage::prepare(
+                    &client_clone,
+                    Stage::location(&manifest_path, appid, &install_dir),
+                    &install_dir,
+                    &recorded,
+                    &[],
+                    &mut selections,
+                    resolved,
+                )
+                .await
+                {
+                    Ok(stage) => Some(stage),
+                    Err(err) => {
+                        emit_failed_err(&tx, "staging the download", &err).await;
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Download failed");
+                        }
+                        return;
+                    }
+                },
+                _ => None,
+            };
 
             let _ = tx
                 .send(DownloadProgress {
@@ -602,8 +654,11 @@ impl SteamClient {
             // Register the install start with Steam: write an "update required"
             // appmanifest up front so the launcher sees the app as installing rather
             // than missing. (Skipped for DLC, whose content lives in the base game's
-            // manifest — overwriting that here would mark the base game for re-download.)
-            if dlc_appid.is_none() {
+            // manifest — overwriting that here would mark the base game for re-download,
+            // and for a staged download, which leaves the recorded build in place.)
+            if dlc_appid.is_none()
+                && let Some(lease) = &lease
+            {
                 let spec = AppManifestSpec {
                     appid,
                     game_name: &game_name,
@@ -652,7 +707,7 @@ impl SteamClient {
                         },
                         appid,
                         selections,
-                        &install_dir,
+                        stage.as_ref().map_or(&install_dir, |stage| &stage.dir),
                         &hosts,
                         &DepotLoopOpts {
                             verify_mode: false,
@@ -663,7 +718,7 @@ impl SteamClient {
                                 .as_ref()
                                 .map(|s| Arc::clone(&s.in_place))
                                 .unwrap_or_default(),
-                            only_files: None,
+                            only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
                         },
                     )
                     .await
@@ -680,6 +735,30 @@ impl SteamClient {
             if let Ok(mut state) = shared_state_clone.write() {
                 state.is_downloading = false;
                 state.status_text = "Download complete".to_string();
+            }
+
+            // A staged download closes Steam only now, to apply it.
+            let lease = match lease {
+                Some(lease) => lease,
+                None => {
+                    let leased = match &stage {
+                        Some(stage) => stage.lease(&client_clone, &manifest_path, &game_name).await,
+                        None => client_clone.lease_steam_files(&[&manifest_path]).await,
+                    };
+                    match leased {
+                        Ok(lease) => lease,
+                        Err(err) => {
+                            emit_failed_err(&tx, "install", &err).await;
+                            return;
+                        }
+                    }
+                }
+            };
+            if let Some(stage) = &stage
+                && let Err(err) = stage.commit(&lease, &manifest_path)
+            {
+                emit_failed_err(&tx, "install", &err).await;
+                return;
             }
 
             let manifest_result = if dlc_appid.is_some() {
@@ -722,6 +801,9 @@ impl SteamClient {
                 );
             }
             lease.finish();
+            if let Some(stage) = stage {
+                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+            }
             emit_completed(&tx, "completed").await;
         });
 

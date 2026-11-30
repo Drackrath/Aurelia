@@ -351,8 +351,8 @@ pub(crate) async fn install_with(
         }
         Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
     };
-    // A refusal downloaded nothing, so put the backlog back as it was, attempt
-    // count included.
+    // A refusal left the install as it was, and any download waits in the stage,
+    // so put the backlog back as it was, attempt count included.
     let refused = matches!(&outcome, Err(e) if classify(e).kind == ErrorKind::SteamRunning);
     if refused && let Ok(prior) = prior {
         restore_backlog(app_id, prior, auto_attempts > 0);
@@ -384,7 +384,7 @@ fn restore_backlog(app_id: u32, prior: Option<backlog::BacklogEntry>, unattended
         return note_backlog(backlog::remove(app_id));
     };
     if unattended {
-        // The resume that counted this attempt never started.
+        // Steam refused the attempt this resume counted.
         entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
     }
     note_backlog(backlog::upsert(entry));

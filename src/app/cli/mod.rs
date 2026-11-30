@@ -476,7 +476,7 @@ pub(crate) enum Command {
         app_id: u32,
         /// Steam language name, e.g. `german`.
         language: String,
-        /// Stop Steam while switching, then restart it.
+        /// Stop Steam only to apply the downloaded language, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },

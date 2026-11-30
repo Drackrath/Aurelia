@@ -1,15 +1,17 @@
-//! Stage an update beside the install, like Steam's own updater.
+//! Stage a change to an installed build beside the install, like Steam's own
+//! updater.
 //!
-//! The update's changed files are downloaded into a folder Steam ignores, so
+//! The change's new files are downloaded into a folder Steam ignores, so
 //! Steam can run meanwhile. It has to close only while they are moved in.
 use super::depot_files::ListedFile;
 use super::platform_switch::{Depot, NoRoom, OldContent, SwitchFiles, key, rebuild};
 use super::steam_files::Lease;
 use super::*;
 use crate::core::acf;
+use crate::core::error::{ErrorKind, TypedError, classify};
 use crate::library::depot_browser::{EntryKind, entry_kind};
 
-/// An update built beside the live install. A running Steam keeps a whole old
+/// A new build staged beside the live install. A running Steam keeps a whole old
 /// build until `commit` moves the changed files in, with Steam closed.
 pub(crate) struct Stage {
     /// The new build's changed files, folders and symlinks, laid out like the install.
@@ -29,7 +31,7 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
-    /// Where `appid`'s update stages: `<steamapps>/aurelia-staging/<appid>`, which
+    /// Where `appid`'s change stages: `<steamapps>/aurelia-staging/<appid>`, which
     /// Steam ignores. Never under `common`, where it could pass for a game's
     /// folder. Moving files in needs one volume, so an install on another
     /// volume stages inside itself.
@@ -42,33 +44,32 @@ impl Stage {
         }
     }
 
-    /// Stage the update from the `installed` build at `root` to `selections`.
-    /// Selected DLC depots whose manifests can't be read are dropped from
-    /// `selections`, as the download would skip them. Fails with `DiskFull`
-    /// before writing anything.
+    /// Stage the change from the `installed` build at `root` to `selections`,
+    /// with the `dropped` depots removed. Selected DLC depots whose manifests
+    /// can't be read are dropped from `selections`, as the download would skip
+    /// them. Fails with `DiskFull` before writing anything.
     pub(crate) async fn prepare(
         client: &SteamClient,
         dir: PathBuf,
         root: &Path,
         installed: &HashMap<u64, u64>,
+        dropped: &[u32],
         selections: &mut Vec<ManifestSelection>,
         resolved: &depots::ResolvedDepots,
     ) -> Result<Self> {
-        let old: Vec<Depot> = selections
+        let replaced =
+            |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
+        let (old, mut kept): (Vec<Depot>, Vec<Depot>) = installed
             .iter()
-            .filter_map(|s| {
-                let manifest = *installed.get(&u64::from(s.depot_id))?;
-                Some((s.app_id, s.depot_id, manifest))
-            })
-            .collect();
+            .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
+            .partition(|&(_, depot, _)| replaced(depot));
+        // Kept files only spare old ones from removal.
+        if old.is_empty() {
+            kept.clear();
+        }
         let new: Vec<Depot> = selections
             .iter()
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
-            .collect();
-        let kept: Vec<Depot> = installed
-            .iter()
-            .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
-            .filter(|&(_, depot, _)| !selections.iter().any(|s| s.depot_id == depot))
             .collect();
         let files = client.switch_files(&old, &new, &kept, |_| {}).await;
         if let Some(s) = selections
@@ -76,7 +77,7 @@ impl Stage {
             .find(|s| s.required && files.unknown.contains(&s.depot_id))
         {
             bail!(
-                "could not read the manifest of depot {} to stage the update",
+                "could not read the manifest of depot {} to stage the download",
                 s.depot_id
             );
         }
@@ -85,7 +86,7 @@ impl Stage {
         let (root, base) = (root.to_path_buf(), installed.clone());
         tokio::task::spawn_blocking(move || Self::build(dir, root, base, &files, free))
             .await?
-            .map_err(|no_room| no_room.error("stage the update"))
+            .map_err(|no_room| no_room.error("stage the download"))
     }
 
     /// Plan the stage from both builds' listings and seed changed files from
@@ -154,7 +155,7 @@ impl Stage {
             }
         }
         tracing::info!(
-            "Staging the update: {} changed file(s), {found} byte(s) of them found in the install",
+            "Staging {} changed file(s), {found} byte(s) of them found in the install",
             changed.len()
         );
 
@@ -184,21 +185,46 @@ impl Stage {
         })
     }
 
+    /// Lease the record to apply the stage. If Steam is open and may not be
+    /// stopped, the refusal says the download waits in the stage for the next run.
+    pub(crate) async fn lease(
+        &self,
+        client: &SteamClient,
+        manifest_path: &Path,
+        what: &str,
+    ) -> Result<Lease> {
+        match client.lease_steam_files(&[manifest_path]).await {
+            Err(err)
+                if classify(&err).kind == ErrorKind::SteamRunning && !self.changed.is_empty() =>
+            {
+                Err(TypedError::new(
+                    ErrorKind::SteamRunning,
+                    format!(
+                        "{what} is downloaded and staged. Close Steam and run the command \
+                         again, or add -r, to apply it."
+                    ),
+                )
+                .into())
+            }
+            leased => leased,
+        }
+    }
+
     /// Move the staged build into the install. Refuses, dropping the stage, if
     /// Steam changed the game since staging began.
     pub(crate) fn commit(&self, _steam_closed: &Lease, manifest_path: &Path) -> Result<()> {
         if self.steam_changed_game(manifest_path) {
             let _ = std::fs::remove_dir_all(&self.dir);
             bail!(
-                "Steam changed the game while Aurelia was downloading the update, so the \
-                 staged update was dropped; run the update again"
+                "Steam changed the game while Aurelia was downloading, so the staged \
+                 files were dropped; run the command again"
             );
         }
         // A partial stage would leave old files under the new build's record.
         if let Some(missing) = self.changed.iter().find(|rel| {
             super::language::confined_path(&self.dir, rel).is_none_or(|from| !from.is_file())
         }) {
-            bail!("the staged update is missing {missing}; run the update again");
+            bail!("the stage is missing {missing}; run the command again");
         }
         for dir in &self.dirs {
             if let Some(path) = super::language::confined_path(&self.root, dir) {

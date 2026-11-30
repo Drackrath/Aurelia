@@ -16,7 +16,7 @@ pub(crate) enum ProtonCommand {
     Install {
         /// Runtime name, e.g. `GE-Proton9-20` or `Proton 9.0`.
         version: String,
-        /// Stop Steam while installing, then restart it. Only a reinstall needs this.
+        /// Stop Steam only to apply a reinstall, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },

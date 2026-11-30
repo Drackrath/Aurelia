@@ -1159,7 +1159,7 @@ Options:
   -N, --no-pin
           Don't pin after downgrading (Aurelia's update commands may re-upgrade it)
   -r, --restart-steam
-          Stop Steam while downgrading, then restart it
+          Stop Steam only to apply the downloaded build, then restart it
   -j, --json
           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...
@@ -1357,7 +1357,7 @@ Arguments:
 
 Options:
   -p, --platform <PLATFORM>  Depot platform to install. Auto-detected if omitted [possible values: windows, linux]
-  -r, --restart-steam        Stop Steam while installing, then restart it. Needed for a DLC, a reinstall, a resume, or a game with both Windows and Linux builds
+  -r, --restart-steam        Stop Steam where the install needs it closed, then restart it. A DLC or a reinstall downloads with Steam open and closes it only to apply
   -d, --dry-run              Don't install — just report the estimated download and on-disk size and the language choices (from PICS, no files fetched). Pair with `--json` for tooling
   -l, --library <LIBRARY>    Steam library folder (drive/location) to install into. A library root containing a `steamapps` directory, as listed by `aurelia libraries`. Defaults to the configured `steam_library_path`
       --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the manifest, Steam client or config language, falling back to English
@@ -1412,7 +1412,7 @@ Arguments:
 
 Options:
   -a, --all            Resume every backlog entry, one after another
-  -r, --restart-steam  Stop Steam while resuming, then restart it
+  -r, --restart-steam  Stop Steam where a resumed install needs it closed, then restart it
   -j, --json           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help           Print help
@@ -1925,7 +1925,7 @@ Arguments:
   <VERSION>  Runtime name, e.g. `GE-Proton9-20` or `Proton 9.0`
 
 Options:
-  -r, --restart-steam  Stop Steam while installing, then restart it. Only a reinstall needs this
+  -r, --restart-steam  Stop Steam only to apply a reinstall, then restart it
   -j, --json           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help           Print help
@@ -2127,7 +2127,7 @@ Arguments:
   <LANGUAGE>  Steam language name, e.g. `german`
 
 Options:
-  -r, --restart-steam  Stop Steam while switching, then restart it
+  -r, --restart-steam  Stop Steam only to apply the downloaded language, then restart it
   -j, --json           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help           Print help

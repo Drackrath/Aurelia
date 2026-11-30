@@ -1,6 +1,7 @@
 //! Switch an installed game's language.
 //!
 //! Swaps language depots like Steam does.
+use super::stage::Stage;
 use super::*;
 use crate::core::acf;
 use steam_vdf_parser::{Obj, Value};
@@ -288,8 +289,6 @@ impl SteamClient {
         if language.is_empty() {
             bail!("language must not be empty");
         }
-        let lease = self.lease_steam_files(&[&manifest_path]).await?;
-
         let resolved = depots::fetch(&connection, appid, None).await?;
         let manifests = resolved.manifest_ids(&branch);
         let plan = plan_language_switch(&resolved.rows, appid, &installed, &manifests, &language)?;
@@ -310,53 +309,39 @@ impl SteamClient {
             }
             emit_queued(&tx, "reading depot file lists").await;
 
-            // Fail before changing anything.
-            let mut removed_files = Vec::new();
-            let mut remaining_files = Vec::new();
-            for (depot, manifest) in &plan.remove {
-                match client
-                    .fetch_manifest_files(resolved.source_app(*depot), *depot, *manifest)
-                    .await
-                {
-                    Ok(files) => {
-                        removed_files.push(files.into_iter().map(|f| f.filename).collect())
-                    }
-                    Err(e) => {
-                        emit_failed_err(&tx, &format!("file list of depot {depot}"), &e).await;
-                        return;
-                    }
+            // The new language downloads beside the install while Steam runs.
+            let mut selections = plan
+                .add
+                .iter()
+                .map(|&(depot_id, manifest_id)| ManifestSelection {
+                    app_id: resolved.source_app(depot_id),
+                    depot_id,
+                    manifest_id,
+                    appinfo_vdf: String::new(),
+                    required: true,
+                })
+                .collect();
+            let dropped: Vec<u32> = plan.remove.iter().map(|&(depot, _)| depot).collect();
+            let stage = match Stage::prepare(
+                &client,
+                Stage::location(&manifest_path, appid, &install_root),
+                &install_root,
+                &installed,
+                &dropped,
+                &mut selections,
+                &resolved,
+            )
+            .await
+            {
+                Ok(stage) => stage,
+                Err(e) => {
+                    emit_failed_err(&tx, "staging the language switch", &e).await;
+                    return;
                 }
-            }
-            if !plan.remove.is_empty() {
-                for (depot, manifest) in plan.keep.iter().chain(&plan.add) {
-                    match client
-                        .fetch_manifest_files(resolved.source_app(*depot), *depot, *manifest)
-                        .await
-                    {
-                        Ok(files) => {
-                            remaining_files.push(files.into_iter().map(|f| f.filename).collect())
-                        }
-                        Err(e) => {
-                            emit_failed_err(&tx, &format!("file list of depot {depot}"), &e).await;
-                            return;
-                        }
-                    }
-                }
-            }
+            };
 
             let mut added = Vec::new();
-            if !plan.add.is_empty() {
-                let selections = plan
-                    .add
-                    .iter()
-                    .map(|&(depot_id, manifest_id)| ManifestSelection {
-                        app_id: resolved.source_app(depot_id),
-                        depot_id,
-                        manifest_id,
-                        appinfo_vdf: String::new(),
-                        required: true,
-                    })
-                    .collect();
+            if !selections.is_empty() {
                 let Some(hosts) = fetch_content_hosts(&client, &connection, &tx, appid).await
                 else {
                     return;
@@ -375,7 +360,7 @@ impl SteamClient {
                     },
                     appid,
                     selections,
-                    &install_root,
+                    &stage.dir,
                     &hosts,
                     &DepotLoopOpts {
                         verify_mode: false,
@@ -383,7 +368,7 @@ impl SteamClient {
                         manifest_overrides: None,
                         depot_sizes: HashMap::new(),
                         trusted_files: Arc::default(),
-                        only_files: None,
+                        only_files: Some(Arc::clone(&stage.changed)),
                     },
                 )
                 .await
@@ -396,11 +381,19 @@ impl SteamClient {
                 added = done;
             }
 
-            let doomed = files_to_delete(&removed_files, &remaining_files);
-            let deleted = delete_files(&install_root, &doomed);
-            tracing::info!("Removed {deleted} file(s) of the old language for app {appid}");
-
-            let remove: HashSet<u32> = plan.remove.iter().map(|(d, _)| *d).collect();
+            let what = format!("The {language} version of {game_name}");
+            let lease = match stage.lease(&client, &manifest_path, &what).await {
+                Ok(lease) => lease,
+                Err(err) => {
+                    emit_failed_err(&tx, "language switch", &err).await;
+                    return;
+                }
+            };
+            if let Err(err) = stage.commit(&lease, &manifest_path) {
+                emit_failed_err(&tx, "language switch", &err).await;
+                return;
+            }
+            let remove: HashSet<u32> = dropped.into_iter().collect();
             let result = lease.rewrite(&manifest_path, |raw| {
                 let raw = raw.context("the file is missing")?;
                 Ok(super::manifests::switch_language_in_manifest(
@@ -412,6 +405,7 @@ impl SteamClient {
                 return;
             }
             lease.finish();
+            let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
             if let Ok(mut state) = shared_state.write() {
                 state.finish("Language switched");
             }

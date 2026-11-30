@@ -15,8 +15,8 @@ pub(crate) struct InstallArgs {
     /// Depot platform to install. Auto-detected if omitted.
     #[arg(short, long)]
     pub(crate) platform: Option<PlatformArg>,
-    /// Stop Steam while installing, then restart it. Needed for a DLC, a reinstall,
-    /// a resume, or a game with both Windows and Linux builds.
+    /// Stop Steam where the install needs it closed, then restart it. A DLC or a
+    /// reinstall downloads with Steam open and closes it only to apply.
     #[arg(short = 'r', long)]
     pub(crate) restart_steam: bool,
     /// Don't install — just report the estimated download and on-disk size
@@ -55,7 +55,7 @@ pub(crate) enum InstallAction {
         /// Resume every backlog entry, one after another.
         #[arg(short, long)]
         all: bool,
-        /// Stop Steam while resuming, then restart it.
+        /// Stop Steam where a resumed install needs it closed, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
@@ -97,7 +97,7 @@ pub(crate) struct DowngradeArgs {
     /// Don't pin after downgrading (Aurelia's update commands may re-upgrade it).
     #[arg(short = 'N', long)]
     pub(crate) no_pin: bool,
-    /// Stop Steam while downgrading, then restart it.
+    /// Stop Steam only to apply the downloaded build, then restart it.
     #[arg(short = 'r', long)]
     pub(crate) restart_steam: bool,
 }
