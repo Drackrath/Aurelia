@@ -30,8 +30,8 @@ pub(crate) enum ProtonCommand {
     Anticheat {
         /// Which runtime to install.
         runtime: AntiCheatArg,
-        /// Stop Steam while installing, then restart it. Only needed to finish a
-        /// cancelled install.
+        /// Stop Steam where finishing a cancelled install needs it closed, then
+        /// restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },

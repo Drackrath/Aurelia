@@ -521,8 +521,7 @@ impl SteamClient {
                     if dlc_appid.is_some() && !has_matching && selections.is_empty() {
                         let lease = client_clone.lease_steam_files(&[&manifest_path]).await;
                         let enabled = lease.and_then(|lease| {
-                            let enabled = lease.rewrite(&manifest_path, |raw| {
-                                let raw = raw.context("the base game's appmanifest is missing")?;
+                            let enabled = lease.edit(&manifest_path, |raw| {
                                 super::manifests::enable_dlc_text(raw, appid, &[])
                             });
                             lease.finish();
@@ -777,8 +776,7 @@ impl SteamClient {
 
             let manifest_result = if dlc_appid.is_some() {
                 // Register the DLC's depots into the base game's manifest (enable it).
-                lease.rewrite(&manifest_path, |raw| {
-                    let raw = raw.context("the base game's appmanifest is missing")?;
+                lease.edit(&manifest_path, |raw| {
                     super::manifests::enable_dlc_text(raw, appid, &successful_depots)
                 })
             } else {

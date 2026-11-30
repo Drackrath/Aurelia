@@ -70,10 +70,7 @@ impl SteamClient {
         }
 
         let lease = self.lease_steam_files(&[&manifest_path]).await?;
-        lease.rewrite(&manifest_path, |raw| {
-            let raw = raw.context("the file is missing")?;
-            Ok(acf::rewrite_branch(raw, branch))
-        })?;
+        lease.edit(&manifest_path, |raw| Ok(acf::rewrite_branch(raw, branch)))?;
         Ok(())
     }
 

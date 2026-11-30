@@ -35,6 +35,19 @@ pub(super) struct SwitchFiles {
     pub(super) unknown: HashMap<u32, anyhow::Error>,
 }
 
+impl SwitchFiles {
+    /// Paths only the old build has.
+    pub(super) fn old_only(&self) -> Vec<String> {
+        let paths = |lists: &[&[ListedFile]]| {
+            let paths = lists
+                .iter()
+                .flat_map(|l| l.iter().map(|f| f.raw.path.clone()));
+            vec![paths.collect()]
+        };
+        super::language::files_to_delete(&paths(&[&self.old]), &paths(&[&self.new, &self.kept]))
+    }
+}
+
 impl PlatformSwitch {
     /// The switch an install over `installed` makes, if any of those depots
     /// belong to another platform.
@@ -142,24 +155,11 @@ impl PlatformSwitch {
                     || self.kept.iter().any(|&(_, id, _)| id == *d)
             });
             if !unread {
-                let paths = |lists: &[&Vec<ListedFile>]| {
-                    vec![
-                        lists
-                            .iter()
-                            .flat_map(|l| l.iter().map(|f| f.raw.path.clone()))
-                            .collect(),
-                    ]
-                };
-                let doomed = super::language::files_to_delete(
-                    &paths(&[&files.old]),
-                    &paths(&[&files.new, &files.kept]),
-                );
-                super::language::delete_files(root, &doomed);
+                super::language::delete_files(root, &files.old_only());
             }
         }
         let dropped = self.stale.iter().map(|&(_, d, _)| d).collect();
-        lease.rewrite(manifest_path, |raw| {
-            let raw = raw.context("the file is missing")?;
+        lease.edit(manifest_path, |raw| {
             Ok(super::manifests::replace_depots_in_manifest(
                 raw,
                 &dropped,

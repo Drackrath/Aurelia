@@ -3,7 +3,6 @@
 //!
 //! The change's new files are downloaded into a folder Steam ignores, so
 //! Steam can run meanwhile. It has to close only while they are moved in.
-use super::depot_files::ListedFile;
 use super::platform_switch::{Depot, NoRoom, OldContent, SwitchFiles, key, rebuild};
 use super::steam_files::Lease;
 use super::*;
@@ -176,16 +175,7 @@ impl Stage {
 
         // A depot whose files are unknown may still use any old path.
         let removed = if files.unknown.is_empty() {
-            let paths = |lists: &[&[ListedFile]]| -> Vec<String> {
-                lists
-                    .iter()
-                    .flat_map(|list| list.iter().map(|f| f.raw.path.clone()))
-                    .collect()
-            };
-            super::language::files_to_delete(
-                &[paths(&[&files.old])],
-                &[paths(&[&files.new, &files.kept])],
-            )
+            files.old_only()
         } else {
             Vec::new()
         };

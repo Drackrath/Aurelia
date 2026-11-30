@@ -260,8 +260,7 @@ fn update_libraryfolders_for(
     appid: u32,
     size: u64,
 ) {
-    let result = lease.rewrite(vdf, |text| {
-        let text = text.context("the file is missing")?;
+    let result = lease.edit(vdf, |text| {
         crate::library::relocate::update_libraryfolders_apps(text, appid, from_lib, to_lib, size)
             .context("could not locate the library entry; Steam will reconcile on next launch")
     });

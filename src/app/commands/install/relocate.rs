@@ -96,10 +96,9 @@ pub(super) struct RelocateLabels<'a> {
     pub human: Box<dyn FnOnce(&std::path::Path) -> String + Send + 'a>,
 }
 
-/// Steam-guarded relink/import shared body.
-///
-/// `plan` runs before Steam stops.
-pub(super) async fn steam_guarded_relocate<P>(
+/// Relink and import's shared body. `plan` checks before `apply` leases any
+/// Steam file.
+pub(super) async fn relocate_with<P>(
     app_id: u32,
     library: PathBuf,
     restart_steam: bool,
@@ -143,7 +142,7 @@ pub(crate) async fn cmd_relink(
     json: bool,
 ) -> Result<()> {
     let human = |_: &std::path::Path| format!("Relinked app {app_id} to {}.", library.display());
-    steam_guarded_relocate(
+    relocate_with(
         app_id,
         library.clone(),
         restart_steam,
@@ -169,7 +168,7 @@ pub(crate) async fn cmd_import(
     // Default to the OS we're running on for the depot/platform match.
     let platform: DepotPlatform = platform.map_or_else(DepotPlatform::host, Into::into);
     let human = |path: &std::path::Path| format!("Imported app {app_id} from {}.", path.display());
-    steam_guarded_relocate(
+    relocate_with(
         app_id,
         library,
         restart_steam,

@@ -31,7 +31,7 @@ static HOST_STEAM: SteamControl = SteamControl {
     start: SteamClient::start_steam,
 };
 
-/// All commands run in the one daemon, so one hold covers them.
+/// One hold per process. Commands share it through the daemon.
 static HOST_HOLD: Hold = Hold::new(&HOST_STEAM);
 
 struct HoldState {
@@ -147,6 +147,15 @@ impl Lease {
         }
         self.warn_if_steam_started(file);
         crate::core::atomic::write_atomic(file, new.as_bytes())
+    }
+
+    /// [`Self::rewrite`] a leased file that must exist.
+    pub(crate) fn edit(
+        &self,
+        file: &Path,
+        edit: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<()> {
+        self.rewrite(file, |old| edit(old.context("the file is missing")?))
     }
 
     /// Move one leased file to another leased path.

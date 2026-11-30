@@ -307,8 +307,7 @@ impl SteamClient {
         }
 
         let lease = self.lease_steam_files(&[&manifest]).await?;
-        lease.rewrite(&manifest, |raw| {
-            let raw = raw.context("the file is missing")?;
+        lease.edit(&manifest, |raw| {
             Ok(apply_dlc_disabled(raw, dlc_appid, !enabled))
         })?;
         tracing::info!(

@@ -1892,7 +1892,7 @@ Arguments:
 
 Options:
   -r, --restart-steam
-          Stop Steam while installing, then restart it. Only needed to finish a cancelled install
+          Stop Steam where finishing a cancelled install needs it closed, then restart it
 
   -j, --json
           Emit output (and errors) as JSON. Works with every command

@@ -390,8 +390,7 @@ impl SteamClient {
                 }
             };
             let remove: HashSet<u32> = dropped.into_iter().collect();
-            let result = lease.rewrite(&manifest_path, |raw| {
-                let raw = raw.context("the file is missing")?;
+            let result = lease.edit(&manifest_path, |raw| {
                 Ok(super::manifests::switch_language_in_manifest(
                     raw, &remove, &added, &plan.dlc, &language,
                 ))
