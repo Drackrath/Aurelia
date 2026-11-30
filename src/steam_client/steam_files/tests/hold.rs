@@ -56,6 +56,13 @@ fn hold() -> &'static Hold {
     Box::leak(Box::new(Hold::new(&FAKE)))
 }
 
+/// A lease while the fake Steam is closed, for writers' tests.
+pub(in crate::steam_client) fn lease() -> Lease {
+    hold()
+        .lease(Vec::new(), SteamFileAccess::default())
+        .unwrap()
+}
+
 fn existing_file(dir: &Path) -> PathBuf {
     let path = dir.join("appmanifest_1.acf");
     std::fs::write(&path, "\"AppState\"\n{\n}\n").unwrap();

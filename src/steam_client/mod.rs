@@ -136,6 +136,9 @@ mod language;
 
 mod platform_switch;
 
+#[expect(dead_code, reason = "update stages from the next commit")]
+mod stage;
+
 mod launch;
 
 mod library;

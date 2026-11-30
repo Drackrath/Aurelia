@@ -244,7 +244,9 @@ pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
             tracing::warn!("skipping unsafe depot path {rel:?}");
             continue;
         };
-        if path.is_file() && std::fs::remove_file(&path).is_ok() {
+        // Links too, dangling or to folders.
+        let entry = std::fs::symlink_metadata(&path);
+        if entry.is_ok_and(|m| !m.is_dir()) && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
         let mut parent = path.parent();

@@ -15,6 +15,7 @@ mod pics;
 mod platform_switch;
 mod pools;
 mod registry;
+mod stage;
 mod store_mapping;
 mod ticket;
 mod ufs;

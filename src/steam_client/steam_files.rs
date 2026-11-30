@@ -237,4 +237,4 @@ impl SteamClient {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
