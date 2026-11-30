@@ -12,7 +12,7 @@ use sha1::Digest;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 /// `(source app, depot, manifest)`.
-type Depot = (u32, u32, u64);
+pub(super) type Depot = (u32, u32, u64);
 
 /// An install replacing a build of another platform.
 pub(crate) struct PlatformSwitch {
@@ -27,12 +27,12 @@ pub(crate) struct PlatformSwitch {
 
 /// Both builds' manifests.
 #[derive(Default)]
-struct SwitchFiles {
-    old: Vec<ListedFile>,
-    new: Vec<ListedFile>,
-    kept: Vec<ListedFile>,
+pub(super) struct SwitchFiles {
+    pub(super) old: Vec<ListedFile>,
+    pub(super) new: Vec<ListedFile>,
+    pub(super) kept: Vec<ListedFile>,
     /// New or kept depots whose manifests couldn't be read.
-    unknown: HashSet<u32>,
+    pub(super) unknown: HashSet<u32>,
 }
 
 impl PlatformSwitch {
@@ -122,15 +122,7 @@ impl PlatformSwitch {
         else {
             return Ok(0);
         };
-        let reused = reused.map_err(|NoRoom { needed, free }| {
-            anyhow!(crate::core::error::TypedError::new(
-                crate::core::error::ErrorKind::DiskFull,
-                format!(
-                    "not enough space to switch platform: needs {needed} more bytes \
-                     beside the installed build but only {free} are free"
-                ),
-            ))
-        })?;
+        let reused = reused.map_err(|no_room| no_room.error("switch platform"))?;
         self.files = Some(files);
         self.in_place = Arc::new(reused.in_place);
         Ok(reused.missing)
@@ -179,14 +171,60 @@ impl PlatformSwitch {
 }
 
 /// Where a known chunk sits on disk.
-type ChunkSource<'a> = (&'a Path, u64);
+pub(super) type ChunkSource = (Arc<Path>, u64);
 
 fn regular(f: &ListedFile) -> bool {
     entry_kind(f.raw.flags, &f.raw.link_target) == EntryKind::File
 }
 
-fn key(path: &str) -> String {
+pub(super) fn key(path: &str) -> String {
     path.to_ascii_lowercase()
+}
+
+/// The old build's content on disk.
+#[derive(Default)]
+pub(super) struct OldContent<'a> {
+    /// Content hash at each old path.
+    pub(super) at: HashMap<String, &'a [u8]>,
+    contents: HashSet<&'a [u8]>,
+    /// An intact file with each content, at a path the new build doesn't rewrite.
+    linkable: HashMap<&'a [u8], Arc<Path>>,
+    /// An intact copy of each chunk.
+    pub(super) chunks: HashMap<&'a [u8], ChunkSource>,
+}
+
+impl<'a> OldContent<'a> {
+    /// Index `old`'s files under `root`. Intact ones still have their listed size.
+    pub(super) fn index(root: &Path, old: &'a [ListedFile], new: &[ListedFile]) -> Self {
+        let new_paths: HashSet<String> = new.iter().map(|f| key(&f.raw.path)).collect();
+        let mut index = Self::default();
+        for f in old.iter().filter(|f| regular(f)) {
+            let content = f.raw.sha_content.as_slice();
+            index.at.insert(key(&f.raw.path), content);
+            index.contents.insert(content);
+            let Some(path) = super::language::confined_path(root, &f.raw.path) else {
+                continue;
+            };
+            if std::fs::metadata(&path).ok().map(|m| m.len()) != Some(f.raw.size) {
+                continue;
+            }
+            let path: Arc<Path> = path.into();
+            // A path the new build rewrites can't share its file.
+            if !new_paths.contains(&key(&f.raw.path)) {
+                index
+                    .linkable
+                    .entry(content)
+                    .or_insert_with(|| Arc::clone(&path));
+            }
+            for (sha, offset, _) in &f.chunks {
+                index
+                    .chunks
+                    .entry(sha.as_slice())
+                    .or_insert_with(|| (Arc::clone(&path), *offset));
+            }
+        }
+        index
+    }
 }
 
 /// One new file's handling.
@@ -201,11 +239,25 @@ enum Step {
     Fetch,
 }
 
-/// The switch doesn't fit the disk.
+/// The change doesn't fit the disk.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NoRoom {
     pub needed: u64,
     pub free: u64,
+}
+
+impl NoRoom {
+    /// `DiskFull`: not enough space to `doing`.
+    pub(super) fn error(self, doing: &str) -> anyhow::Error {
+        let Self { needed, free } = self;
+        anyhow!(crate::core::error::TypedError::new(
+            crate::core::error::ErrorKind::DiskFull,
+            format!(
+                "not enough space to {doing}: needs {needed} more bytes beside the \
+                 installed build but only {free} are free"
+            ),
+        ))
+    }
 }
 
 /// What [`reuse`] left for the download.
@@ -226,33 +278,7 @@ pub(crate) fn reuse(
     new: &[ListedFile],
     free: Option<u64>,
 ) -> Result<Reused, NoRoom> {
-    let new_paths: HashSet<String> = new.iter().map(|f| key(&f.raw.path)).collect();
-    let mut old_at = HashMap::new();
-    let mut old_contents = HashSet::new();
-    let mut linkable = HashMap::new();
-    let mut chunks: HashMap<&[u8], ChunkSource<'_>> = HashMap::new();
-    let present: Vec<(&ListedFile, PathBuf)> = old
-        .iter()
-        .filter(|f| regular(f))
-        .inspect(|f| {
-            old_at.insert(key(&f.raw.path), f.raw.sha_content.as_slice());
-            old_contents.insert(f.raw.sha_content.as_slice());
-        })
-        .filter_map(|f| {
-            let path = super::language::confined_path(root, &f.raw.path)?;
-            let size = std::fs::metadata(&path).ok()?.len();
-            (size == f.raw.size).then_some((f, path))
-        })
-        .collect();
-    for (f, path) in &present {
-        // A path the new build rewrites can't share its file.
-        if !new_paths.contains(&key(&f.raw.path)) {
-            linkable.entry(f.raw.sha_content.as_slice()).or_insert(path);
-        }
-        for (sha, offset, _) in &f.chunks {
-            chunks.entry(sha.as_slice()).or_insert((path, *offset));
-        }
-    }
+    let old = OldContent::index(root, old, new);
 
     // Plan first, write later.
     let mut steps = Vec::new();
@@ -260,7 +286,7 @@ pub(crate) fn reuse(
     let mut placed = HashSet::new();
     for f in new.iter().filter(|f| regular(f) && f.raw.size > 0) {
         let content = f.raw.sha_content.as_slice();
-        if old_at.get(&key(&f.raw.path)) == Some(&content) {
+        if old.at.get(&key(&f.raw.path)) == Some(&content) {
             placed.insert(f.raw.path.clone());
             continue;
         }
@@ -268,7 +294,7 @@ pub(crate) fn reuse(
             steps.push((f, Step::Fetch));
             continue;
         };
-        if let Some(from) = linkable.get(content) {
+        if let Some(from) = old.linkable.get(content) {
             placed.insert(f.raw.path.clone());
             steps.push((f, Step::Link(from.to_path_buf(), to)));
             continue;
@@ -276,13 +302,13 @@ pub(crate) fn reuse(
         let at_target = std::fs::metadata(&to).ok().map(|m| m.len());
         let in_place = at_target == Some(f.raw.size);
         // Placed by an earlier, interrupted switch.
-        if in_place && old_contents.contains(content) {
+        if in_place && old.contents.contains(content) {
             placed.insert(f.raw.path.clone());
             continue;
         }
         if f.chunks
             .iter()
-            .any(|(sha, ..)| chunks.contains_key(sha.as_slice()))
+            .any(|(sha, ..)| old.chunks.contains_key(sha.as_slice()))
         {
             needed += f.raw.size;
             steps.push((f, Step::Rebuild(to)));
@@ -312,7 +338,7 @@ pub(crate) fn reuse(
             }
             Step::Rebuild(to) => {
                 let part = part_path(&to);
-                match rebuild(&part, &to, f, &chunks) {
+                match rebuild(&part, &to, f, &old.chunks) {
                     Ok(0) => 0,
                     Ok(found) => {
                         renames.push((part, to));
@@ -362,18 +388,18 @@ fn part_path(to: &Path) -> PathBuf {
 /// Write `f` to `part` from known chunks, keeping chunks `to` already holds.
 /// Returns the bytes found; the rest stays zeroed for the download to fill.
 /// Nothing is left behind when nothing was found.
-fn rebuild(
+pub(super) fn rebuild(
     part: &Path,
     to: &Path,
     f: &ListedFile,
-    chunks: &HashMap<&[u8], ChunkSource<'_>>,
+    chunks: &HashMap<&[u8], ChunkSource>,
 ) -> std::io::Result<u64> {
     let _ = std::fs::remove_file(part);
     let mut open = HashMap::new();
     let mut out = None;
     let mut found = 0;
     for (sha, offset, size) in &f.chunks {
-        let known = chunks.get(sha.as_slice()).copied();
+        let known = chunks.get(sha.as_slice()).map(|(path, at)| (&**path, *at));
         let Some(buf) = known
             .into_iter()
             .chain([(to, *offset)])
@@ -430,7 +456,7 @@ fn read_chunk(
 impl SteamClient {
     /// Both builds' manifests, read in parallel. One that can't be read (an
     /// unowned DLC depot) is left out.
-    async fn switch_files(
+    pub(super) async fn switch_files(
         &self,
         old: &[Depot],
         new: &[Depot],
