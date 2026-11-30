@@ -870,6 +870,26 @@ pub(crate) fn switch_language_in_manifest(
     switch_language_tail(out, language)
 }
 
+/// Tag installed `depots` that `dlc` maps to a DLC with its `dlcappid`.
+pub(crate) fn tag_dlc_depots(
+    path: &Path,
+    depots: &[(u32, u64, u64)],
+    dlc: &HashMap<u32, u32>,
+) -> Result<()> {
+    let tagged: Vec<_> = depots
+        .iter()
+        .filter(|(depot, ..)| dlc.contains_key(depot))
+        .copied()
+        .collect();
+    if tagged.is_empty() {
+        return Ok(());
+    }
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("failed reading {}", path.display()))?;
+    let updated = replace_depots_in_manifest(&raw, &HashSet::new(), &tagged, dlc);
+    crate::core::atomic::write_atomic(path, updated.as_bytes())
+}
+
 /// Drop `remove` and add `add` in `InstalledDepots`, keeping `SizeOnDisk` in step.
 pub(crate) fn replace_depots_in_manifest(
     raw: &str,
@@ -1029,13 +1049,13 @@ struct DepotEntry {
     raw: String,
     /// Lines besides manifest and size.
     extras: String,
-    dlc: bool,
+    dlc: Option<u32>,
     size: u64,
 }
 
 impl DepotEntry {
     fn is_dlc(&self) -> bool {
-        self.dlc
+        self.dlc.is_some()
     }
 }
 
@@ -1047,7 +1067,7 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
             let id = key.parse().ok()?;
             let text = &block[start..=end];
             let mut extras = String::new();
-            let mut dlc = false;
+            let mut dlc = None;
             let mut size = 0;
             for (k, v) in block_pairs(text) {
                 let lower = k.to_ascii_lowercase();
@@ -1058,7 +1078,9 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
                 if lower == "manifest" {
                     continue;
                 }
-                dlc |= lower == "dlcappid";
+                if lower == "dlcappid" {
+                    dlc = v.parse().ok();
+                }
                 extras.push_str(&format!("\t\t\t\"{k}\"\t\t\"{v}\"\n"));
             }
             Some(DepotEntry {
@@ -1072,14 +1094,13 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
         .collect()
 }
 
-/// Installed depots tagged with `dlcappid`.
-pub(crate) fn installed_dlc_depots(raw: &str) -> HashSet<u64> {
+/// Installed depots tagged with `dlcappid`, mapped to that DLC.
+pub(crate) fn installed_dlc_depots(raw: &str) -> HashMap<u64, u32> {
     top_level_block(raw, "InstalledDepots")
         .map(depot_entries)
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| d.is_dlc())
-        .map(|d| u64::from(d.id))
+        .filter_map(|d| Some((u64::from(d.id), d.dlc?)))
         .collect()
 }
 
