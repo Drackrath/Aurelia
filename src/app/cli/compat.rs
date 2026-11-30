@@ -31,9 +31,9 @@ pub(crate) enum ProtonCommand {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum SteamRuntimeCommand {
+pub(crate) enum SteamWineCommand {
     /// Download SteamSetup.exe (if needed) and install Steam into the master prefix.
-    /// Requires `steam_runtime_runner` to be configured.
+    /// Requires `steam_wine_runner` to be configured.
     Install {
         /// Remove the existing master Steam prefix first, then install a fresh copy.
         /// Use when Steam reports a corrupted install ("please reinstall"). Unlike
@@ -42,16 +42,16 @@ pub(crate) enum SteamRuntimeCommand {
         reinstall: bool,
     },
     /// Stop Steam, back up the master prefix (timestamped `.bak-*`), then reinstall.
-    /// Requires `steam_runtime_runner` to be configured.
+    /// Requires `steam_wine_runner` to be configured.
     Repair,
-    /// Remove the master Windows Steam prefix entirely (uninstall the runtime).
+    /// Remove the master Windows Steam prefix entirely (uninstall the Steam-Wine client).
     /// Stops any Steam running in it first, then deletes the whole master prefix
-    /// (including any `.bak-*`). Reinstall later with `steam-runtime install`.
+    /// (including any `.bak-*`). Reinstall later with `steam-wine install`.
     Uninstall,
     /// (Re-)start the in-Wine Steam client interactively so you can sign in — use
-    /// after the runtime's Steam session expired, or to switch accounts. Does NOT
+    /// after its Steam session expired, or to switch accounts. Does NOT
     /// reinstall. The in-Wine Steam keeps its own login (separate from `aurelia
-    /// login`). Requires `steam_runtime_runner` and an installed runtime.
+    /// login`). Requires `steam_wine_runner` and an installed Steam-Wine client.
     #[command(visible_alias = "relogin")]
     Login,
     /// Stop the in-Wine Steam client running in the master prefix (kills its Wine
@@ -59,7 +59,7 @@ pub(crate) enum SteamRuntimeCommand {
     /// or one left running after a game launch.
     Stop,
     /// Show the resolved master prefix, layout, whether steam.exe is present, and
-    /// whether a Steam-runtime runner is configured.
+    /// whether a Steam-Wine runner is configured.
     Status,
 }
 

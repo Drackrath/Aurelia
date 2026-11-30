@@ -243,7 +243,7 @@ async fn test_user_dll_overrides_merge_per_dll() {
     let runner = WineTkgRunner;
     let mut ctx = mock_context();
     // Standalone regardless of host Steam.
-    ctx.launcher_config.steam_runtime_policy = crate::core::models::SteamRuntimePolicy::Disabled;
+    ctx.launcher_config.steam_wine_policy = crate::core::models::SteamWinePolicy::Disabled;
     let base = runner.build_env(&ctx).await.unwrap();
     let computed = base.get("WINEDLLOVERRIDES").unwrap().clone();
     assert!(computed.contains("steamclient=n"), "computed: {computed}");
@@ -275,7 +275,7 @@ async fn test_fixup_env_dll_overrides_fill_only() {
     let runner = WineTkgRunner;
     let mut ctx = mock_context();
     // Standalone regardless of host Steam.
-    ctx.launcher_config.steam_runtime_policy = crate::core::models::SteamRuntimePolicy::Disabled;
+    ctx.launcher_config.steam_wine_policy = crate::core::models::SteamWinePolicy::Disabled;
     ctx.game_fixups = crate::launch::fixups::GameFixups {
         env: vec![(
             "WINEDLLOVERRIDES".to_string(),

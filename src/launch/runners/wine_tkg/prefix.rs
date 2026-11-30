@@ -19,7 +19,7 @@ pub(super) async fn prepare_prefix(ctx: &LaunchContext) -> std::result::Result<(
         compat_data_path,
         game_prefix: effective_game_prefix,
     } = SteamLayout::derive(ctx);
-    let use_steam_runtime = steam_mode == SteamMode::InWineRuntime;
+    let use_steam_wine = steam_mode == SteamMode::InWineSteam;
     std::fs::create_dir_all(&effective_game_prefix).map_err(|e| {
         LaunchError::new(
             LaunchErrorKind::Permission,
@@ -42,10 +42,10 @@ pub(super) async fn prepare_prefix(ctx: &LaunchContext) -> std::result::Result<(
         "Shared steam compatibility data enabled: {}",
         ctx.launcher_config.use_shared_compat_data
     );
-    tracing::info!("Steam Runtime Prefix Mode: {:?}", steam_prefix_mode);
+    tracing::info!("Steam-Wine prefix mode: {:?}", steam_prefix_mode);
 
-    if use_steam_runtime {
-        prepare_steam_runtime(
+    if use_steam_wine {
+        prepare_steam_wine(
             ctx,
             &library_root,
             steam_prefix_mode,
@@ -63,8 +63,8 @@ pub(super) async fn prepare_prefix(ctx: &LaunchContext) -> std::result::Result<(
     Ok(())
 }
 
-/// Start the in-Wine Steam runtime.
-async fn prepare_steam_runtime(
+/// Start the Steam-Wine client.
+async fn prepare_steam_wine(
     ctx: &LaunchContext,
     library_root: &Path,
     steam_prefix_mode: crate::core::models::SteamPrefixMode,
@@ -83,8 +83,8 @@ async fn prepare_steam_runtime(
             return Err(LaunchError::new(
                 LaunchErrorKind::Environment,
                 format!(
-                    "use_steam_runtime is enabled but steam.exe was not found in {}.\n\
-                     Go to Settings → 'Install / Manage Windows Steam Runtime' first.",
+                    "Steam-Wine is enabled but steam.exe was not found in {}.\n\
+                     Run `aurelia steam-wine install` first.",
                     steam_cfg.wine_prefix.display()
                 ),
             )
@@ -123,14 +123,14 @@ async fn prepare_steam_runtime(
         v.per_game_prefix_requested =
             steam_prefix_mode == crate::core::models::SteamPrefixMode::PerGame;
         v.per_game_prefix_honored = effective_game_prefix == steam_wineprefix;
-        v.steam_runtime_policy = format!(
+        v.steam_wine_policy = format!(
             "{:?}",
             ctx.user_config
                 .as_ref()
-                .map(|c| &c.steam_runtime_policy)
-                .unwrap_or(&crate::core::models::SteamRuntimePolicy::Auto)
+                .map(|c| &c.steam_wine_policy)
+                .unwrap_or(&crate::core::models::SteamWinePolicy::Auto)
         );
-        v.steam_runtime_source = runtime_source.to_string();
+        v.steam_wine_source = runtime_source.to_string();
         v.windows_steam_discovery_enabled = ctx.launcher_config.windows_steam_discovery_enabled;
     });
 
@@ -149,12 +149,12 @@ async fn prepare_steam_runtime(
     Ok(())
 }
 
-/// Link Steam runtime files into a per-game prefix.
+/// Link master Steam files into a per-game prefix.
 fn deploy_per_game_steam(master_steam_dir: &Path, effective_game_prefix: &Path) -> PathBuf {
     let target_steam_dir = effective_game_prefix.join("drive_c/Program Files (x86)/Steam");
 
     tracing::info!(
-        "Deploying required Steam runtime files to {}",
+        "Deploying required Steam files to {}",
         target_steam_dir.display()
     );
     let _ = std::fs::create_dir_all(&target_steam_dir);
@@ -256,7 +256,7 @@ async fn start_background_steam(
     steam_wineprefix: &Path,
     steam_args: &[String],
 ) -> std::result::Result<(), LaunchError> {
-    // Background Steam is hosted on a DEDICATED Steam-runtime runner —
+    // Background Steam is hosted on a DEDICATED Steam-Wine runner —
     // NOT the game runner's `proton run` wrapper. It must run under a
     // bare wine so `steam.exe` starts as a plain Windows process.
     let mut steam_cmd = resolve_background_steam_command(ctx, library_root)?;
@@ -264,7 +264,7 @@ async fn start_background_steam(
     // libs in the prefix — a bare-wine prefix misses them and the
     // webhelper GPU process crash-loops (Steam then misreports a
     // broken installation).
-    crate::core::runner::ensure_steam_runtime_prefix_libs(
+    crate::core::runner::ensure_steam_wine_prefix_libs(
         &PathBuf::from(steam_cmd.get_program()),
         steam_wineprefix,
     );
@@ -293,14 +293,14 @@ async fn start_background_steam(
         "spawning background Steam",
     );
 
-    // Record Steam runtime diagnostics
+    // Record Steam-Wine diagnostics
     ctx.with_verification(|v| {
-        v.steam_runtime_exe = Some(steam_cmd.get_program().to_string_lossy().to_string());
-        v.steam_runtime_args = steam_cmd
+        v.steam_wine_exe = Some(steam_cmd.get_program().to_string_lossy().to_string());
+        v.steam_wine_args = steam_cmd
             .get_args()
             .map(|a| a.to_string_lossy().to_string())
             .collect();
-        v.steam_runtime_milestone = "steam_process_spawn_requested".to_string();
+        v.steam_wine_milestone = "steam_process_spawn_requested".to_string();
         v.steam_auto_start_attempted = true;
     });
 
@@ -311,7 +311,7 @@ async fn start_background_steam(
     })?;
 
     ctx.with_verification(|v| {
-        v.steam_runtime_milestone = "steam_process_spawned".to_string();
+        v.steam_wine_milestone = "steam_process_spawned".to_string();
     });
 
     let ready = wait_for_steam_ready(
@@ -366,9 +366,9 @@ async fn wait_for_steam_ready(
         if let Ok(Some(status)) = steam_process.try_wait() {
             tracing::error!("Background Steam exited after {}s with: {}", i + 1, status);
             ctx.with_verification(|v| {
-                v.steam_runtime_exit_code = status.code();
-                v.steam_runtime_lifetime_ms = Some(start_time.elapsed().as_millis() as u64);
-                v.steam_runtime_milestone = "steam_process_exited_early".to_string();
+                v.steam_wine_exit_code = status.code();
+                v.steam_wine_lifetime_ms = Some(start_time.elapsed().as_millis() as u64);
+                v.steam_wine_milestone = "steam_process_exited_early".to_string();
             });
             return false;
         }
@@ -405,7 +405,7 @@ async fn wait_for_steam_ready(
                 log_count
             );
             ctx.with_verification(|v| {
-                v.steam_runtime_milestone = "steam_ready_signal_observed".to_string();
+                v.steam_wine_milestone = "steam_ready_signal_observed".to_string();
             });
             ready_signal = Some(format!("{} log files after {}s", log_count, i + 1));
             break;
@@ -432,9 +432,9 @@ async fn wait_for_steam_ready(
                     code
                 );
                 ctx.with_verification(|v| {
-                    v.steam_runtime_exit_code = code;
-                    v.steam_runtime_lifetime_ms = Some(start_time.elapsed().as_millis() as u64);
-                    v.steam_runtime_milestone = "steam_process_exited_early".to_string();
+                    v.steam_wine_exit_code = code;
+                    v.steam_wine_lifetime_ms = Some(start_time.elapsed().as_millis() as u64);
+                    v.steam_wine_milestone = "steam_process_exited_early".to_string();
                 });
                 return false;
             }
@@ -448,7 +448,7 @@ async fn wait_for_steam_ready(
         readiness_timeout
     );
     ctx.with_verification(|v| {
-        v.steam_runtime_milestone = "steam_ready_timeout".to_string();
+        v.steam_wine_milestone = "steam_ready_timeout".to_string();
     });
     true
 }
@@ -458,9 +458,9 @@ async fn wait_for_steam_ready(
 /// Background Steam must never be launched through the game runner's `proton run`
 /// protonfixes wrapper — it needs a plain wine so `steam.exe` runs as an ordinary
 /// Windows process. Resolution order:
-///   1. The explicitly configured `steam_runtime_runner`, resolved to its bare wine
+///   1. The explicitly configured `steam_wine_runner`, resolved to its bare wine
 ///      binary — a Proton tree is accepted and its bundled `files/bin/wine64` is used
-///      (NOT `proton run`), exactly as `steam-runtime install` resolves it.
+///      (NOT `proton run`), exactly as `steam-wine install` resolves it.
 ///   2. A wine-tkg / plain-Wine runtime (based on the game runner when it already is
 ///      one).
 ///   3. If the only available runtime is a Proton tree, its bundled bare
@@ -472,25 +472,25 @@ fn resolve_background_steam_command(
     ctx: &LaunchContext,
     library_root: &Path,
 ) -> std::result::Result<Command, LaunchError> {
-    // 1. Prefer the explicitly configured Steam-runtime runner. Resolve it to the bare
-    //    wine binary the same way `steam-runtime install` does: this accepts a Proton
+    // 1. Prefer the explicitly configured Steam-Wine runner. Resolve it to the bare
+    //    wine binary the same way `steam-wine install` does: this accepts a Proton
     //    tree and uses the bare wine bundled inside it (`files/bin/wine64`), rather than
     //    rejecting Proton or invoking the `proton run` wrapper.
-    let configured = &ctx.launcher_config.steam_runtime_runner;
+    let configured = &ctx.launcher_config.steam_wine_runner;
     if !configured.as_os_str().is_empty() {
         let name = configured.to_string_lossy();
-        let bare_wine = crate::core::runner::resolve_steam_runtime_wine(&name, library_root)
+        let bare_wine = crate::core::runner::resolve_steam_wine_wine(&name, library_root)
             .map_err(|e| {
                 LaunchError::new(
                     LaunchErrorKind::Runner,
                     format!(
-                        "configured steam_runtime_runner '{name}' could not be resolved to a bare wine for background Steam"
+                        "configured steam_wine_runner '{name}' could not be resolved to a bare wine for background Steam"
                     ),
                 )
                 .with_source(e)
             })?;
         tracing::info!(
-            "Background Steam runner: configured steam_runtime_runner '{name}' -> bare wine {}",
+            "Background Steam runner: configured steam_wine_runner '{name}' -> bare wine {}",
             bare_wine.display()
         );
         return Ok(Command::new(bare_wine));
@@ -539,8 +539,8 @@ fn resolve_background_steam_command(
         crate::core::runner::RunnerKind::Unknown => Err(LaunchError::new(
             LaunchErrorKind::Runner,
             format!(
-                "no suitable Steam-runtime runner found for background Steam. Configure \
-                 `steam_runtime_runner` with a wine-tkg or plain-Wine build (the game runner '{}' \
+                "no suitable Steam-Wine runner found for background Steam. Configure \
+                 `steam_wine_runner` with a wine-tkg or plain-Wine build (the game runner '{}' \
                  is not a usable bare-wine runtime)",
                 game_runner.display()
             ),

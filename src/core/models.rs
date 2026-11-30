@@ -12,7 +12,7 @@ pub enum SteamPrefixMode {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub enum SteamRuntimePolicy {
+pub enum SteamWinePolicy {
     #[default]
     Auto,
     Enabled,
@@ -125,7 +125,7 @@ pub struct UserAppConfig {
     pub launch_options: String,                 // e.g. "-novid -console"
     pub env_variables: HashMap<String, String>, // e.g. {"MANGOHUD": "1"}
     #[serde(default)]
-    pub steam_runtime_policy: SteamRuntimePolicy,
+    pub steam_wine_policy: SteamWinePolicy,
     #[serde(default)]
     pub steam_prefix_mode: SteamPrefixMode,
     #[serde(default)]
@@ -215,7 +215,7 @@ pub struct LibraryGame {
     /// through Proton) without re-deriving it.
     #[serde(default)]
     pub platform: Option<String>,
-    /// Whether the only local copy lives in the **in-Wine Steam runtime's** own
+    /// Whether the only local copy lives in the **Steam-Wine client's** own
     /// library (inside the master prefix) rather than Aurelia's library — i.e. it was
     /// installed through the in-Wine Steam client itself (the only route for
     /// Family-Shared titles Aurelia can't download). Such games are launched by

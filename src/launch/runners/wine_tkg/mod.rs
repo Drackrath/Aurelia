@@ -67,7 +67,7 @@ impl SteamLayout {
                 .unwrap_or_else(|| ctx.launcher_config.steam_prefix_mode.clone())
         };
         // Only Shared+InWine consults the master prefix.
-        let master_wine_prefix = if steam_mode == SteamMode::InWineRuntime {
+        let master_wine_prefix = if steam_mode == SteamMode::InWineSteam {
             crate::core::steam_host::get_master_steam_config().wine_prefix
         } else {
             PathBuf::new()
@@ -277,7 +277,7 @@ fn game_compat_data_path(
     master_wine_prefix: &Path,
 ) -> PathBuf {
     use crate::core::models::SteamPrefixMode;
-    if steam_mode == SteamMode::InWineRuntime
+    if steam_mode == SteamMode::InWineSteam
         && steam_prefix_mode == SteamPrefixMode::Shared
         && let Some(parent) = master_wine_prefix.parent()
     {

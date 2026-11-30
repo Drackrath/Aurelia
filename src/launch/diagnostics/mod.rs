@@ -79,10 +79,10 @@ impl LaunchPipeline {
 
     pub(crate) fn classify_early_exit(&self, ctx: &mut PipelineContext) {
         if ctx.verification.status != "failed_after_spawn" {
-            if ctx.verification.steam_runtime_milestone == "steam_process_exited_early"
+            if ctx.verification.steam_wine_milestone == "steam_process_exited_early"
                 || ctx.verification.steam_auto_start_failed
             {
-                ctx.verification.detailed_status = Some("steam_runtime_startup_failed".to_string());
+                ctx.verification.detailed_status = Some("steam_wine_startup_failed".to_string());
                 return;
             }
 
@@ -114,7 +114,7 @@ impl LaunchPipeline {
                 break;
             }
             if evidence.contains("Steam Client/Environment Failure") {
-                fatal_error = Some("steam_runtime_exposure_regression");
+                fatal_error = Some("steam_wine_exposure_regression");
                 break;
             }
             if evidence.contains("PhysX/Middleware failure") {

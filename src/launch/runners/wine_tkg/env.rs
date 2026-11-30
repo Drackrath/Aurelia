@@ -72,7 +72,7 @@ pub(super) async fn build_env(
 
     // Resolve the Steam-integration mode once for the whole env build. Only the
     // host-bridge mode leaves Steam's client DLLs at Proton's defaults (so
-    // `lsteamclient` bridges to the host client). The in-Wine runtime and
+    // `lsteamclient` bridges to the host client). The Steam-Wine client and
     // standalone modes both want the native/neutralised set (`steamclient=n`, …)
     // so the game loads the in-Wine `steamclient.dll` (or none at all).
     let host_bridge = steam_mode == SteamMode::HostBridge;
@@ -412,7 +412,7 @@ fn expose_steam_client(
     // Expose the Steam client install path the game's DRM/Steamworks bootstrap
     // reads (`STEAM_COMPAT_CLIENT_INSTALL_PATH`), matching the resolved mode:
     //   - HostBridge    → the host Steam install (Proton's lsteamclient bridges).
-    //   - InWineRuntime → the in-Wine Steam runtime (real steamclient.dll +
+    //   - InWineSteam → the Steam-Wine client (real steamclient.dll +
     //                     the steam.exe prepare_prefix starts) — provides DRM
     //                     with no host Steam (issue #3).
     //   - Standalone    → the fake-Steam trap (no DRM).
@@ -443,7 +443,7 @@ fn expose_steam_client(
             // this is defensive (a Steam install vanishing mid-launch).
             None => fake_trap(env)?,
         },
-        SteamMode::InWineRuntime => {
+        SteamMode::InWineSteam => {
             let steam_cfg = crate::core::steam_host::get_master_steam_config();
             let steam_client_path = match layout.steam_prefix_mode.clone() {
                 crate::core::models::SteamPrefixMode::Shared => steam_cfg
@@ -463,9 +463,9 @@ fn expose_steam_client(
         SteamMode::Standalone => {
             if ctx.steam_enabled {
                 tracing::warn!(
-                    "--steam was requested but neither a host Steam client nor the in-Wine \
-                     Steam runtime is installed; launching standalone. DRM-protected games \
-                     will not run. Install the runtime with `aurelia steam-runtime install`."
+                    "--steam was requested but neither a host Steam client nor the \
+                     Steam-Wine client is installed; launching standalone. DRM-protected games \
+                     will not run. Install it with `aurelia steam-wine install`."
                 );
             }
             fake_trap(env)?;

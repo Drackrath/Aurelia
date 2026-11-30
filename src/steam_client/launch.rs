@@ -224,13 +224,13 @@ pub struct LaunchTargetChoice {
     pub id: &'static str,
     /// `linux`, `macos` or `windows`.
     pub platform: &'static str,
-    /// `runtime`, `host` or `none`.
+    /// `wine`, `host` or `none`.
     pub steam_mode: Option<&'static str>,
     /// `aurelia play` flags selecting it.
     pub flags: Vec<String>,
     /// Launchable right now.
     pub available: bool,
-    /// `build`, `steam-runtime` or `host-steam`.
+    /// `build`, `steam-wine` or `host-steam`.
     pub missing: Option<&'static str>,
     /// What plain `play` picks.
     pub default: bool,
@@ -283,10 +283,10 @@ pub fn launch_targets(
         let default_windows = installed && default_entry == Some(LaunchTarget::WindowsProton);
         let modes = [
             (
-                "windows-runtime",
-                "runtime",
-                SteamMode::InWineRuntime,
-                (!runtime_installed).then_some("steam-runtime"),
+                "windows-wine",
+                "wine",
+                SteamMode::InWineSteam,
+                (!runtime_installed).then_some("steam-wine"),
             ),
             (
                 "windows-host",

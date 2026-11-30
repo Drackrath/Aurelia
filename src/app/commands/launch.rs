@@ -30,35 +30,33 @@ pub(crate) struct PlayWait {
 /// Default in-Wine Steam launch wait.
 const DEFAULT_LAUNCH_TIMEOUT_SECS: u64 = 300;
 
-/// macOS runs Windows builds only through the in-Wine Steam runtime.
+/// macOS runs Windows builds only through the Steam-Wine client.
 #[cfg(target_os = "macos")]
 fn mac_steam_mode(mode: Option<SteamModeArg>) -> Result<SteamModeArg> {
     match mode {
-        None | Some(SteamModeArg::Runtime) => Ok(SteamModeArg::Runtime),
+        None | Some(SteamModeArg::Wine) => Ok(SteamModeArg::Wine),
         Some(SteamModeArg::Host) | Some(SteamModeArg::None) => bail!(
-            "Windows builds on macOS only run through the in-Wine Steam runtime; \
-             use `--steam-mode runtime`"
+            "Windows builds on macOS only run through the Steam-Wine client; \
+             use `--steam-mode wine`"
         ),
     }
 }
 
-/// Fail before a launch when the in-Wine Steam runtime is not ready.
+/// Fail before a launch when the Steam-Wine client is not ready.
 #[cfg(target_os = "macos")]
-async fn ensure_master_steam_runtime() -> Result<()> {
+async fn ensure_master_steam_wine() -> Result<()> {
     let config = load_launcher_config().await?;
-    if config.steam_runtime_runner.as_os_str().is_empty() {
+    if config.steam_wine_runner.as_os_str().is_empty() {
         bail!(
             "{}",
-            aurelia::core::runner::steam_runtime_runner_unset_msg("launching")
+            aurelia::core::runner::steam_wine_runner_unset_msg("launching")
         );
     }
     if aurelia::core::steam_host::get_master_steam_config()
         .steam_exe
         .is_none()
     {
-        bail!(
-            "the Windows Steam runtime is not installed; run `aurelia steam-runtime install` first"
-        );
+        bail!("the Steam-Wine client is not installed; run `aurelia steam-wine install` first");
     }
     Ok(())
 }
@@ -219,10 +217,10 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
 
 /// Force a Steam mode via policy.
 fn apply_steam_mode(cfg: &mut aurelia::core::models::UserAppConfig, mode: SteamModeArg) {
-    use aurelia::core::models::SteamRuntimePolicy;
-    cfg.steam_runtime_policy = match mode {
-        SteamModeArg::Runtime => SteamRuntimePolicy::Enabled,
-        SteamModeArg::Host | SteamModeArg::None => SteamRuntimePolicy::Disabled,
+    use aurelia::core::models::SteamWinePolicy;
+    cfg.steam_wine_policy = match mode {
+        SteamModeArg::Wine => SteamWinePolicy::Enabled,
+        SteamModeArg::Host | SteamModeArg::None => SteamWinePolicy::Disabled,
     };
 }
 
@@ -297,10 +295,10 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     if !aurelia::core::runner::PROTON_SUPPORTED {
         targets.retain(|t| t.id != "linux");
     }
-    if !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED {
-        targets.retain(|t| t.id != "windows-runtime");
+    if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
+        targets.retain(|t| t.id != "windows-wine");
     }
-    // macOS runs Windows builds only through the in-Wine Steam runtime.
+    // macOS runs Windows builds only through the Steam-Wine client.
     if cfg!(target_os = "macos") {
         targets.retain(|t| t.id != "windows-host" && t.id != "windows-standalone");
     }
@@ -501,11 +499,11 @@ pub(crate) async fn cmd_play(
     if linux_target && proton.is_some() {
         bail!("--platform linux runs the native build; it can't be combined with --proton");
     }
-    // macOS runs Windows builds only through the in-Wine Steam runtime.
+    // macOS runs Windows builds only through the Steam-Wine client.
     #[cfg(target_os = "macos")]
     if matches!(target.platform, Some(PlatformArg::Windows)) {
         target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
-        ensure_master_steam_runtime().await?;
+        ensure_master_steam_wine().await?;
     }
     // Steam mode decides --steam.
     let steam = match target.steam_mode {
@@ -525,12 +523,12 @@ pub(crate) async fn cmd_play(
     if linux_target && !cfg!(target_os = "linux") {
         bail!("--platform linux runs the native Linux build, which only runs on Linux");
     }
-    if matches!(target.steam_mode, Some(SteamModeArg::Runtime))
-        && !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED
+    if matches!(target.steam_mode, Some(SteamModeArg::Wine))
+        && !aurelia::core::runner::STEAM_WINE_SUPPORTED
     {
         bail!(
-            "--steam-mode runtime: {}",
-            aurelia::core::runner::steam_runtime_unsupported_msg()
+            "--steam-mode wine: {}",
+            aurelia::core::runner::steam_wine_unsupported_msg()
         );
     }
     // `--windows` runs the executable directly with no Proton/Wine layer, which
@@ -546,7 +544,7 @@ pub(crate) async fn cmd_play(
     let mut client = authed_client().await?;
     let mut game = find_game(&mut client, app_id).await?;
 
-    // A game whose only local copy lives in the in-Wine Steam runtime's own library
+    // A game whose only local copy lives in the Steam-Wine client's own library
     // (installed through the in-Wine Steam itself — the only route for Family-Shared
     // titles Aurelia can't download) can't be run through the Proton pipeline: its
     // Steamworks handshake needs the full context only the running Steam client sets
@@ -563,7 +561,7 @@ pub(crate) async fn cmd_play(
         let install_path = game.install_path.clone().unwrap_or_default();
         if !json {
             cli_println!(
-                "⚠ {} lives in the in-Wine Steam runtime's own library — launching it \
+                "⚠ {} lives in the Steam-Wine client's own library — launching it \
                  through the in-Wine Steam (Wine). Aurelia's Proton/DXVK settings and \
                  session tracking don't apply to this launch.",
                 game.name
@@ -620,7 +618,7 @@ pub(crate) async fn cmd_play(
             == Some(DepotPlatform::Windows.as_str())
         {
             target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
-            ensure_master_steam_runtime().await?;
+            ensure_master_steam_wine().await?;
             target.platform = Some(PlatformArg::Windows);
         }
     }
@@ -629,7 +627,7 @@ pub(crate) async fn cmd_play(
     // client, which provides the Steamworks/DRM context Steam games expect.
     #[cfg(target_os = "macos")]
     if matches!(target.platform, Some(PlatformArg::Windows))
-        && matches!(target.steam_mode, Some(SteamModeArg::Runtime))
+        && matches!(target.steam_mode, Some(SteamModeArg::Wine))
     {
         if target.launch_option.is_some() {
             tracing::warn!(

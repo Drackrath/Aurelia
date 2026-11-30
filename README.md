@@ -296,7 +296,7 @@ a standalone install. Each config directory gets its own session daemon.
 | [Quick-Start](https://github.com/Drackrath/Aurelia/wiki/Quick-Start) | Per-OS setup and a command cheat sheet |
 | [Features](https://github.com/Drackrath/Aurelia/wiki/Features) | What works today, area by area |
 | [Usage](https://github.com/Drackrath/Aurelia/wiki/Usage) | Full reference for every command and flag |
-| [Windows Steam Runtime](https://github.com/Drackrath/Aurelia/wiki/Windows-Steam-Runtime) | The self-contained Wine Steam prefix (`steam-runtime`) |
+| [Steam-Wine](https://github.com/Drackrath/Aurelia/wiki/Steam-Wine) | The Windows Steam client inside Wine (`steam-wine`) |
 | [Architecture](https://github.com/Drackrath/Aurelia/wiki/Architecture-00-Overview) | Per-subsystem architectural reference |
 | [Releasing](https://github.com/Drackrath/Aurelia/wiki/Releasing) | How to cut a release and publish binaries |
 | [Files Reviewed](https://github.com/Drackrath/Aurelia/wiki/Files-Reviewed) | Manual review checklist for the latest code-review changes |
@@ -346,8 +346,8 @@ pins a Proton version per game, and can route launches through
 
 No. Aurelia talks to Steam's real network protocols directly. For titles that insist on a
 Steamworks or DRM handshake, it can either bridge to a host Steam client if you have one, or
-install a self-contained Windows Steam runtime inside its own Wine prefix
-(`aurelia steam-runtime install`).
+install a Steam-Wine client inside its own Wine prefix
+(`aurelia steam-wine install`).
 
 ### How much RAM does it use?
 
