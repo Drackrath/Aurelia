@@ -325,9 +325,9 @@ impl SteamClient {
             let dropped: Vec<u32> = plan.remove.iter().map(|&(depot, _)| depot).collect();
             let stage = match Stage::prepare(
                 &client,
-                Stage::location(&manifest_path, appid, &install_root),
+                &manifest_path,
+                appid,
                 &install_root,
-                &installed,
                 &dropped,
                 &mut selections,
                 &resolved,
@@ -382,14 +382,14 @@ impl SteamClient {
             }
 
             let what = format!("The {language} version of {game_name}");
-            let lease = match stage.lease(&client, &manifest_path, &what).await {
+            let lease = match stage.lease(&client, &what).await {
                 Ok(lease) => lease,
                 Err(err) => {
                     emit_failed_err(&tx, "language switch", &err).await;
                     return;
                 }
             };
-            if let Err(err) = stage.commit(&lease, &manifest_path) {
+            if let Err(err) = stage.commit(&lease) {
                 emit_failed_err(&tx, "language switch", &err).await;
                 return;
             }

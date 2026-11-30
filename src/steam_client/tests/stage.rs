@@ -1,7 +1,7 @@
 use super::super::*;
 use super::platform_switch::file;
 use platform_switch::SwitchFiles;
-use stage::Stage;
+use stage::{Stage, SteamRecord};
 use steam_files::tests::hold::lease;
 
 /// An install of `same.bin`, `changed.bin` and `gone.bin` in `common/Game`, and
@@ -39,13 +39,16 @@ fn acf(flags: u32, manifest: u64) -> String {
     )
 }
 
-/// `files` staged and downloaded, with depot 11 at manifest 100 recorded.
-fn downloaded(steamapps: &Path, files: &SwitchFiles) -> Stage {
-    std::fs::write(steamapps.join("appmanifest_10.acf"), acf(4, 100)).unwrap();
+/// `files` staged and downloaded, with depot 11 at manifest 100 recorded
+/// under `flags`.
+fn downloaded(steamapps: &Path, files: &SwitchFiles, flags: u32) -> Stage {
+    let record = steamapps.join("appmanifest_10.acf");
+    std::fs::write(&record, acf(flags, 100)).unwrap();
     let stage = Stage::build(
         steamapps.join("aurelia-staging/10"),
         steamapps.join("common/Game"),
-        HashMap::from([(11, 100)]),
+        record.clone(),
+        SteamRecord::read(&record),
         files,
         None,
     )
@@ -64,7 +67,9 @@ fn stage_takes_only_changed_files_seeded_from_the_install() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fresh.bin"), b"ffff").unwrap();
 
-    let stage = Stage::build(dir.clone(), root.clone(), HashMap::new(), &files, None).unwrap();
+    let record = steamapps.path().join("appmanifest_10.acf");
+    let base = SteamRecord::read(&record);
+    let stage = Stage::build(dir.clone(), root.clone(), record, base, &files, None).unwrap();
 
     assert_eq!(
         *stage.changed,
@@ -91,11 +96,9 @@ fn stage_takes_only_changed_files_seeded_from_the_install() {
 fn commit_moves_changed_files_in_and_deletes_old_ones() {
     let (steamapps, files) = update();
     let root = steamapps.path().join("common/Game");
-    let stage = downloaded(steamapps.path(), &files);
+    let stage = downloaded(steamapps.path(), &files, 4);
 
-    stage
-        .commit(&lease(), &steamapps.path().join("appmanifest_10.acf"))
-        .unwrap();
+    stage.commit(&lease()).unwrap();
     stage.discard();
 
     for (path, content) in [
@@ -114,7 +117,7 @@ fn commit_moves_changed_files_in_and_deletes_old_ones() {
 fn commit_refuses_once_steam_changed_the_game() {
     for change in ["updated", "updating", "downloading"] {
         let (steamapps, files) = update();
-        let stage = downloaded(steamapps.path(), &files);
+        let stage = downloaded(steamapps.path(), &files, 4);
         let manifest = steamapps.path().join("appmanifest_10.acf");
         match change {
             "updated" => std::fs::write(&manifest, acf(4, 200)).unwrap(),
@@ -122,7 +125,7 @@ fn commit_refuses_once_steam_changed_the_game() {
             _ => std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap(),
         }
 
-        let committed = stage.commit(&lease(), &manifest);
+        let committed = stage.commit(&lease());
 
         assert!(committed.is_err(), "{change}");
         let root = steamapps.path().join("common/Game");
@@ -131,6 +134,25 @@ fn commit_refuses_once_steam_changed_the_game() {
             b"aaaabbbb",
             "{change}"
         );
-        assert!(!stage.dir.exists(), "{change}");
+        // Kept for the next run.
+        assert!(stage.dir.join("changed.bin").exists(), "{change}");
     }
+}
+
+#[test]
+fn commit_goes_ahead_over_a_steam_update_paused_before_staging() {
+    let (steamapps, files) = update();
+    std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap();
+    let stage = downloaded(steamapps.path(), &files, 1540);
+    // Steam flags the update as required, touching no file.
+    let manifest = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest, acf(1542, 100)).unwrap();
+
+    stage.commit(&lease()).unwrap();
+
+    let root = steamapps.path().join("common/Game");
+    assert_eq!(
+        std::fs::read(root.join("changed.bin")).unwrap(),
+        b"aaaacccc"
+    );
 }

@@ -18,8 +18,10 @@ pub(crate) struct Stage {
     pub(super) dir: PathBuf,
     /// The live install.
     root: PathBuf,
-    /// Installed depot manifests when staging began. Commit refuses if they changed.
-    base: HashMap<u64, u64>,
+    /// The game's appmanifest.
+    record: PathBuf,
+    /// Steam's record when staging began. Commit refuses once it changes.
+    base: SteamRecord,
     /// Changed or new files, the only ones the download writes.
     pub(super) changed: Arc<HashSet<String>>,
     /// New-build symlinks.
@@ -30,37 +32,56 @@ pub(crate) struct Stage {
     pub(super) removed: Vec<String>,
 }
 
-impl Stage {
-    /// Where `appid`'s change stages: `<steamapps>/aurelia-staging/<appid>`, which
-    /// Steam ignores. Never under `common`, where it could pass for a game's
-    /// folder. Moving files in needs one volume, so an install on another
-    /// volume stages inside itself.
-    pub(crate) fn location(manifest_path: &Path, appid: u32, root: &Path) -> PathBuf {
-        match manifest_path.parent() {
-            Some(steamapps) if !same_volume(steamapps, root) => root.join(".aurelia-staging"),
-            _ => manifest_path
-                .with_file_name("aurelia-staging")
-                .join(appid.to_string()),
+/// Steam's record of a game, as far as staging cares: the installed build and
+/// how far Steam's own update of it has got.
+#[derive(PartialEq)]
+pub(super) struct SteamRecord {
+    depots: HashMap<u64, u64>,
+    /// `StateFlags` without update-required (2), which Steam sets on its own
+    /// before it touches any file.
+    flags: Option<u32>,
+    /// Steam's download folder for the game.
+    downloading: bool,
+}
+
+impl SteamRecord {
+    pub(super) fn read(record: &Path) -> Self {
+        let raw = std::fs::read_to_string(record).unwrap_or_default();
+        let manifest = acf::parse_app_manifest(&raw);
+        let downloading = manifest.app_id.is_some_and(|appid| {
+            record
+                .with_file_name("downloading")
+                .join(appid.to_string())
+                .exists()
+        });
+        Self {
+            depots: acf::installed_depots(&raw),
+            flags: manifest.state_flags.map(|flags| flags & !2),
+            downloading,
         }
     }
+}
 
-    /// Stage the change from the `installed` build at `root` to `selections`,
-    /// with the `dropped` depots removed. As the download would, skips a
-    /// selected depot whose key Steam denies, dropping it from `selections`, and
-    /// fails on any other unreadable one. Fails with `DiskFull` before writing
-    /// anything.
+impl Stage {
+    /// Stage the change from the build `record` lists at `root` to
+    /// `selections`, with the `dropped` depots removed. As the download would,
+    /// skips a selected depot whose key Steam denies, dropping it from
+    /// `selections`, and fails on any other unreadable one. Fails with
+    /// `DiskFull` before writing anything.
     pub(crate) async fn prepare(
         client: &SteamClient,
-        dir: PathBuf,
+        record: &Path,
+        appid: u32,
         root: &Path,
-        installed: &HashMap<u64, u64>,
         dropped: &[u32],
         selections: &mut Vec<ManifestSelection>,
         resolved: &depots::ResolvedDepots,
     ) -> Result<Self> {
+        let base = SteamRecord::read(record);
         let replaced =
             |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
-        let (old, mut kept): (Vec<Depot>, Vec<Depot>) = installed
+        let (old, mut kept): (Vec<Depot>, Vec<Depot>) = base
+            .depots
             .iter()
             .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
             .partition(|&(_, depot, _)| replaced(depot));
@@ -84,9 +105,10 @@ impl Stage {
             }
         }
         selections.retain(|s| !files.unknown.contains_key(&s.depot_id));
+        let dir = location(record, appid, root);
         let free = crate::core::fsutil::available_space(root);
-        let (root, base) = (root.to_path_buf(), installed.clone());
-        tokio::task::spawn_blocking(move || Self::build(dir, root, base, &files, free))
+        let (root, record) = (root.to_path_buf(), record.to_path_buf());
+        tokio::task::spawn_blocking(move || Self::build(dir, root, record, base, &files, free))
             .await?
             .map_err(|no_room| no_room.error("stage the download"))
     }
@@ -96,7 +118,8 @@ impl Stage {
     pub(super) fn build(
         dir: PathBuf,
         root: PathBuf,
-        base: HashMap<u64, u64>,
+        record: PathBuf,
+        base: SteamRecord,
         files: &SwitchFiles,
         free: Option<u64>,
     ) -> Result<Self, NoRoom> {
@@ -179,6 +202,7 @@ impl Stage {
         Ok(Self {
             dir,
             root,
+            record,
             base,
             changed: Arc::new(changed),
             links,
@@ -189,32 +213,23 @@ impl Stage {
 
     /// Lease the record to apply the stage. If Steam is open and may not be
     /// stopped, the refusal says the download waits in the stage for the next run.
-    pub(crate) async fn lease(
-        &self,
-        client: &SteamClient,
-        manifest_path: &Path,
-        what: &str,
-    ) -> Result<Lease> {
+    pub(crate) async fn lease(&self, client: &SteamClient, what: &str) -> Result<Lease> {
         if self.changed.is_empty() {
-            return client.lease_steam_files(&[manifest_path]).await;
+            return client.lease_steam_files(&[&self.record]).await;
         }
         lease_to_apply(
             client,
-            manifest_path,
+            &self.record,
             &format!("{what} is downloaded and staged"),
         )
         .await
     }
 
-    /// Move the staged build into the install. Refuses, dropping the stage, if
-    /// Steam changed the game since staging began.
-    pub(crate) fn commit(&self, _steam_closed: &Lease, manifest_path: &Path) -> Result<()> {
-        if self.steam_changed_game(manifest_path) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-            bail!(
-                "Steam changed the game while Aurelia was downloading, so the staged \
-                 files were dropped; run the command again"
-            );
+    /// Move the staged build into the install. Refuses if Steam changed the
+    /// game since staging began, keeping the stage for the next run to reuse.
+    pub(crate) fn commit(&self, _steam_closed: &Lease) -> Result<()> {
+        if SteamRecord::read(&self.record) != self.base {
+            bail!("Steam changed the game while Aurelia was downloading; run the command again");
         }
         // A partial stage would leave old files under the new build's record.
         if let Some(missing) = self.changed.iter().find(|rel| {
@@ -257,19 +272,6 @@ impl Stage {
         Ok(())
     }
 
-    /// Whether Steam updated, removed or started updating the game.
-    fn steam_changed_game(&self, manifest_path: &Path) -> bool {
-        let raw = std::fs::read_to_string(manifest_path).unwrap_or_default();
-        let manifest = acf::parse_app_manifest(&raw);
-        let downloading = manifest.app_id.is_some_and(|appid| {
-            manifest_path
-                .with_file_name("downloading")
-                .join(appid.to_string())
-                .exists()
-        });
-        acf::installed_depots(&raw) != self.base || manifest.update_in_flight() || downloading
-    }
-
     /// Remove the stage. Call it once Steam may start, as removing a large
     /// stage takes a while.
     pub(crate) fn discard(self) {
@@ -297,6 +299,19 @@ pub(crate) async fn lease_to_apply(
         )
         .into()),
         leased => leased,
+    }
+}
+
+/// Where `appid`'s change to the install at `root` stages:
+/// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores. Never under
+/// `common`, where it could pass for a game's folder. Moving files in needs one
+/// volume, so an install on another volume stages inside itself.
+fn location(record: &Path, appid: u32, root: &Path) -> PathBuf {
+    match record.parent() {
+        Some(steamapps) if !same_volume(steamapps, root) => root.join(".aurelia-staging"),
+        _ => record
+            .with_file_name("aurelia-staging")
+            .join(appid.to_string()),
     }
 }
 

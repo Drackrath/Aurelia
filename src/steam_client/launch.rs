@@ -887,9 +887,9 @@ impl SteamClient {
             let stage = match &resolved {
                 Some(resolved) if !verify_mode => match Stage::prepare(
                     &client_clone,
-                    Stage::location(&manifest_path, appid, &install_root),
+                    &manifest_path,
+                    appid,
                     &install_root,
-                    &local_manifests,
                     &[],
                     &mut selections,
                     resolved,
@@ -969,7 +969,7 @@ impl SteamClient {
             let lease = match &stage {
                 Some(stage) => {
                     let what = format!("The update of {game_name}");
-                    stage.lease(&client_clone, &manifest_path, &what).await
+                    stage.lease(&client_clone, &what).await
                 }
                 None => client_clone.lease_steam_files(&[&manifest_path]).await,
             };
@@ -981,7 +981,7 @@ impl SteamClient {
                 }
             };
             if let Some(stage) = &stage
-                && let Err(err) = stage.commit(&lease, &manifest_path)
+                && let Err(err) = stage.commit(&lease)
             {
                 emit_failed_err(&tx, "update", &err).await;
                 return;

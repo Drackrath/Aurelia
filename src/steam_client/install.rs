@@ -558,9 +558,9 @@ impl SteamClient {
             let stage = match &resolved_depots {
                 Some(resolved) if lease.is_none() && !recorded.is_empty() => match Stage::prepare(
                     &client_clone,
-                    Stage::location(&manifest_path, appid, &install_dir),
+                    &manifest_path,
+                    appid,
                     &install_dir,
-                    &recorded,
                     &[],
                     &mut selections,
                     resolved,
@@ -745,7 +745,7 @@ impl SteamClient {
                 Some(lease) => lease,
                 None => {
                     let leased = match &stage {
-                        Some(stage) => stage.lease(&client_clone, &manifest_path, &game_name).await,
+                        Some(stage) => stage.lease(&client_clone, &game_name).await,
                         None => {
                             let download = format!("{game_name} is downloaded");
                             super::stage::lease_to_apply(&client_clone, &manifest_path, &download)
@@ -762,7 +762,7 @@ impl SteamClient {
                 }
             };
             if let Some(stage) = &stage
-                && let Err(err) = stage.commit(&lease, &manifest_path)
+                && let Err(err) = stage.commit(&lease)
             {
                 emit_failed_err(&tx, "install", &err).await;
                 return;

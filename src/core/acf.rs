@@ -31,12 +31,6 @@ impl AppManifest {
         self.state_flags.is_some_and(|flags| flags & 2 != 0)
     }
 
-    /// Steam's own update is running (256), paused (512) or started (1024).
-    pub fn update_in_flight(&self) -> bool {
-        self.state_flags
-            .is_some_and(|flags| flags & (256 | 512 | 1024) != 0)
-    }
-
     /// Trimmed `name`, `None` when empty.
     pub fn display_name(&self) -> Option<String> {
         let name = self.name.as_deref()?.trim();
