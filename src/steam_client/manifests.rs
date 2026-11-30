@@ -35,6 +35,15 @@ pub enum PlatformOverride {
 }
 
 impl SteamClient {
+    /// Library root holding DLC `dlc`'s base game `parent`, and whether the
+    /// base game's appmanifest already records the DLC. `None` if not installed.
+    pub async fn dlc_install_target(&self, parent: u32, dlc: u32) -> Option<(PathBuf, bool)> {
+        let manifest = self.appmanifest_path(parent).await.ok()?;
+        let raw = tokio::fs::read_to_string(&manifest).await.ok()?;
+        let root = manifest.parent()?.parent()?.to_path_buf();
+        Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
+    }
+
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
@@ -480,8 +489,11 @@ impl SteamClient {
         // 1. Ensure the DLC's depots are recorded with their dlcappid.
         let mut entries = String::new();
         for (depot_id, manifest_id, size) in depots {
-            if content.contains(&format!("\"{depot_id}\"")) {
-                continue; // already recorded
+            // Recorded already: refresh manifest and size.
+            if let Some(updated) = refresh_depot_entry(&content, *depot_id, *manifest_id, *size) {
+                changed |= updated != content;
+                content = updated;
+                continue;
             }
             entries.push_str(&format!(
                 "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n\t\t\t\"dlcappid\"\t\t\"{dlc_appid}\"\n\t\t}}\n"
@@ -1069,6 +1081,20 @@ pub(crate) fn installed_dlc_depots(raw: &str) -> HashSet<u64> {
         .filter(|d| d.is_dlc())
         .map(|d| u64::from(d.id))
         .collect()
+}
+
+/// `raw` with depot `id`'s manifest and size replaced; `None` if unrecorded.
+fn refresh_depot_entry(raw: &str, id: u32, manifest: u64, size: u64) -> Option<String> {
+    let block = top_level_block(raw, "InstalledDepots")?;
+    let offset = block.as_ptr() as usize - raw.as_ptr() as usize;
+    let (_, start, end) = child_blocks(block)
+        .into_iter()
+        .find(|(key, ..)| key.parse() == Ok(id))?;
+    let entry = block_set_key(&block[start..=end], "manifest", &manifest.to_string());
+    let entry = block_set_key(&entry, "size", &size.to_string());
+    let mut out = raw.to_string();
+    out.replace_range(offset + start..=offset + end, &entry);
+    Some(out)
 }
 
 /// Installed depots without a `dlcappid` tag.

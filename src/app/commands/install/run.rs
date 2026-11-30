@@ -120,7 +120,8 @@ pub(crate) async fn install_with(
     } = request;
 
     // Note whether this is a DLC so we can refresh Steam's view afterward.
-    let is_dlc = client.resolve_dlc_parent(app_id).await.is_some();
+    let dlc_parent = client.resolve_dlc_parent(app_id).await;
+    let is_dlc = dlc_parent.is_some();
 
     let (platform, mut cached_vdf, mut platforms) = match platform {
         Some(p) => (p, None, None),
@@ -212,26 +213,39 @@ pub(crate) async fn install_with(
         }
     }
 
-    // Refuse to start if the target drive can't hold the game. (DLC installs go
-    // into the base game's library, not this one, so they're skipped here.)
+    // Refuse to start if the target drive can't hold the game. A DLC installs
+    // into its base game's library, so that drive is the one checked.
     let library_root = match &library {
         Some(lib) => lib.clone(),
         None => load_launcher_config().await?.steam_library_path,
     };
-    if !is_dlc {
+    let (space_root, dlc_installed) = match dlc_parent {
+        Some(parent) => match client.dlc_install_target(parent, app_id).await {
+            Some((root, installed)) => (Some(root), installed),
+            None => (None, false),
+        },
+        None => (Some(std::path::PathBuf::from(&library_root)), false),
+    };
+    // An installed DLC's files already count.
+    if let Some(space_root) = space_root.filter(|_| !dlc_installed) {
         let est = client
             .estimate_install_size(app_id, platform)
             .await
             .with_context(|| format!("failed to estimate install size for app {app_id}"))?;
-        if let Some(free) = available_space_for(std::path::Path::new(&library_root)) {
+        if let Some(free) = available_space_for(&space_root) {
             // A resume's partial files, or a reinstall's existing ones, already count.
             // A switch rechecks its real need.
-            let present = on_disk.max(installed_size(&library_root, app_id));
+            let present = if is_dlc {
+                on_disk
+            } else {
+                on_disk.max(installed_size(&library_root, app_id))
+            };
             if est.disk_size.saturating_sub(present) > free {
                 return Err(aurelia::core::error::TypedError::new(
                     aurelia::core::error::ErrorKind::DiskFull,
                     format!(
-                        "not enough space on {library_root}: needs {} but only {} free",
+                        "not enough space on {}: needs {} but only {} free",
+                        space_root.display(),
                         human_bytes(est.disk_size),
                         human_bytes(free)
                     ),
