@@ -64,10 +64,8 @@ impl SteamRecord {
 
 impl Stage {
     /// Stage the change from the build `record` lists at `root` to
-    /// `selections`, with the `dropped` depots removed. As the download would,
-    /// skips a selected depot whose key Steam denies, dropping it from
-    /// `selections`, and fails on any other unreadable one. Fails with
-    /// `DiskFull` before writing anything.
+    /// `selections`, with the `dropped` depots removed. Fails with `DiskFull`
+    /// before writing anything.
     pub(crate) async fn prepare(
         client: &SteamClient,
         record: &Path,
@@ -94,17 +92,7 @@ impl Stage {
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
             .collect();
         let files = client.switch_files(&old, &new, &kept, |_| {}).await;
-        for s in selections.iter() {
-            if let Some(e) = files.unknown.get(&s.depot_id)
-                && !depots::skip_key_failure(e, s)
-            {
-                bail!(
-                    "could not read the manifest of depot {} to stage the download: {e:#}",
-                    s.depot_id
-                );
-            }
-        }
-        selections.retain(|s| !files.unknown.contains_key(&s.depot_id));
+        skip_unreadable(selections, &files.unknown, appid)?;
         let dir = location(record, appid, root);
         let free = crate::core::fsutil::available_space(root);
         let (root, record) = (root.to_path_buf(), record.to_path_buf());
@@ -283,6 +271,32 @@ impl Stage {
             let _ = std::fs::remove_dir(staging);
         }
     }
+}
+
+/// Drop the `selections` whose manifests are `unreadable` and which the download
+/// would skip, as Steam denies their keys. Fails, as the download would, on any
+/// other unreadable one, or once no required depot is left.
+pub(super) fn skip_unreadable(
+    selections: &mut Vec<ManifestSelection>,
+    unreadable: &HashMap<u32, anyhow::Error>,
+    appid: u32,
+) -> Result<()> {
+    for s in selections.iter() {
+        if let Some(e) = unreadable.get(&s.depot_id)
+            && !depots::skip_key_failure(e, s)
+        {
+            bail!(
+                "could not read the manifest of depot {} to stage the download: {e:#}",
+                s.depot_id
+            );
+        }
+    }
+    let required = selections.iter().any(|s| s.required);
+    selections.retain(|s| !unreadable.contains_key(&s.depot_id));
+    if required && !selections.iter().any(|s| s.required) {
+        bail!("Steam denies every required depot of app {appid}, so there is nothing to stage");
+    }
+    Ok(())
 }
 
 /// Lease the record to apply a finished download. If Steam is open and may not

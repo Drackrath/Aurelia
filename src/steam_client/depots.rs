@@ -5,8 +5,8 @@ use steam_vdf_parser::{Obj, Value, Vdf};
 
 #[derive(Debug)]
 pub(crate) struct DepotKeyError {
-    depot_id: u32,
-    eresult: i32,
+    pub(super) depot_id: u32,
+    pub(super) eresult: i32,
 }
 
 impl std::fmt::Display for DepotKeyError {

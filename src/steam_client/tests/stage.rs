@@ -1,7 +1,7 @@
 use super::super::*;
 use super::platform_switch::file;
 use platform_switch::SwitchFiles;
-use stage::{Stage, SteamRecord};
+use stage::{Stage, SteamRecord, skip_unreadable};
 use steam_files::tests::hold::lease;
 
 /// An install of `same.bin`, `changed.bin` and `gone.bin` in `common/Game`, and
@@ -155,4 +155,44 @@ fn commit_goes_ahead_over_a_steam_update_paused_before_staging() {
         std::fs::read(root.join("changed.bin")).unwrap(),
         b"aaaacccc"
     );
+}
+
+#[test]
+fn unreadable_selections_skip_only_where_the_download_would() {
+    let selection = |depot_id, required, pinned| ManifestSelection {
+        app_id: 10,
+        depot_id,
+        manifest_id: 1,
+        appinfo_vdf: String::new(),
+        required,
+        pinned,
+    };
+    let denied = |depot_id| {
+        anyhow::Error::new(depots::DepotKeyError {
+            depot_id,
+            eresult: 15,
+        })
+    };
+    let unreadable = HashMap::from([(12, denied(12)), (13, denied(13))]);
+    let depots = |selections: &[ManifestSelection]| -> Vec<u32> {
+        selections.iter().map(|s| s.depot_id).collect()
+    };
+
+    // A denied depot is skipped while required content is left.
+    let mut selections = vec![selection(11, true, false), selection(12, true, false)];
+    skip_unreadable(&mut selections, &unreadable, 10).unwrap();
+    assert_eq!(depots(&selections), [11]);
+
+    // Not once every required depot is denied.
+    let mut selections = vec![selection(12, true, false), selection(14, false, false)];
+    assert!(skip_unreadable(&mut selections, &unreadable, 10).is_err());
+
+    // Nor when the user pinned it.
+    let mut selections = vec![selection(11, true, false), selection(13, false, true)];
+    assert!(skip_unreadable(&mut selections, &unreadable, 10).is_err());
+
+    // Any other failure fails.
+    let unreadable = HashMap::from([(12, anyhow!("timed out"))]);
+    let mut selections = vec![selection(11, true, false), selection(12, false, false)];
+    assert!(skip_unreadable(&mut selections, &unreadable, 10).is_err());
 }
