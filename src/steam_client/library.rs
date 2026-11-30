@@ -12,7 +12,9 @@ pub(crate) fn owned_games_request(steamid: u64) -> CPlayer_GetOwnedGames_Request
     CPlayer_GetOwnedGames_Request {
         steamid: Some(steamid),
         include_appinfo: Some(true),
-        include_played_free_games: Some(true),
+        // Expired free licences (ended playtests, free weekends) count as
+        // played free games; the client does not list them either.
+        include_played_free_games: Some(false),
         // Claimed but never played free games.
         include_free_sub: Some(true),
         ..Default::default()

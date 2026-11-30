@@ -43,6 +43,6 @@ fn owned_games_request_includes_free_licences() {
     let request = library::owned_games_request(76561198000000001);
     assert_eq!(request.steamid(), 76561198000000001);
     assert!(request.include_appinfo());
-    assert!(request.include_played_free_games());
+    assert!(!request.include_played_free_games());
     assert!(request.include_free_sub());
 }
