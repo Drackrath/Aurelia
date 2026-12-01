@@ -39,6 +39,7 @@ pub(crate) struct InstallCommand {
     pub(crate) library: Option<String>,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
 }
 
 pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<()> {
@@ -49,6 +50,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         dry_run,
         library,
         language,
+        steam_deck,
     } = command;
     let platform = platform.map(Into::into);
     // `--dry-run` reports the size estimate and stops — it never touches Steam or
@@ -65,6 +67,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         on_disk: 0,
         auto_attempts: 0,
         language,
+        steam_deck,
     };
     run_install(request, json).await
 }
@@ -80,6 +83,7 @@ pub(crate) struct InstallRequest {
     pub(crate) auto_attempts: u32,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
 }
 
 /// Install, keeping the backlog in step.
@@ -117,6 +121,7 @@ pub(crate) async fn install_with(
         on_disk,
         auto_attempts,
         language,
+        steam_deck,
     } = request;
 
     // Note whether this is a DLC so we can refresh Steam's view afterward.
@@ -281,6 +286,7 @@ pub(crate) async fn install_with(
         install_dir: None,
         is_dlc,
         restart_steam,
+        steam_deck,
         downloaded_bytes: on_disk,
         total_bytes: 0,
         reason: Some("install did not finish".into()),
@@ -300,6 +306,7 @@ pub(crate) async fn install_with(
                 library_override: Some(library_root.clone()),
                 language,
                 platform_override,
+                steam_deck,
                 ..Default::default()
             },
             Arc::clone(&state),
@@ -559,6 +566,7 @@ pub(crate) async fn resume_entries(ids: &[u32], auto: bool, json: bool) -> Resul
             auto_attempts,
             // Manifest keeps the earlier choice.
             language: None,
+            steam_deck: entry.steam_deck,
         };
         if let Err(e) = run_install(request, json).await {
             if ids.len() == 1 {

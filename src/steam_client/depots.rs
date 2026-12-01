@@ -116,7 +116,7 @@ impl ResolvedDepots {
             }
             manifests
         };
-        manifests
+        let mut selections: Vec<ManifestSelection> = manifests
             .into_iter()
             .map(|(depot_id, manifest_id)| ManifestSelection {
                 app_id: self.source_app(depot_id as u32),
@@ -128,7 +128,10 @@ impl ResolvedDepots {
                     .get(&depot_id.to_string())
                     .is_none_or(|row| required_depot(row, self.app_id)),
             })
-            .collect()
+            .collect();
+        // Appinfo order: a later depot's files override an earlier one's.
+        selections.sort_by_key(|s| self.rows.keys().position(|k| k.parse() == Ok(s.depot_id)));
+        selections
     }
 }
 
@@ -168,6 +171,10 @@ pub(crate) fn depot_osarch<'a>(value: &'a Value<'_>) -> Option<&'a str> {
         .and_then(|c| c.get("osarch"))
         .and_then(|o| o.as_str())
         .map(str::trim)
+}
+
+pub(crate) fn deck_only(value: &Value<'_>) -> bool {
+    number(value.get_obj(&["config"]).and_then(|c| c.get("steamdeck"))) == Some(1)
 }
 
 /// DLC app a depot belongs to.

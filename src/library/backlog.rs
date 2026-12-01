@@ -67,6 +67,8 @@ pub struct BacklogEntry {
     #[serde(default)]
     pub restart_steam: bool,
     #[serde(default)]
+    pub steam_deck: bool,
+    #[serde(default)]
     pub downloaded_bytes: u64,
     #[serde(default)]
     pub total_bytes: u64,

@@ -413,6 +413,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                         dry_run: args.dry_run,
                         library: args.library,
                         language: args.language,
+                        steam_deck: args.steam_deck,
                     },
                     json,
                 )
