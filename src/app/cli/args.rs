@@ -31,8 +31,8 @@ impl From<UnifyArg> for aurelia::library::relocate::plan::Unify {
 /// `play --steam-mode` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum SteamModeArg {
-    /// The in-Wine Steam runtime.
-    Runtime,
+    /// The Steam-Wine client.
+    Wine,
     /// Bridge to the host Steam client.
     Host,
     /// Standalone, no Steam client.
@@ -156,25 +156,25 @@ impl From<LinuxRuntimeArg> for aurelia::launch::linux_runtime::RuntimeChoice {
     }
 }
 
-/// `--steam-runtime auto|on|off`: per-game policy for the self-contained Windows Steam
-/// runtime (background master Steam in Wine).
+/// `--steam-wine auto|on|off`: per-game policy for the Steam-Wine client
+/// (background Windows Steam in Wine).
 #[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum SteamRuntimeArg {
+pub(crate) enum SteamWineArg {
     /// Default behavior (currently off).
     Auto,
     /// Start the master Steam client in Wine for this game's Steamworks/DRM handshake.
     On,
-    /// Never use the master Steam runtime for this game.
+    /// Never use the Steam-Wine client for this game.
     Off,
 }
 
-impl From<SteamRuntimeArg> for aurelia::core::models::SteamRuntimePolicy {
-    fn from(value: SteamRuntimeArg) -> Self {
-        use aurelia::core::models::SteamRuntimePolicy;
+impl From<SteamWineArg> for aurelia::core::models::SteamWinePolicy {
+    fn from(value: SteamWineArg) -> Self {
+        use aurelia::core::models::SteamWinePolicy;
         match value {
-            SteamRuntimeArg::Auto => SteamRuntimePolicy::Auto,
-            SteamRuntimeArg::On => SteamRuntimePolicy::Enabled,
-            SteamRuntimeArg::Off => SteamRuntimePolicy::Disabled,
+            SteamWineArg::Auto => SteamWinePolicy::Auto,
+            SteamWineArg::On => SteamWinePolicy::Enabled,
+            SteamWineArg::Off => SteamWinePolicy::Disabled,
         }
     }
 }

@@ -1,14 +1,14 @@
 //! Regression tests for issue #2: `SteamSetup.exe` downloaded into `runtimes/` but
 //! never executed, leaving `steam.exe present : no` forever.
 //!
-//! The reporter had `steam_runtime_runner = GE-Proton9-20`, so the installer was
+//! The reporter had `steam_wine_runner = GE-Proton9-20`, so the installer was
 //! driven through `proton run` — a wrapper that ignores the `WINEPREFIX` the caller
 //! sets and expects the Steam Linux Runtime container.
 
 use aurelia::core::{
     runner::{
-        build_runner_command, resolve_runner_opt, resolve_steam_runtime_wine,
-        steam_runtime_runner_unset_msg,
+        build_runner_command, resolve_runner_opt, resolve_steam_wine_wine,
+        steam_wine_runner_unset_msg,
     },
     steam_host::find_steam_exe_in_prefix,
 };
@@ -47,7 +47,7 @@ fn proton_runner_resolves_to_bundled_bare_wine_not_proton_run() {
     let (_tmp, lib) = library();
     let proton = fake_proton_tree(&lib, "GE-Proton9-20");
 
-    let wine = resolve_steam_runtime_wine("GE-Proton9-20", &lib).unwrap();
+    let wine = resolve_steam_wine_wine("GE-Proton9-20", &lib).unwrap();
 
     // The regression: this used to yield `proton run`.
     assert_eq!(wine, proton.join("files/bin/wine64"));
@@ -72,7 +72,7 @@ fn bare_wine_tree_resolves_to_its_wine_binary() {
     let (_tmp, lib) = library();
     let wine_tree = fake_wine_tree(&lib, "wine-tkg-9.0");
 
-    let wine = resolve_steam_runtime_wine("wine-tkg-9.0", &lib).unwrap();
+    let wine = resolve_steam_wine_wine("wine-tkg-9.0", &lib).unwrap();
     assert_eq!(wine, wine_tree.join("bin/wine64"));
 }
 
@@ -82,7 +82,7 @@ fn absolute_path_to_wine_binary_is_accepted() {
     let wine_tree = fake_wine_tree(&lib, "wine-tkg-9.0");
     let direct = wine_tree.join("bin/wine64");
 
-    let wine = resolve_steam_runtime_wine(direct.to_str().unwrap(), &lib).unwrap();
+    let wine = resolve_steam_wine_wine(direct.to_str().unwrap(), &lib).unwrap();
     assert_eq!(wine, direct);
 }
 
@@ -92,18 +92,16 @@ fn proton_script_passed_directly_still_unwraps_to_bare_wine() {
     let proton = fake_proton_tree(&lib, "GE-Proton9-20");
     let script = proton.join("proton");
 
-    let wine = resolve_steam_runtime_wine(script.to_str().unwrap(), &lib).unwrap();
+    let wine = resolve_steam_wine_wine(script.to_str().unwrap(), &lib).unwrap();
     assert_eq!(wine, proton.join("files/bin/wine64"));
 }
 
 #[test]
 fn empty_runner_name_is_rejected() {
     let (_tmp, lib) = library();
-    let err = resolve_steam_runtime_wine("", &lib)
-        .unwrap_err()
-        .to_string();
+    let err = resolve_steam_wine_wine("", &lib).unwrap_err().to_string();
     assert!(
-        err.contains("No Steam Runtime Runner selected"),
+        err.contains("No Steam-Wine runner selected"),
         "unexpected error: {err}"
     );
 }
@@ -115,7 +113,7 @@ fn unknown_runner_name_reports_what_it_looked_for() {
     // machine's Steam compatibilitytools.d, so a plausible name like "GE-Proton9-20"
     // would resolve on a dev box that happens to have it installed.
     let missing = "aurelia-nonexistent-runner-9x7";
-    let err = resolve_steam_runtime_wine(missing, &lib)
+    let err = resolve_steam_wine_wine(missing, &lib)
         .unwrap_err()
         .to_string();
     assert!(
@@ -133,7 +131,7 @@ fn proton_tree_without_bundled_wine_fails_with_actionable_error() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("proton"), "#!/usr/bin/env python3\n").unwrap();
 
-    let err = resolve_steam_runtime_wine("GE-Proton-Broken", &lib)
+    let err = resolve_steam_wine_wine("GE-Proton-Broken", &lib)
         .unwrap_err()
         .to_string();
     assert!(
@@ -148,7 +146,7 @@ fn runner_dir_that_is_not_a_wine_tree_is_rejected() {
     let dir = lib.join("compatibilitytools.d/NotARunner");
     fs::create_dir_all(dir.join("share")).unwrap();
 
-    let err = resolve_steam_runtime_wine("NotARunner", &lib)
+    let err = resolve_steam_wine_wine("NotARunner", &lib)
         .unwrap_err()
         .to_string();
     assert!(
@@ -245,10 +243,10 @@ fn no_steam_exe_returns_none() {
 
 #[test]
 fn unset_message_points_to_discovery_and_setter() {
-    let msg = steam_runtime_runner_unset_msg("installing");
+    let msg = steam_wine_runner_unset_msg("installing");
     assert!(msg.contains("installing"), "{msg}");
     assert!(msg.contains("aurelia proton list"), "{msg}");
-    assert!(msg.contains("aurelia config steam-runtime-runner"), "{msg}");
+    assert!(msg.contains("aurelia config steam-wine-runner"), "{msg}");
 }
 
 #[test]

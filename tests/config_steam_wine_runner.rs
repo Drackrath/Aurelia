@@ -1,5 +1,5 @@
-//! `config steam-runtime-runner` — the setter added so a first-time user has a clear,
-//! CLI-driven way to configure `steam_runtime_runner` (instead of hand-editing JSON and
+//! `config steam-wine-runner` — the setter added so a first-time user has a clear,
+//! CLI-driven way to configure `steam_wine_runner` (instead of hand-editing JSON and
 //! guessing what value is valid).
 //!
 //! Drives the real binary as a subprocess: the setting is persisted to `config.json`
@@ -37,7 +37,7 @@ fn setting_an_installed_runner_persists_and_reports_resolved_wine() {
     let tmp = sandbox_with_proton();
     let o = aurelia(
         tmp.path(),
-        &["config", "steam-runtime-runner", "GE-Proton9-20"],
+        &["config", "steam-wine-runner", "GE-Proton9-20"],
     );
     assert!(o.status.success(), "{}", out(&o));
 
@@ -47,7 +47,7 @@ fn setting_an_installed_runner_persists_and_reports_resolved_wine() {
 
     // Persisted to config.json.
     let cfg = fs::read_to_string(tmp.path().join("config.json")).unwrap();
-    assert!(cfg.contains("\"steam_runtime_runner\""), "{cfg}");
+    assert!(cfg.contains("\"steam_wine_runner\""), "{cfg}");
     assert!(cfg.contains("GE-Proton9-20"), "{cfg}");
 }
 
@@ -63,7 +63,7 @@ fn setting_an_uninstalled_runner_saves_but_warns_cleanly() {
     // A name that can't exist anywhere — resolve_runner also searches the machine's real
     // Steam compatibilitytools.d, so a real GE-Proton on the dev box would resolve here.
     let missing = "aurelia-nonexistent-runner-9x7";
-    let o = aurelia(tmp.path(), &["config", "steam-runtime-runner", missing]);
+    let o = aurelia(tmp.path(), &["config", "steam-wine-runner", missing]);
     assert!(o.status.success(), "{}", out(&o));
     let text = out(&o);
     assert!(text.contains("does not resolve"), "{text}");
@@ -78,12 +78,12 @@ fn setting_an_uninstalled_runner_saves_but_warns_cleanly() {
 #[test]
 fn viewing_when_unset_explains_how_to_set_it() {
     let tmp = tempdir().unwrap();
-    let o = aurelia(tmp.path(), &["config", "steam-runtime-runner"]);
+    let o = aurelia(tmp.path(), &["config", "steam-wine-runner"]);
     assert!(o.status.success(), "{}", out(&o));
     let text = out(&o);
     assert!(text.contains("(unset)"), "{text}");
     assert!(text.contains("aurelia proton list"), "{text}");
-    assert!(text.contains("config steam-runtime-runner"), "{text}");
+    assert!(text.contains("config steam-wine-runner"), "{text}");
 }
 
 #[test]
@@ -92,12 +92,12 @@ fn empty_value_clears_the_runner() {
     assert!(
         aurelia(
             tmp.path(),
-            &["config", "steam-runtime-runner", "GE-Proton9-20"]
+            &["config", "steam-wine-runner", "GE-Proton9-20"]
         )
         .status
         .success()
     );
-    let o = aurelia(tmp.path(), &["config", "steam-runtime-runner", ""]);
+    let o = aurelia(tmp.path(), &["config", "steam-wine-runner", ""]);
     assert!(o.status.success(), "{}", out(&o));
     assert!(out(&o).contains("(unset)"), "{}", out(&o));
 }
@@ -105,12 +105,12 @@ fn empty_value_clears_the_runner() {
 #[test]
 fn install_without_a_runner_gives_actionable_guidance() {
     let tmp = tempdir().unwrap();
-    let o = aurelia(tmp.path(), &["steam-runtime", "install"]);
+    let o = aurelia(tmp.path(), &["steam-wine", "install"]);
     assert!(!o.status.success());
     let text = out(&o);
     if cfg!(any(target_os = "linux", target_os = "macos")) {
         assert!(text.contains("aurelia proton list"), "{text}");
-        assert!(text.contains("config steam-runtime-runner"), "{text}");
+        assert!(text.contains("config steam-wine-runner"), "{text}");
     } else {
         // No runner choice helps off Linux/macOS, so the platform error comes first.
         assert!(text.contains("only supported on Linux and macOS"), "{text}");

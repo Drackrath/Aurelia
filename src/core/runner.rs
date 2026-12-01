@@ -256,12 +256,9 @@ pub(crate) fn proton_bundled_bare_wine(runner_dir: &Path) -> Option<PathBuf> {
 /// wine. This accepts a wine/wine64 binary directly, or a wine-tkg / plain-Wine
 /// directory tree; it rejects a missing path, a `proton` script/tree, and anything
 /// unrecognised.
-pub(crate) fn validate_steam_runtime_runner_path(path: &Path) -> Result<()> {
+pub(crate) fn validate_steam_wine_runner_path(path: &Path) -> Result<()> {
     if !path.exists() {
-        bail!(
-            "Steam-runtime runner path does not exist: {}",
-            path.display()
-        );
+        bail!("Steam-Wine runner path does not exist: {}", path.display());
     }
 
     // A direct binary is fine only if it is a bare wine/wine64 (not the `proton` script).
@@ -269,12 +266,12 @@ pub(crate) fn validate_steam_runtime_runner_path(path: &Path) -> Result<()> {
         match path.file_name().and_then(|f| f.to_str()) {
             Some("wine") | Some("wine64") => return Ok(()),
             Some("proton") => bail!(
-                "Steam-runtime runner points at a `proton` launch script ({}); background \
+                "Steam-Wine runner points at a `proton` launch script ({}); background \
                  Steam requires a bare wine binary, not a `proton run` wrapper",
                 path.display()
             ),
             _ => bail!(
-                "Steam-runtime runner binary is not a wine/wine64 executable: {}",
+                "Steam-Wine runner binary is not a wine/wine64 executable: {}",
                 path.display()
             ),
         }
@@ -283,26 +280,26 @@ pub(crate) fn validate_steam_runtime_runner_path(path: &Path) -> Result<()> {
     match classify_runner(path) {
         RunnerKind::WineTkg | RunnerKind::PlainWine => Ok(()),
         RunnerKind::Proton => bail!(
-            "Steam-runtime runner resolves to a Proton tree ({}); background Steam must run \
+            "Steam-Wine runner resolves to a Proton tree ({}); background Steam must run \
              under a bare wine, not the `proton run` protonfixes wrapper. Point \
-             `steam_runtime_runner` at a wine-tkg or plain-Wine build",
+             `steam_wine_runner` at a wine-tkg or plain-Wine build",
             path.display()
         ),
         RunnerKind::Unknown => bail!(
-            "Steam-runtime runner path is not a usable wine runner (no bin/wine[64]): {}",
+            "Steam-Wine runner path is not a usable wine runner (no bin/wine[64]): {}",
             path.display()
         ),
     }
 }
 
-/// Whether this build can host the self-contained Windows Steam runtime. It runs
+/// Whether this build can host the Steam-Wine client. It runs
 /// `steam.exe` under a Proton/Wine runner. Linux uses a Proton/Wine tree; macOS
 /// uses a native Wine build (GPTK, CrossOver or Wine Staging).
-pub const STEAM_RUNTIME_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+pub const STEAM_WINE_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
-/// Why the Windows Steam runtime is unavailable on this platform, with the
+/// Why the Steam-Wine client is unavailable on this platform, with the
 /// alternative to use instead.
-pub fn steam_runtime_unsupported_msg() -> String {
+pub fn steam_wine_unsupported_msg() -> String {
     let alternative = if cfg!(target_os = "windows") {
         "On Windows Aurelia uses your installed Steam client instead: install Steam and \
          run games with `aurelia play <APP_ID> --steam`."
@@ -310,14 +307,14 @@ pub fn steam_runtime_unsupported_msg() -> String {
         "Run Aurelia on Linux or macOS to use it."
     };
     format!(
-        "the self-contained Windows Steam runtime is only supported on Linux and macOS: it \
+        "the Steam-Wine client is only supported on Linux and macOS: it \
          runs Steam under a Wine runner, which cannot be started on {}. {alternative}",
         std::env::consts::OS
     )
 }
 
 /// Whether Proton/Wine runners, and the plugins built on them (umu, luxtorpeda),
-/// can run on this platform. Same reason as [`STEAM_RUNTIME_SUPPORTED`].
+/// can run on this platform. Same reason as [`STEAM_WINE_SUPPORTED`].
 pub const PROTON_SUPPORTED: bool = cfg!(target_os = "linux");
 
 /// "`what` only runs on Linux" with what to do instead, for errors and notes.
@@ -331,29 +328,29 @@ pub fn linux_only_msg(what: &str) -> String {
     format!("{what} only runs on Linux, not on {os}.{instead}")
 }
 
-/// Fail early, before downloading or touching a prefix, when the Windows Steam
-/// runtime can't run on this platform.
-pub fn ensure_steam_runtime_supported() -> Result<()> {
-    if STEAM_RUNTIME_SUPPORTED {
+/// Fail early, before downloading or touching a prefix, when the Steam-Wine client
+/// can't run on this platform.
+pub fn ensure_steam_wine_supported() -> Result<()> {
+    if STEAM_WINE_SUPPORTED {
         return Ok(());
     }
-    bail!("{}", steam_runtime_unsupported_msg())
+    bail!("{}", steam_wine_unsupported_msg())
 }
 
-/// Actionable message for when `steam_runtime_runner` is unset. `action` is the verb
+/// Actionable message for when `steam_wine_runner` is unset. `action` is the verb
 /// phrase for the failing operation, e.g. "installing" / "repairing". Kept in one place
 /// so every entry point tells the user the same concrete next steps: which runtimes are
 /// available and exactly how to select one.
-pub fn steam_runtime_runner_unset_msg(action: &str) -> String {
+pub fn steam_wine_runner_unset_msg(action: &str) -> String {
     format!(
-        "no Steam Runtime Runner is configured — required for {action} the Windows Steam \
-         runtime.\n  1. See installed runtimes: `aurelia proton list`\n  2. Select one: \
-         `aurelia config steam-runtime-runner <NAME>` (e.g. GE-Proton9-20 or experimental)\n\
+        "no Steam-Wine runner is configured — required for {action} the Steam-Wine \
+         client.\n  1. See installed runtimes: `aurelia proton list`\n  2. Select one: \
+         `aurelia config steam-wine-runner <NAME>` (e.g. GE-Proton9-20 or experimental)\n\
          A Proton runtime works — its bundled bare Wine is used automatically."
     )
 }
 
-/// Resolve the configured `steam_runtime_runner` *name* to the bare wine binary that
+/// Resolve the configured `steam_wine_runner` *name* to the bare wine binary that
 /// must host the Windows-Steam installer and the background Steam process.
 ///
 /// This is deliberately NOT [`build_runner_command`]: that helper prefers a Proton
@@ -362,10 +359,10 @@ pub fn steam_runtime_runner_unset_msg(action: &str) -> String {
 /// silently ignores the `WINEPREFIX` the caller set, and it expects to be inside the
 /// Steam Linux Runtime container. When the configured runner is a Proton tree we use
 /// the bare wine it bundles instead — the invariant `proton_bundled_bare_wine` and
-/// `validate_steam_runtime_runner_path` already document.
-pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Result<PathBuf> {
+/// `validate_steam_wine_runner_path` already document.
+pub fn resolve_steam_wine_wine(runner_name: &str, library_root: &Path) -> Result<PathBuf> {
     if runner_name.trim().is_empty() {
-        bail!("No Steam Runtime Runner selected in Global Settings");
+        bail!("No Steam-Wine runner selected in Global Settings");
     }
 
     // Quiet resolution: this function returns a proper Err on failure, so we don't want
@@ -373,9 +370,9 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
     // config-setter probe or the caller's own error).
     let resolved = resolve_runner_opt(runner_name, library_root).ok_or_else(|| {
         anyhow!(
-            "Steam Runtime Runner `{runner_name}` could not be found on disk. \
+            "Steam-Wine runner `{runner_name}` could not be found on disk. \
              Install it (`aurelia proton install {runner_name}`), or point \
-             `steam_runtime_runner` at a wine build. See `aurelia proton list`."
+             `steam_wine_runner` at a wine build. See `aurelia proton list`."
         )
     })?;
 
@@ -387,7 +384,7 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
     if is_proton_script || is_proton_tree {
         return proton_bundled_bare_wine(&resolved).ok_or_else(|| {
             anyhow!(
-                "Steam Runtime Runner `{runner_name}` is a Proton tree with no bundled wine \
+                "Steam-Wine runner `{runner_name}` is a Proton tree with no bundled wine \
                  binary (looked for files/bin/wine64 and dist/bin/wine64 under {})",
                 derive_runner_root(&resolved).display()
             )
@@ -395,7 +392,7 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
     }
 
     // Otherwise it must already be a bare wine binary or a bare wine tree.
-    validate_steam_runtime_runner_path(&resolved)?;
+    validate_steam_wine_runner_path(&resolved)?;
     if resolved.is_file() {
         return Ok(resolved);
     }
@@ -406,7 +403,7 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
         }
     }
     bail!(
-        "Steam Runtime Runner `{runner_name}` has no wine binary under {}",
+        "Steam-Wine runner `{runner_name}` has no wine binary under {}",
         resolved.display()
     )
 }
@@ -416,7 +413,7 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
 ///
 /// The `proton` wrapper script normally makes the runner's `vkd3d` and `dxvk`
 /// PE libraries findable; a prefix driven by bare `wine64` (how Aurelia hosts the
-/// Windows Steam runtime) misses them. The visible failure is Steam's CEF UI:
+/// Steam-Wine client) misses them. The visible failure is Steam's CEF UI:
 /// Chromium's GPU process does `LoadLibrary(dxgi.dll)` → Wine's `dxgi` needs
 /// `wined3d` → `wined3d` needs `libvkd3d-1.dll`/`libvkd3d-shader-1.dll` → not
 /// found → the load fails → Chromium CHECK-crashes (on real Windows `dxgi` can
@@ -430,7 +427,7 @@ pub fn resolve_steam_runtime_wine(runner_name: &str, library_root: &Path) -> Res
 /// Handles both runner layouts (Proton 9: `lib64/…` + `lib/…`; Proton 10:
 /// `lib/wine/dxvk/<arch>-windows`). Best-effort and idempotent: existing files are
 /// overwritten so a stale copy from a different Wine can't wedge the prefix.
-pub fn ensure_steam_runtime_prefix_libs(bare_wine: &Path, wine_prefix: &Path) {
+pub fn ensure_steam_wine_prefix_libs(bare_wine: &Path, wine_prefix: &Path) {
     // <root>/files/bin/wine64 -> <root>/files
     let files_root = match bare_wine.parent().and_then(|p| p.parent()) {
         Some(root) => root.to_path_buf(),
@@ -484,7 +481,7 @@ pub fn ensure_steam_runtime_prefix_libs(bare_wine: &Path, wine_prefix: &Path) {
             }
             if copied > 0 {
                 tracing::info!(
-                    "Steam-runtime prefix libs: copied {copied} DLL(s) from {} to {}",
+                    "Steam-Wine prefix libs: copied {copied} DLL(s) from {} to {}",
                     src.display(),
                     dest.display()
                 );

@@ -56,7 +56,7 @@ pub(crate) async fn needed_runtime(need: &RuntimeNeed<'_>) -> Option<Runtime> {
                 need.config,
                 need.steam_enabled,
             );
-            if mode == crate::launch::runners::wine_tkg::steam_mode::SteamMode::InWineRuntime {
+            if mode == crate::launch::runners::wine_tkg::steam_mode::SteamMode::InWineSteam {
                 return None;
             }
             let library = PathBuf::from(&need.config.steam_library_path);

@@ -80,21 +80,21 @@ fn must_run_locally(cli: &Cli) -> bool {
         })
     );
 
-    // The Steam-runtime install/repair/login flows spawn the Windows Steam installer
+    // The Steam-Wine install/repair/login flows spawn the Windows Steam installer
     // and the Steam **client GUI** under Wine. Those must inherit the user's *live*
     // session — DISPLAY/WAYLAND_DISPLAY/XAUTHORITY/XDG_RUNTIME_DIR and per-invocation
     // env like AURELIA_DIAGNOSE_INSTALL — so the window actually appears. A long-lived
     // daemon has a stale/absent display env, so a forwarded launch spawns Steam
     // headless (no window) or attached to the wrong session. Run them locally.
     // (`status` reads config only and may still forward.)
-    let steam_runtime_gui = matches!(
+    let steam_wine_gui = matches!(
         cli.command,
-        Command::SteamRuntime {
-            command: SteamRuntimeCommand::Install { .. }
-                | SteamRuntimeCommand::Repair
-                | SteamRuntimeCommand::Uninstall
-                | SteamRuntimeCommand::Login
-                | SteamRuntimeCommand::Stop,
+        Command::SteamWine {
+            command: SteamWineCommand::Install { .. }
+                | SteamWineCommand::Repair
+                | SteamWineCommand::Uninstall
+                | SteamWineCommand::Login
+                | SteamWineCommand::Stop,
         }
     );
 
@@ -106,7 +106,7 @@ fn must_run_locally(cli: &Cli) -> bool {
 
     interactive_login
         || web_token_login
-        || steam_runtime_gui
+        || steam_wine_gui
         || local_disk_scan
         || matches!(
             cli.command,
@@ -317,7 +317,7 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
             opt_path(&mut args.prefix);
         }
         Command::Config {
-            command: ConfigCommand::SteamRuntimeRunner { runner },
+            command: ConfigCommand::SteamWineRunner { runner },
         } => proton(runner),
         _ => {}
     }
@@ -603,8 +603,8 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_config_dlc_cache(list, owned, json).await
             }
             ConfigCommand::Experimental { enabled } => cmd_config_experimental(enabled, json).await,
-            ConfigCommand::SteamRuntimePolicy { policy } => {
-                cmd_config_steam_runtime_policy(policy, json).await
+            ConfigCommand::SteamWinePolicy { policy } => {
+                cmd_config_steam_wine_policy(policy, json).await
             }
             ConfigCommand::InstallResume { mode } => cmd_config_install_resume(mode, json).await,
             ConfigCommand::PlatformSwitchInstall { mode } => {
@@ -623,8 +623,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::LinuxRuntimeAutoInstall { mode } => {
                 cmd_config_linux_runtime_auto_install(mode, json).await
             }
-            ConfigCommand::SteamRuntimeRunner { runner } => {
-                cmd_config_steam_runtime_runner(runner, json).await
+            ConfigCommand::SteamWineRunner { runner } => {
+                cmd_config_steam_wine_runner(runner, json).await
             }
             ConfigCommand::Proxy {
                 url,
@@ -692,15 +692,15 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_proton_anticheat(kind, json).await
             }
         },
-        Command::SteamRuntime { command } => match command {
-            SteamRuntimeCommand::Install { reinstall } => {
-                cmd_steam_runtime_install(reinstall, json).await
+        Command::SteamWine { command } => match command {
+            SteamWineCommand::Install { reinstall } => {
+                cmd_steam_wine_install(reinstall, json).await
             }
-            SteamRuntimeCommand::Repair => cmd_steam_runtime_repair(json).await,
-            SteamRuntimeCommand::Uninstall => cmd_steam_runtime_uninstall(json).await,
-            SteamRuntimeCommand::Login => cmd_steam_runtime_login(json).await,
-            SteamRuntimeCommand::Stop => cmd_steam_runtime_stop(json).await,
-            SteamRuntimeCommand::Status => cmd_steam_runtime_status(json).await,
+            SteamWineCommand::Repair => cmd_steam_wine_repair(json).await,
+            SteamWineCommand::Uninstall => cmd_steam_wine_uninstall(json).await,
+            SteamWineCommand::Login => cmd_steam_wine_login(json).await,
+            SteamWineCommand::Stop => cmd_steam_wine_stop(json).await,
+            SteamWineCommand::Status => cmd_steam_wine_status(json).await,
         },
         Command::Luxtorpeda { command } => match command {
             LuxtorpedaCommand::Enable => cmd_luxtorpeda_toggle(true, json).await,

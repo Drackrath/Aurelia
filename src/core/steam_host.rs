@@ -706,7 +706,7 @@ pub fn find_steam_exe_in_prefix(prefix: &Path) -> Option<PathBuf> {
     // Steam's own installer writes `Steam.exe` (capital S). Windows/Wine treat filenames
     // case-insensitively, but the underlying Linux filesystem does not — so a hardcoded
     // lowercase `steam.exe` misses a real install and (before this) made a *successful*
-    // `steam-runtime install` report "no steam.exe appeared". Match the leaf
+    // `steam-wine install` report "no steam.exe appeared". Match the leaf
     // case-insensitively within each candidate Steam directory instead.
     let steam_dirs = [
         "drive_c/Program Files (x86)/Steam",

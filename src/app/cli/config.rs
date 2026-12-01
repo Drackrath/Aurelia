@@ -59,28 +59,28 @@ pub(crate) enum ConfigCommand {
         /// `true` or `false`. Omit to print the current setting.
         enabled: Option<bool>,
     },
-    /// View or set the Wine/Proton runner that hosts the Windows Steam runtime.
+    /// View or set the Wine/Proton runner that hosts the Steam-Wine client.
     ///
-    /// Used by `steam-runtime install`/`repair` to drive `SteamSetup.exe` and the
+    /// Used by `steam-wine install`/`repair` to drive `SteamSetup.exe` and the
     /// background Steam client under a bare Wine. Accepts an installed runtime name
     /// (see `aurelia proton list`) such as `GE-Proton9-20` or `experimental`, or an
     /// absolute path to a Wine build. A Proton tree is fine — its bundled bare Wine
     /// is used automatically. Pass an empty value to clear it.
-    SteamRuntimeRunner {
+    SteamWineRunner {
         /// Installed runtime name or absolute Wine path. Omit to print the current
         /// setting; pass `""` to clear it.
         runner: Option<String>,
     },
     /// View or set the global default Steam-integration policy for launches.
     ///
-    /// Applied when a game's own policy (`config game <id> --steam-runtime …`) is
+    /// Applied when a game's own policy (`config game <id> --steam-wine …`) is
     /// `auto`. Controls how `aurelia play --steam` provides Steam DRM / Steamworks:
-    /// `auto` prefers the host Steam client and falls back to the in-Wine Steam
-    /// runtime when no host Steam is installed; `on` always uses the in-Wine runtime;
+    /// `auto` prefers the host Steam client and falls back to the Steam-Wine
+    /// client when no host Steam is installed; `on` always uses the Steam-Wine client;
     /// `off` never does (host Steam only). Omit the value to print the current setting.
-    SteamRuntimePolicy {
+    SteamWinePolicy {
         /// `auto`, `on`, or `off`. Omit to print the current setting.
-        policy: Option<SteamRuntimeArg>,
+        policy: Option<SteamWineArg>,
     },
     /// View or set whether the daemon resumes interrupted installs when it starts.
     /// `manual` (default) waits for `install resume`; `auto` resumes `interrupted`
@@ -204,7 +204,7 @@ pub(crate) struct GameConfigArgs {
     /// Reset ALL of this game's per-game settings to defaults (both stores).
     #[arg(long, conflicts_with_all = ["proton", "clear_proton", "platform", "no_platform",
         "native_engine", "no_native_engine", "umu", "no_umu", "launch_script",
-        "no_launch_script", "steam_runtime", "steam_prefix_mode", "launch_options",
+        "no_launch_script", "steam_wine", "steam_prefix_mode", "launch_options",
         "no_launch_options", "cloud_sync", "prefix", "no_prefix", "linux_runtime"])]
     pub(crate) clear: bool,
     /// Route this game through the luxtorpeda native-engine plugin (Linux only;
@@ -228,12 +228,12 @@ pub(crate) struct GameConfigArgs {
     /// Clear the per-game launch script (falls back to the auto-detected script).
     #[arg(short = 'S', long, conflicts_with = "launch_script")]
     pub(crate) no_launch_script: bool,
-    /// Use the self-contained Windows Steam runtime for this game: `on` starts the
+    /// Use the Steam-Wine client for this game: `on` starts the
     /// master Steam client in Wine to satisfy Steamworks/DRM handshakes without the
-    /// host Steam client. Requires `aurelia config steam-runtime-runner` and
-    /// `aurelia steam-runtime install`. `auto` is the default (off).
+    /// host Steam client. Requires `aurelia config steam-wine-runner` and
+    /// `aurelia steam-wine install`. `auto` is the default (off).
     #[arg(short = 'r', long, value_name = "auto|on|off")]
-    pub(crate) steam_runtime: Option<SteamRuntimeArg>,
+    pub(crate) steam_wine: Option<SteamWineArg>,
     /// How the master Steam prefix backs this game: `shared` runs it in the master
     /// prefix directly; `per-game` copies Steam into the game's own prefix.
     #[arg(short = 'm', long, value_name = "shared|per-game")]

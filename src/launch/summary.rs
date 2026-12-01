@@ -237,10 +237,10 @@ impl LaunchPipeline {
                         ctx.verification.dependency_families_detected.join(", "),
                     );
                 }
-                if !ctx.verification.steam_runtime_milestone.is_empty() {
+                if !ctx.verification.steam_wine_milestone.is_empty() {
                     metadata.insert(
-                        "steam_runtime_milestone".to_string(),
-                        ctx.verification.steam_runtime_milestone.clone(),
+                        "steam_wine_milestone".to_string(),
+                        ctx.verification.steam_wine_milestone.clone(),
                     );
                 }
                 if let Some(init) = ctx.verification.steam_api_initialized {

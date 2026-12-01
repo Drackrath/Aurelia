@@ -29,18 +29,18 @@ fn stop_prefix_processes(wine_prefix: &Path) {
 
 /// Resolve the runner's wine binary, failing on platforms that can't run it.
 fn resolve_runtime_wine(config: &LauncherConfig) -> Result<PathBuf> {
-    crate::core::runner::ensure_steam_runtime_supported()?;
-    let runner_name = config.steam_runtime_runner.to_string_lossy();
+    crate::core::runner::ensure_steam_wine_supported()?;
+    let runner_name = config.steam_wine_runner.to_string_lossy();
     let library_root = PathBuf::from(&config.steam_library_path);
-    crate::core::runner::resolve_steam_runtime_wine(&runner_name, &library_root)
+    crate::core::runner::resolve_steam_wine_wine(&runner_name, &library_root)
 }
 
 /// Installed `steam.exe` or install-first error.
 fn require_steam_exe(steam_cfg: &MasterSteamConfig) -> Result<PathBuf> {
     steam_cfg.steam_exe.clone().ok_or_else(|| {
         anyhow!(
-            "the Windows Steam runtime is not installed yet (no steam.exe under {}). \
-             Run `aurelia steam-runtime install` first.",
+            "the Steam-Wine client is not installed yet (no steam.exe under {}). \
+             Run `aurelia steam-wine install` first.",
             steam_cfg.wine_prefix.display()
         )
     })
@@ -81,8 +81,8 @@ pub async fn install_master_steam(config: &LauncherConfig) -> Result<()> {
     };
 
     // Bare-wine prefixes miss the runner's dxvk/vkd3d PE libs the Steam CEF UI
-    // needs (see ensure_steam_runtime_prefix_libs) — sync them before launching.
-    crate::core::runner::ensure_steam_runtime_prefix_libs(&wine, &steam_cfg.wine_prefix);
+    // needs (see ensure_steam_wine_prefix_libs) — sync them before launching.
+    crate::core::runner::ensure_steam_wine_prefix_libs(&wine, &steam_cfg.wine_prefix);
     if !config.steam_library_path.is_empty() {
         register_library_root_in_master_steam(&steam_cfg, Path::new(&config.steam_library_path));
     }
@@ -223,7 +223,7 @@ fn apply_master_steam_env(
     // XAUTHORITY is essential on X servers that use cookie authentication (most modern
     // desktops place the cookie under $XDG_RUNTIME_DIR, not ~/.Xauthority): without it
     // Wine's winex11 driver can't authenticate to the X server and Steam runs
-    // *invisibly* even though DISPLAY is set — so `steam-runtime login` shows no window.
+    // *invisibly* even though DISPLAY is set — so `steam-wine login` shows no window.
     for var in [
         "DISPLAY",
         "WAYLAND_DISPLAY",
@@ -237,7 +237,7 @@ fn apply_master_steam_env(
     Ok(())
 }
 
-/// Opt-in Steam-runtime install diagnostics.
+/// Opt-in Steam-Wine install diagnostics.
 ///
 /// When `AURELIA_DIAGNOSE_INSTALL=1` the install/repair flow runs with verbose
 /// WINEDEBUG channels (setupapi/file/module) that surface the file-copy and
@@ -259,7 +259,7 @@ fn apply_install_diagnostics(cmd: &mut Command, base_dir: &Path) {
         return;
     }
     let stamp = crate::core::time::now_unix();
-    let log_path = logs_dir.join(format!("steam_runtime_install_{stamp}.log"));
+    let log_path = logs_dir.join(format!("steam_wine_install_{stamp}.log"));
     match std::fs::File::create(&log_path) {
         Ok(file) => {
             cmd.env("WINEDEBUG", "+setupapi,+file,+module");
@@ -268,7 +268,7 @@ fn apply_install_diagnostics(cmd: &mut Command, base_dir: &Path) {
             }
             cmd.stdout(std::process::Stdio::from(file));
             tracing::info!(
-                "AURELIA_DIAGNOSE_INSTALL=1: capturing Steam-runtime install diagnostics to {}",
+                "AURELIA_DIAGNOSE_INSTALL=1: capturing Steam-Wine install diagnostics to {}",
                 log_path.display()
             );
         }
@@ -284,16 +284,16 @@ fn apply_install_diagnostics(cmd: &mut Command, base_dir: &Path) {
 /// current prefix to a timestamped `.bak-<unix>`, then re-run the installer into a
 /// fresh prefix.
 ///
-/// Like [`install_master_steam`], this needs a configured `steam_runtime_runner`
+/// Like [`install_master_steam`], this needs a configured `steam_wine_runner`
 /// to drive the installer under a bare wine. The runner is validated up front so
 /// the destructive backup step never runs when the reinstall would fail anyway.
 pub async fn repair_master_steam(config: &LauncherConfig) -> Result<()> {
     // Before the backup: the reinstall can't run here, so don't move the prefix.
-    crate::core::runner::ensure_steam_runtime_supported()?;
-    if config.steam_runtime_runner.as_os_str().is_empty() {
+    crate::core::runner::ensure_steam_wine_supported()?;
+    if config.steam_wine_runner.as_os_str().is_empty() {
         return Err(anyhow!(
             "{}",
-            crate::core::runner::steam_runtime_runner_unset_msg("repairing")
+            crate::core::runner::steam_wine_runner_unset_msg("repairing")
         ));
     }
 
@@ -340,7 +340,7 @@ pub async fn repair_master_steam(config: &LauncherConfig) -> Result<()> {
 
 /// Stop the Windows Steam client running in the master prefix — kill its whole Wine
 /// session without removing anything. Use to shut down a Steam started by
-/// `steam-runtime login` or one left running by a game launch. Returns whether a
+/// `steam-wine login` or one left running by a game launch. Returns whether a
 /// Steam client was actually running.
 pub fn stop_master_steam() -> bool {
     let steam_cfg = crate::core::steam_host::get_master_steam_config();
@@ -394,7 +394,7 @@ pub async fn relogin_master_steam(config: &LauncherConfig) -> Result<()> {
 
     // The CEF login UI needs the runner's dxvk/vkd3d PE libs in the prefix (a
     // bare-wine prefix misses them and the UI crash-loops invisibly).
-    crate::core::runner::ensure_steam_runtime_prefix_libs(&wine, &steam_cfg.wine_prefix);
+    crate::core::runner::ensure_steam_wine_prefix_libs(&wine, &steam_cfg.wine_prefix);
     if !config.steam_library_path.is_empty() {
         register_library_root_in_master_steam(&steam_cfg, Path::new(&config.steam_library_path));
     }
@@ -402,7 +402,7 @@ pub async fn relogin_master_steam(config: &LauncherConfig) -> Result<()> {
     launch_master_steam(&wine, &steam_exe, &steam_cfg, &base_dir)
 }
 
-/// Launch a game that lives **only** in the in-Wine Steam runtime's own library by
+/// Launch a game that lives **only** in the Steam-Wine client's own library by
 /// handing it to the in-Wine Steam client (`steam.exe -applaunch <app_id>`) — exactly
 /// how launching it from the in-Wine Steam GUI works.
 ///
@@ -526,7 +526,7 @@ pub async fn launch_game_via_master_steam(
 
     // The in-Wine Steam CEF UI and the game's DXVK both need the runner's PE libs in
     // the prefix (a bare-wine prefix misses them).
-    crate::core::runner::ensure_steam_runtime_prefix_libs(&wine, &steam_cfg.wine_prefix);
+    crate::core::runner::ensure_steam_wine_prefix_libs(&wine, &steam_cfg.wine_prefix);
 
     // The in-Wine Steam client must be up to authorise the launch and serve DRM. If it
     // isn't, start it silently and wait for it to come up before dispatching.
@@ -550,7 +550,7 @@ pub async fn launch_game_via_master_steam(
         if !ready {
             return Err(anyhow!(
                 "the in-Wine Steam client did not come up in time — sign in first with \
-                 `aurelia steam-runtime login`, then retry"
+                 `aurelia steam-wine login`, then retry"
             ));
         }
         // A freshly-started client needs a moment more before it can service launches.

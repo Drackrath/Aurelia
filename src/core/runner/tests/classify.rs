@@ -60,7 +60,7 @@ fn validate_accepts_plain_wine_tree() {
     let root = tmp.path().join("wine-9.0");
     std::fs::create_dir_all(&root).unwrap();
     touch(&root, "bin/wine64");
-    assert!(validate_steam_runtime_runner_path(&root).is_ok());
+    assert!(validate_steam_wine_runner_path(&root).is_ok());
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn validate_accepts_wine_tkg_tree() {
     let root = tmp.path().join("wine-tkg-9.0");
     std::fs::create_dir_all(&root).unwrap();
     touch(&root, "bin/wine");
-    assert!(validate_steam_runtime_runner_path(&root).is_ok());
+    assert!(validate_steam_wine_runner_path(&root).is_ok());
 }
 
 #[test]
@@ -79,14 +79,14 @@ fn validate_rejects_proton_tree() {
     std::fs::create_dir_all(&root).unwrap();
     touch(&root, "proton");
     touch(&root, "files/bin/wine64");
-    assert!(validate_steam_runtime_runner_path(&root).is_err());
+    assert!(validate_steam_wine_runner_path(&root).is_err());
 }
 
 #[test]
 fn validate_rejects_missing_path() {
     let tmp = tempfile::tempdir().unwrap();
     let missing = tmp.path().join("nope");
-    assert!(validate_steam_runtime_runner_path(&missing).is_err());
+    assert!(validate_steam_wine_runner_path(&missing).is_err());
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn validate_rejects_unknown_tree() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("empty");
     std::fs::create_dir_all(&root).unwrap();
-    assert!(validate_steam_runtime_runner_path(&root).is_err());
+    assert!(validate_steam_wine_runner_path(&root).is_err());
 }
 
 #[test]

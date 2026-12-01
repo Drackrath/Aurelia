@@ -279,9 +279,9 @@ pub(crate) enum Command {
         /// overriding auto-detection for this launch. See `aurelia launch-targets`.
         #[arg(short = 't', long, conflicts_with = "native_engine")]
         platform: Option<PlatformArg>,
-        /// Steam integration for a Windows build, for this launch only: `runtime`
-        /// (in-Wine Steam), `host` (bridge to host Steam) or `none` (standalone).
-        /// Overrides the configured Steam-runtime policy.
+        /// Steam integration for a Windows build, for this launch only: `wine`
+        /// (Steam-Wine client), `host` (bridge to host Steam) or `none` (standalone).
+        /// Overrides the configured Steam-Wine policy.
         #[arg(short = 'm', long)]
         steam_mode: Option<SteamModeArg>,
         /// Start this entry from `aurelia launch-options`, by its id, instead of
@@ -502,10 +502,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProtonCommand,
     },
-    /// Install, repair, or inspect the master Windows Steam runtime prefix.
-    SteamRuntime {
+    /// Install, repair, or inspect the Steam-Wine client prefix.
+    SteamWine {
         #[command(subcommand)]
-        command: SteamRuntimeCommand,
+        command: SteamWineCommand,
     },
     /// Manage the optional luxtorpeda native-engine plugin.
     Luxtorpeda {

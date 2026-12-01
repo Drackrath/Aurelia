@@ -142,7 +142,7 @@ pub struct LauncherConfig {
     #[serde(default)]
     pub chat_presence: ChatPresence,
     #[serde(default)]
-    pub steam_runtime_runner: PathBuf,
+    pub steam_wine_runner: PathBuf,
     #[serde(default)]
     pub steam_prefix_mode: SteamPrefixMode,
     pub enable_cloud_sync: bool,
@@ -184,12 +184,12 @@ pub struct LauncherConfig {
     #[serde(default)]
     pub proxy: ProxyConfig,
     /// Global default Steam-integration policy for game launches, applied when a
-    /// game's own `steam_runtime_policy` is `Auto`. `Auto` (default) prefers the host
-    /// Steam client and falls back to the in-Wine Steam runtime when `--steam` is used
-    /// and no host Steam is installed; `Enabled` always uses the in-Wine runtime;
-    /// `Disabled` never does. Set with `aurelia config steam-runtime-policy`.
+    /// game's own `steam_wine_policy` is `Auto`. `Auto` (default) prefers the host
+    /// Steam client and falls back to the Steam-Wine client when `--steam` is used
+    /// and no host Steam is installed; `Enabled` always uses the Steam-Wine client;
+    /// `Disabled` never does. Set with `aurelia config steam-wine-policy`.
     #[serde(default)]
-    pub steam_runtime_policy: crate::core::models::SteamRuntimePolicy,
+    pub steam_wine_policy: crate::core::models::SteamWinePolicy,
     /// Whether the daemon resumes interrupted installs on start.
     #[serde(default)]
     pub install_resume: crate::library::backlog::InstallResume,
@@ -305,7 +305,7 @@ impl Default for LauncherConfig {
             steam_library_path,
             proton_version: "experimental".to_string(),
             chat_presence: ChatPresence::default(),
-            steam_runtime_runner: PathBuf::new(),
+            steam_wine_runner: PathBuf::new(),
             steam_prefix_mode: SteamPrefixMode::default(),
             enable_cloud_sync: true,
             use_shared_compat_data: false,
@@ -319,7 +319,7 @@ impl Default for LauncherConfig {
             language: None,
             country: None,
             proxy: ProxyConfig::default(),
-            steam_runtime_policy: crate::core::models::SteamRuntimePolicy::default(),
+            steam_wine_policy: crate::core::models::SteamWinePolicy::default(),
             install_resume: crate::library::backlog::InstallResume::default(),
             platform_switch_install: PlatformSwitchInstall::default(),
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
@@ -1050,7 +1050,7 @@ pub async fn save_tag_name_cache(
 /// A *missing* file is not an error — it yields an empty store. So an `Err` here always
 /// means the file exists but could not be parsed, and callers must propagate it rather
 /// than falling back to an empty store: silently dropping every per-game setting (launch
-/// options, env vars, the Steam-runtime policy) on one typo is exactly the footgun this
+/// options, env vars, the Steam-Wine policy) on one typo is exactly the footgun this
 /// avoids. See the same contract on [`load_launcher_config`].
 pub async fn load_user_configs() -> Result<UserConfigStore> {
     load_user_configs_at(&config_dir()?.join("user_apps.json")).await
@@ -1060,54 +1060,12 @@ pub(crate) async fn load_user_configs_at(path: &Path) -> Result<UserConfigStore>
     if !path.exists() {
         return Ok(UserConfigStore::new());
     }
-    if let Some(store) = convert_use_steam_runtime(path).await {
-        return Ok(store);
-    }
     read_json(path).await.with_context(|| {
         format!(
             "invalid per-game config — fix the JSON in {}, or delete it to start fresh",
             path.display()
         )
     })
-}
-
-/// Rewrite v0.2 `use_steam_runtime` keys once.
-async fn convert_use_steam_runtime(path: &Path) -> Option<UserConfigStore> {
-    let raw = fs::read_to_string(path).await.ok()?;
-    if !raw.contains("\"use_steam_runtime\"") {
-        return None;
-    }
-    let mut value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    if !fold_use_steam_runtime(&mut value) {
-        return None;
-    }
-    let store: UserConfigStore = serde_json::from_value(value).ok()?;
-    if let Err(e) = write_json_pretty(path, &store).await {
-        tracing::warn!("could not convert {}: {e:#}", path.display());
-    }
-    Some(store)
-}
-
-/// `use_steam_runtime: true` on `Auto` means `Enabled`.
-pub(crate) fn fold_use_steam_runtime(store: &mut serde_json::Value) -> bool {
-    let Some(entries) = store.as_object_mut() else {
-        return false;
-    };
-    let mut changed = false;
-    for entry in entries.values_mut() {
-        let Some(obj) = entry.as_object_mut() else {
-            continue;
-        };
-        let Some(legacy) = obj.remove("use_steam_runtime") else {
-            continue;
-        };
-        changed = true;
-        let auto = obj.get("steam_runtime_policy").is_none_or(|p| p == "Auto");
-        if legacy == true && auto {
-            obj.insert("steam_runtime_policy".into(), "Enabled".into());
-        }
-    }
-    changed
 }
 
 pub async fn save_user_configs(configs: &UserConfigStore) -> Result<()> {

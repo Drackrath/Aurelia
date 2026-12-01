@@ -3,7 +3,7 @@
 /// Codename literal for `concat!`.
 macro_rules! codename {
     () => {
-        "Bell Gargoyle"
+        "Capra Demon"
     };
 }
 
