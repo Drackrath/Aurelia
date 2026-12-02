@@ -1,6 +1,6 @@
 <img src="assets/aurelia_logo_v6.svg" alt="Aurelia, the command-line Steam client and launcher written in Rust" title="Aurelia" align="left" height="80" />
 
-# Aurelia: a command-line Steam client for Linux and Windows
+# Aurelia: a command-line Steam client and launcher for Linux, macOS and Windows
 
 **A fast, lightweight, headless Steam launcher and library manager written in Rust. Install, update and play your Steam games entirely from the terminal.**
 
@@ -27,8 +27,8 @@ Aurelia is a pure command-line Steam launcher and library manager. No CEF, no We
 no GUI. It talks to Steam's real network protocols through
 [`steam-vent`](https://codeberg.org/steam-vent/steam-vent), so you can log in, manage your
 library, install and update games, sync Steam Cloud saves, manage Steam Workshop content,
-see your friends and chat with them, and launch titles (natively or through Proton or Wine)
-entirely from a terminal or a script.
+see your friends and chat with them, and launch titles (natively, through Proton or Wine on
+Linux, or through an in-Wine Steam client on macOS) entirely from a terminal or a script.
 
 Because it never needs a desktop session, it runs where the official Steam client can't:
 over SSH, on a headless Linux server, in a container, on a low-memory box, or as one step
@@ -71,9 +71,10 @@ aurelia play 1245620
   ~50 MB instead of the official Steam app's hundreds.
 - **Fast and scriptable.** A pure Rust CLI: instant startup, easy to automate, and every
   command speaks `--json` for machine-readable output.
-- **Linux first.** 64-bit clean, with first-class Proton and Wine management, and it runs on
-  Windows too. No X11 or Wayland session required for library and download work, so it works
-  over SSH and on headless servers.
+- **Linux first, macOS and Windows too.** 64-bit clean, with first-class Proton and Wine
+  management on Linux. On macOS it launches native Mac builds directly and Windows builds
+  through the in-Wine Steam client. No X11 or Wayland session required for library and
+  download work, so it works over SSH and on headless servers.
 - **Deep Steam integration.** PICS metadata, the content CDN, Steam Cloud, app ownership
   tickets, depot browsing, DLC management, and Steam Workshop, all built on open, documented
   protocols.
@@ -342,6 +343,13 @@ pins a Proton version per game, and can route launches through
 [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) or native engines via
 [luxtorpeda](https://codeberg.org/luxtorpeda/luxtorpeda).
 
+### Does it launch games on macOS?
+
+Yes. Native Mac builds run directly, including games whose launch entry is an `.app` bundle.
+Windows builds run through the [Steam-Wine](https://github.com/Drackrath/Aurelia/wiki/Steam-Wine)
+client (`aurelia steam-wine install`). Steam Cloud saves sync and running games are tracked
+on macOS just as on Linux. Proton, umu-launcher and luxtorpeda are Linux-only.
+
 ### Do I need the official Steam client installed?
 
 No. Aurelia talks to Steam's real network protocols directly. For titles that insist on a
@@ -355,8 +363,8 @@ Under ~50 MB idle, against roughly 400 to 800 MB for the official Steam desktop 
 
 ### Which platforms are supported?
 
-Linux is the primary target (x86_64 and arm64). Windows and macOS (Apple Silicon and Intel)
-are supported too. See [Install](#install).
+Linux is the primary target (x86_64 and arm64). macOS (Apple Silicon and Intel) and Windows
+are supported too, as full launchers: install, update and play. See [Install](#install).
 
 ### Can I use it to script my Steam library?
 
@@ -440,7 +448,8 @@ pipeline.
 - [luxtorpeda](https://codeberg.org/luxtorpeda/luxtorpeda): optional launch plugin for
   native Linux engines
 
-*Topics: steam client cli, headless steam, steam launcher linux, steamcmd alternative,
+*Topics: steam client cli, headless steam, steam launcher linux, steam launcher macos,
+steamcmd alternative,
 open source steam client, terminal steam, install steam games from command line,
 proton launcher cli, steam library manager, rust steam client.*
 
