@@ -10,9 +10,7 @@ pub(super) fn achievement_icon_url(appid: u32, icon: &str) -> String {
     } else if icon.starts_with("http") {
         icon.to_string()
     } else {
-        format!(
-            "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/{icon}"
-        )
+        format!("https://shared.steamstatic.com/community_assets/images/apps/{appid}/{icon}")
     }
 }
 
