@@ -56,6 +56,12 @@ impl LaunchInfo {
     /// Every path is install-relative, even with a leading separator. The game starts in
     /// `workingdir`, else in `install_dir`.
     pub fn command(&self, install_dir: &Path) -> GameCommand {
+        let program = if self.is_url() {
+            // Proton's steam.exe opens it.
+            PathBuf::from(&self.executable)
+        } else {
+            install_dir.join(install_relative(&self.executable))
+        };
         let cwd = self
             .workingdir
             .as_deref()
@@ -63,7 +69,7 @@ impl LaunchInfo {
             .filter(|wd| !wd.as_os_str().is_empty())
             .map_or_else(|| install_dir.to_path_buf(), |wd| install_dir.join(wd));
         GameCommand {
-            program: install_dir.join(install_relative(&self.executable)),
+            program,
             args: self
                 .arguments
                 .split_whitespace()
@@ -72,6 +78,25 @@ impl LaunchInfo {
             cwd,
         }
     }
+}
+
+impl LaunchInfo {
+    /// Is the executable a protocol URL?
+    pub fn is_url(&self) -> bool {
+        is_launch_url(&self.executable)
+    }
+}
+
+/// Is `executable` a `scheme://` URL?
+pub fn is_launch_url(executable: &str) -> bool {
+    executable.split_once("://").is_some_and(|(scheme, _)| {
+        // One letter is a drive.
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
 }
 
 /// `raw` as a path under the install dir. Steam takes either separator and reads a leading

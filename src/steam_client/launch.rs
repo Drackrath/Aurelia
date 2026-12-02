@@ -198,6 +198,10 @@ pub fn pinned_build_state(
 /// Windows manifests ignore path case.
 fn on_disk_path(app: &LibraryGame, rel: &str) -> Option<String> {
     let dir = std::path::Path::new(app.install_path.as_deref()?);
+    // URLs have no file to find.
+    if super::types::is_launch_url(rel) {
+        return dir.is_dir().then(|| rel.to_string());
+    }
     let found = crate::core::paths::resolve_path_ignore_case(dir, rel)?;
     let found = found
         .strip_prefix(dir)

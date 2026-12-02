@@ -147,7 +147,9 @@ pub(super) fn parse_launch_info_from_vdf(
             } else {
                 LaunchTarget::WindowsProton
             }
-        } else if exe.ends_with(".exe") || exe.ends_with(".bat") {
+        } else if exe.ends_with(".exe") || exe.ends_with(".bat") || super::types::is_launch_url(exe)
+        {
+            // URL handlers live in the prefix.
             LaunchTarget::WindowsProton
         } else if exe.contains("linux") || exe.ends_with(".sh") {
             LaunchTarget::NativeLinux
