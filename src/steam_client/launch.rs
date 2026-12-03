@@ -987,9 +987,14 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
+            if stage.current(build_id.as_deref()) {
+                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                emit_completed(&tx, "update completed").await;
+                return;
+            }
             // Steam closes only now, to apply the update.
             let what = format!("The update of {game_name}");
-            let lease = match stage.apply(&client_clone, &what).await {
+            let lease = match stage.apply(&client_clone, &what, &successful_depots).await {
                 Ok(lease) => lease,
                 Err(err) => {
                     emit_failed_err(&tx, "update", &err).await;

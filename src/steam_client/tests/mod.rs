@@ -16,6 +16,8 @@ mod platform_switch;
 mod pools;
 mod registry;
 mod stage;
+#[cfg(unix)]
+mod stage_convergence;
 mod store_mapping;
 mod ticket;
 mod ufs;

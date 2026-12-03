@@ -109,7 +109,7 @@ enum Target {
     /// which rebuilds the install.
     Held(Lease),
     /// Beside the install, with Steam open until the stage moves in.
-    Staged(Stage),
+    Staged(Box<Stage>),
     /// Into the install with Steam open until it is recorded: an interrupted
     /// install, whose appmanifest lists no build yet.
     Resumed,
@@ -588,7 +588,7 @@ impl SteamClient {
                     )
                     .await
                     {
-                        Ok(stage) => Target::Staged(stage),
+                        Ok(stage) => Target::Staged(Box::new(stage)),
                         Err(err) => {
                             emit_failed_err(&tx, "staging the download", &err).await;
                             if let Ok(mut state) = shared_state_clone.write() {
@@ -761,7 +761,8 @@ impl SteamClient {
             let (lease, stage) = match target {
                 Target::Held(lease) => (Ok(lease), None),
                 Target::Staged(stage) => {
-                    (stage.apply(&client_clone, &game_name).await, Some(stage))
+                    let applied = stage.apply(&client_clone, &game_name, &successful_depots);
+                    (applied.await, Some(stage))
                 }
                 Target::Resumed => {
                     let download = format!("{game_name} is downloaded");

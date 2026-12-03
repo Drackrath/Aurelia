@@ -126,6 +126,7 @@ impl SteamClient {
             std::fs::remove_dir_all(&install_dir)
                 .with_context(|| format!("failed deleting {}", install_dir.display()))?;
         }
+        super::stage::remove(&steamapps, appid);
 
         if appmanifest.exists() {
             std::fs::remove_file(&appmanifest)
@@ -219,6 +220,9 @@ impl SteamClient {
                         ..Default::default()
                     });
                 })?;
+                if let Some(steamapps) = plan.src_manifest.parent() {
+                    super::stage::remove(steamapps, plan.appid);
+                }
 
                 if let Some(vdf) = &libraryfolders {
                     update_libraryfolders_for(
@@ -318,6 +322,9 @@ impl SteamClient {
 
         // Move only the manifest (files are already in place).
         lease.move_file(&plan.src_manifest, &plan.dest_manifest)?;
+        if let Some(steamapps) = plan.src_manifest.parent() {
+            super::stage::remove(steamapps, plan.appid);
+        }
         if let Some(vdf) = &libraryfolders {
             let size = crate::core::fsutil::dir_size(&plan.dest_common);
             update_libraryfolders_for(

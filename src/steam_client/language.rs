@@ -211,15 +211,12 @@ pub(crate) fn plan_language_switch(
 
 /// Files only the removed depots own.
 pub(crate) fn files_to_delete(removed: &[Vec<String>], remaining: &[Vec<String>]) -> Vec<String> {
-    let keep: HashSet<String> = remaining
-        .iter()
-        .flatten()
-        .map(|f| f.to_ascii_lowercase())
-        .collect();
+    let key = super::platform_switch::key;
+    let keep: HashSet<String> = remaining.iter().flatten().map(|f| key(f)).collect();
     let mut out: Vec<String> = removed
         .iter()
         .flatten()
-        .filter(|f| !keep.contains(&f.to_ascii_lowercase()))
+        .filter(|f| !keep.contains(&key(f)))
         .cloned()
         .collect();
     out.sort();
@@ -227,28 +224,56 @@ pub(crate) fn files_to_delete(removed: &[Vec<String>], remaining: &[Vec<String>]
     out
 }
 
-/// Relative manifest path, safely under `root`.
+/// Relative manifest path, safely under `root`, by the download's rules.
 pub(crate) fn confined_path(root: &Path, rel: &str) -> Option<PathBuf> {
-    let rel = Path::new(rel);
-    let safe = rel
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
-    safe.then(|| root.join(rel))
+    use std::path::Component;
+    if rel.contains('\0') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for c in Path::new(rel).components() {
+        match c {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    // Colons mean streams on Windows.
+    let bad = out.as_os_str().is_empty() || (cfg!(windows) && out.to_string_lossy().contains(':'));
+    (!bad).then(|| root.join(out))
 }
 
-/// Delete files, then emptied folders.
+/// Whether the nearest existing ancestor of `path` resolves inside `root`,
+/// itself resolved.
+pub(crate) fn inside(root: &Path, path: &Path) -> bool {
+    path.ancestors()
+        .find(|p| std::fs::symlink_metadata(p).is_ok())
+        .and_then(|p| p.canonicalize().ok())
+        .is_some_and(|p| p.starts_with(root))
+}
+
+/// Delete files, then listed or emptied folders once empty, but none a link
+/// leads out of `root`.
 pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
     let mut removed = 0;
     let mut dirs = HashSet::new();
+    let Ok(real) = root.canonicalize() else {
+        return 0;
+    };
     for rel in files {
         let Some(path) = confined_path(root, rel) else {
             tracing::warn!("skipping unsafe depot path {rel:?}");
             continue;
         };
+        if path.parent().is_none_or(|parent| !inside(&real, parent)) {
+            tracing::warn!("skipping {rel:?}, which a link leads out of the install");
+            continue;
+        }
         // Links too, dangling or to folders.
-        let entry = std::fs::symlink_metadata(&path);
-        if entry.is_ok_and(|m| !m.is_dir()) && std::fs::remove_file(&path).is_ok() {
-            removed += 1;
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() => _ = dirs.insert(path.clone()),
+            Ok(_) if std::fs::remove_file(&path).is_ok() => removed += 1,
+            _ => {}
         }
         let mut parent = path.parent();
         while let Some(dir) = parent.filter(|d| d.starts_with(root) && *d != root) {
@@ -382,7 +407,7 @@ impl SteamClient {
             }
 
             let what = format!("The {language} version of {game_name}");
-            let lease = match stage.apply(&client, &what).await {
+            let lease = match stage.apply(&client, &what, &added).await {
                 Ok(lease) => lease,
                 Err(err) => {
                     emit_failed_err(&tx, "language switch", &err).await;

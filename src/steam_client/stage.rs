@@ -8,7 +8,7 @@ use super::steam_files::Lease;
 use super::*;
 use crate::core::acf;
 use crate::core::error::{ErrorKind, classify};
-use crate::library::depot_browser::{EntryKind, entry_kind};
+use crate::library::depot_browser::{EntryKind, entry_kind, sha1_file};
 
 /// A new build staged beside the live install. A running Steam keeps a whole old
 /// build until `commit` moves the changed files in, with Steam closed.
@@ -21,6 +21,9 @@ pub(crate) struct Stage {
     manifest_path: PathBuf,
     /// The appmanifest when staging began. Commit refuses once it changes.
     base: ManifestSnapshot,
+    /// The depots and manifests staged, in order. The stage is wiped once
+    /// they differ.
+    target: Vec<(u32, u64)>,
     /// Changed or new files, the only ones the download writes.
     pub(super) changed: Arc<HashSet<String>>,
     /// New-build symlinks.
@@ -64,7 +67,7 @@ impl ManifestSnapshot {
 impl Stage {
     /// Stage the change from the build `manifest_path` records at `root` to
     /// `selections`, with the `dropped` depots removed. Fails with `DiskFull`
-    /// before writing anything.
+    /// before writing anything, or when a `dropped` depot's listing can't be read.
     pub(crate) async fn prepare(
         client: &SteamClient,
         manifest_path: &Path,
@@ -90,13 +93,24 @@ impl Stage {
             .iter()
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
             .collect();
-        let files = client.switch_files(&old, &new, &kept, |_| {}).await;
+        let files = client.switch_files(&old, &new, &kept, |_| {}).await?;
+        if files.old_unread && !dropped.is_empty() {
+            bail!(
+                "could not read the file list of a depot being removed, so its files would \
+                 stay with no record of them; run the command again"
+            );
+        }
         skip_unreadable(selections, &files.unknown, appid)?;
+        let mut target: Vec<_> = selections
+            .iter()
+            .map(|s| (s.depot_id, s.manifest_id))
+            .collect();
+        target.sort_unstable();
         let dir = location(manifest_path, appid, root);
         let free = crate::core::fsutil::available_space(root);
         let (root, manifest_path) = (root.to_path_buf(), manifest_path.to_path_buf());
         tokio::task::spawn_blocking(move || {
-            Self::build(dir, root, manifest_path, base, &files, free)
+            Self::build(dir, root, manifest_path, base, target, &files, free)
         })
         .await?
         .map_err(|no_room| no_room.error("stage the download"))
@@ -109,9 +123,17 @@ impl Stage {
         root: PathBuf,
         manifest_path: PathBuf,
         base: ManifestSnapshot,
+        target: Vec<(u32, u64)>,
         files: &SwitchFiles,
         free: Option<u64>,
     ) -> Result<Self, NoRoom> {
+        // A stage left for another target may hold what this one must not reuse.
+        // The stamp sits beside the stage, where no game file can take its name.
+        let (stamp, wanted) = (dir.with_extension("target"), format!("{target:?}"));
+        if !std::fs::read_to_string(&stamp).is_ok_and(|stamped| stamped == wanted) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&stamp, wanted));
+        }
         let old = OldContent::index(&root, &files.old, &files.new);
         let (mut changed, mut links, mut dirs) = (HashSet::new(), Vec::new(), Vec::new());
         // Plan first, write later.
@@ -136,9 +158,17 @@ impl Stage {
                 continue;
             };
             let content = f.raw.sha_content.as_slice();
-            if old.at.get(&key(&f.raw.path)) == Some(&content)
-                && std::fs::metadata(&live).is_ok_and(|m| m.len() == f.raw.size)
-            {
+            let unchanged = std::fs::metadata(&live)
+                .is_ok_and(|m| m.len() == f.raw.size && !lacks_exec(f.raw.flags, &m))
+                && match old.at.get(&key(&f.raw.path)) {
+                    Some(&old) => old == content,
+                    // An old listing that wasn't read may have it: check the file itself.
+                    None => {
+                        files.old_unread
+                            && sha1_file(&live).is_ok_and(|sha| sha == hex::encode(content))
+                    }
+                };
+            if unchanged {
                 continue;
             }
             changed.insert(f.raw.path.clone());
@@ -184,6 +214,7 @@ impl Stage {
             root,
             manifest_path,
             base,
+            target,
             changed: Arc::new(changed),
             links,
             dirs,
@@ -191,17 +222,42 @@ impl Stage {
         })
     }
 
-    /// Close Steam and move the staged build in, returning the lease to record
-    /// it under. If Steam is open and may not be stopped, the refusal says
-    /// `what` waits in the stage for the next run.
-    pub(crate) async fn apply(&self, client: &SteamClient, what: &str) -> Result<Lease> {
+    /// Whether the install already holds the staged build, recorded as `buildid`,
+    /// so there is nothing to move in or record and Steam may stay open.
+    pub(crate) fn current(&self, buildid: Option<&str>) -> bool {
+        let raw = std::fs::read_to_string(&self.manifest_path).unwrap_or_default();
+        let mut recorded: Vec<_> = acf::installed_depots(&raw)
+            .into_iter()
+            .map(|(depot, manifest)| (depot as u32, manifest))
+            .collect();
+        recorded.sort_unstable();
+        let present = |rel: &String| {
+            super::language::confined_path(&self.root, rel)
+                .is_some_and(|path| std::fs::symlink_metadata(path).is_ok())
+        };
+        self.changed.is_empty()
+            && self.dirs.iter().chain(&self.links).all(present)
+            && recorded == self.target
+            && buildid.and_then(|b| b.parse().ok()) == Some(acf::parse_app_manifest(&raw).build_id)
+    }
+
+    /// Close Steam and move the staged build in once every staged depot is in
+    /// `downloaded`, returning the lease to record it under. If Steam is open
+    /// and may not be stopped, the refusal says `what` waits in the stage for
+    /// the next run.
+    pub(crate) async fn apply(
+        &self,
+        client: &SteamClient,
+        what: &str,
+        downloaded: &[(u32, u64, u64)],
+    ) -> Result<Lease> {
         let lease = if self.changed.is_empty() {
             client.lease_steam_files(&[&self.manifest_path]).await?
         } else {
             let download = format!("{what} is downloaded and staged");
             lease_to_apply(client, &self.manifest_path, &download).await?
         };
-        self.commit(&lease)?;
+        self.commit(&lease, downloaded)?;
         Ok(lease)
     }
 
@@ -213,10 +269,23 @@ impl Stage {
     }
 
     /// Move the staged build into the install. Refuses if Steam changed the
-    /// game since staging began, keeping the stage for the next run to reuse.
-    pub(super) fn commit(&self, _steam_closed: &Lease) -> Result<()> {
+    /// game since staging began, or the download skipped a staged depot,
+    /// keeping the stage for the next run to reuse.
+    pub(super) fn commit(
+        &self,
+        _steam_closed: &Lease,
+        downloaded: &[(u32, u64, u64)],
+    ) -> Result<()> {
         if ManifestSnapshot::read(&self.manifest_path) != self.base {
             bail!("Steam changed the game while Aurelia was downloading; run the command again");
+        }
+        // Its seeded files are unfinished.
+        if let Some((depot, _)) = self.target.iter().find(|&&(depot, manifest)| {
+            !downloaded
+                .iter()
+                .any(|&(d, m, _)| (d, m) == (depot, manifest))
+        }) {
+            bail!("the download skipped depot {depot}; run the command again");
         }
         // A partial stage would leave old files under the new build's record.
         if let Some(missing) = self.changed.iter().find(|rel| {
@@ -224,15 +293,35 @@ impl Stage {
         }) {
             bail!("the stage is missing {missing}; run the command again");
         }
+        // Like the download, refuse a path a link leads out of the install.
+        let root = self.root.canonicalize()?;
+        let mut paths = self
+            .dirs
+            .iter()
+            .chain(&self.links)
+            .chain(self.changed.iter());
+        if let Some(rel) = paths.find(|rel| {
+            super::language::confined_path(&self.root, rel).is_some_and(|to| {
+                to.parent()
+                    .is_some_and(|parent| !super::language::inside(&root, parent))
+            })
+        }) {
+            bail!("a link leads {rel} out of the install, so nothing was moved in");
+        }
+        // While the old folders and links still lead where the old build put them.
+        super::language::delete_files(&self.root, &self.removed);
         for dir in &self.dirs {
             if let Some(path) = super::language::confined_path(&self.root, dir) {
+                // An old file or link where the new build has a folder.
+                if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir()) {
+                    std::fs::remove_file(&path)
+                        .with_context(|| format!("failed removing {}", path.display()))?;
+                }
                 std::fs::create_dir_all(&path)
                     .with_context(|| format!("failed creating {}", path.display()))?;
             }
         }
         self.move_in(self.changed.iter())?;
-        // Before the links, which may replace old folders.
-        super::language::delete_files(&self.root, &self.removed);
         self.move_in(&self.links)
     }
 
@@ -253,6 +342,10 @@ impl Stage {
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("failed creating {}", parent.display()))?;
             }
+            // An old empty folder; one holding files fails the move.
+            if std::fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
+                let _ = std::fs::remove_dir(&to);
+            }
             std::fs::rename(&from, &to)
                 .with_context(|| format!("failed moving {} into place", to.display()))?;
         }
@@ -261,14 +354,40 @@ impl Stage {
 
     /// Remove the stage.
     pub(super) fn discard(self) {
-        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-            tracing::warn!("could not remove {}: {e}", self.dir.display());
-        }
-        // The shared folder, once empty.
-        if let Some(staging) = self.dir.parent().filter(|p| p.ends_with("aurelia-staging")) {
-            let _ = std::fs::remove_dir(staging);
-        }
+        remove_at(&self.dir);
     }
+}
+
+/// Remove the stage `appid` left beside its install in `steamapps`, if any.
+pub(super) fn remove(steamapps: &Path, appid: u32) {
+    remove_at(&steamapps.join("aurelia-staging").join(appid.to_string()));
+}
+
+fn remove_at(dir: &Path) {
+    if let Err(e) = std::fs::remove_dir_all(dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("could not remove {}: {e}", dir.display());
+    }
+    let _ = std::fs::remove_file(dir.with_extension("target"));
+    // The shared folder, once empty.
+    if let Some(staging) = dir.parent() {
+        let _ = std::fs::remove_dir(staging);
+    }
+}
+
+/// Whether `flags` make a file executable that `live` isn't. The download sets
+/// the mode only on a file it writes.
+#[cfg(unix)]
+fn lacks_exec(flags: u32, live: &std::fs::Metadata) -> bool {
+    use crate::library::depot_browser::FLAG_EXECUTABLE;
+    use std::os::unix::fs::PermissionsExt;
+    flags & FLAG_EXECUTABLE != 0 && live.permissions().mode() & 0o111 == 0
+}
+
+#[cfg(not(unix))]
+fn lacks_exec(_: u32, _: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Drop the `selections` whose manifests are `unreadable` and which the download
@@ -315,14 +434,14 @@ pub(crate) async fn lease_to_apply(
 /// Where `appid`'s change to the install at `root` stages:
 /// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores and which can't
 /// pass for a game's folder under `common`. Moving files in needs one volume,
-/// so an install not known to share its appmanifest's stages inside itself.
-fn location(manifest_path: &Path, appid: u32, root: &Path) -> PathBuf {
-    match manifest_path.parent() {
-        Some(steamapps) if same_volume(steamapps, root) => manifest_path
-            .with_file_name("aurelia-staging")
-            .join(appid.to_string()),
+/// so an install not known to share its appmanifest's stages in
+/// `<root>/.aurelia-staging/<appid>`, apart from its DLCs'.
+pub(super) fn location(manifest_path: &Path, appid: u32, root: &Path) -> PathBuf {
+    let staging = match manifest_path.parent() {
+        Some(steamapps) if same_volume(steamapps, root) => steamapps.join("aurelia-staging"),
         _ => root.join(".aurelia-staging"),
-    }
+    };
+    staging.join(appid.to_string())
 }
 
 /// Whether `a` and `b` are known to be on one volume.

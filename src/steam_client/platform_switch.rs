@@ -33,6 +33,8 @@ pub(super) struct SwitchFiles {
     pub(super) kept: Vec<ListedFile>,
     /// New or kept depots whose manifests couldn't be read, and why.
     pub(super) unknown: HashMap<u32, anyhow::Error>,
+    /// Whether an old depot's manifest couldn't be read.
+    pub(super) old_unread: bool,
 }
 
 impl SwitchFiles {
@@ -115,7 +117,7 @@ impl PlatformSwitch {
                 state.downloaded_bytes = estimate * count / depots;
             }
         };
-        let files = client.switch_files(&old, &new, &self.kept, listed).await;
+        let files = client.switch_files(&old, &new, &self.kept, listed).await?;
         let total: u64 = files
             .new
             .iter()
@@ -177,14 +179,17 @@ fn regular(f: &ListedFile) -> bool {
     entry_kind(f.raw.flags, &f.raw.link_target) == EntryKind::File
 }
 
+/// `path` as the download writes it, in any case.
 pub(super) fn key(path: &str) -> String {
-    path.to_ascii_lowercase()
+    super::language::confined_path(Path::new(""), path)
+        .map_or_else(|| path.into(), |p| p.to_string_lossy().into_owned())
+        .to_ascii_lowercase()
 }
 
 /// The old build's content on disk.
 #[derive(Default)]
 pub(super) struct OldContent<'a> {
-    /// Content hash at each old path.
+    /// Content hash at each old path, but one old depots list apart.
     pub(super) at: HashMap<String, &'a [u8]>,
     contents: HashSet<&'a [u8]>,
     /// An intact file with each content, at a path the new build doesn't rewrite.
@@ -198,9 +203,16 @@ impl<'a> OldContent<'a> {
     pub(super) fn index(root: &Path, old: &'a [ListedFile], new: &[ListedFile]) -> Self {
         let new_paths: HashSet<String> = new.iter().map(|f| key(&f.raw.path)).collect();
         let mut index = Self::default();
+        let mut clashing = HashSet::new();
         for f in old.iter().filter(|f| regular(f)) {
             let content = f.raw.sha_content.as_slice();
-            index.at.insert(key(&f.raw.path), content);
+            if index
+                .at
+                .insert(key(&f.raw.path), content)
+                .is_some_and(|other| other != content)
+            {
+                clashing.insert(key(&f.raw.path));
+            }
             index.contents.insert(content);
             let Some(path) = super::language::confined_path(root, &f.raw.path) else {
                 continue;
@@ -223,6 +235,8 @@ impl<'a> OldContent<'a> {
                     .or_insert_with(|| (Arc::clone(&path), *offset));
             }
         }
+        // Which depot's file is on disk isn't known.
+        index.at.retain(|path, _| !clashing.contains(path));
         index
     }
 }
@@ -455,14 +469,14 @@ fn read_chunk(
 
 impl SteamClient {
     /// Both builds' manifests, read in parallel. One that can't be read (an
-    /// unowned DLC depot) is left out.
+    /// unowned DLC depot) is left out, but a read that panicked fails them all.
     pub(super) async fn switch_files(
         &self,
         old: &[Depot],
         new: &[Depot],
         kept: &[Depot],
         listed: impl Fn(u64),
-    ) -> SwitchFiles {
+    ) -> Result<SwitchFiles> {
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
         let mut tasks = tokio::task::JoinSet::new();
         let jobs = [(0, old), (1, new), (2, kept)]
@@ -482,19 +496,23 @@ impl SteamClient {
         }
         let mut files = SwitchFiles::default();
         let mut done = 0;
-        while let Some(Ok((side, depot, listing))) = tasks.join_next().await {
+        while let Some(joined) = tasks.join_next().await {
+            let (side, depot, listing) = joined.context("failed reading the depot listings")?;
             done += 1;
             listed(done);
             match (side, listing) {
                 (0, Ok(list)) => files.old.extend(list),
                 (1, Ok(list)) => files.new.extend(list),
                 (_, Ok(list)) => files.kept.extend(list),
-                (0, Err(e)) => tracing::warn!("manifest of old depot {depot}: {e}"),
+                (0, Err(e)) => {
+                    tracing::warn!("manifest of old depot {depot}: {e}");
+                    files.old_unread = true;
+                }
                 (_, Err(e)) => {
                     files.unknown.insert(depot, e);
                 }
             }
         }
-        files
+        Ok(files)
     }
 }

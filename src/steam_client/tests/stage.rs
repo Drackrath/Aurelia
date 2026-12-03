@@ -1,7 +1,8 @@
 use super::super::*;
 use super::platform_switch::file;
+use crate::library::depot_browser::FLAG_DIRECTORY;
 use platform_switch::SwitchFiles;
-use stage::{ManifestSnapshot, Stage, skip_unreadable};
+use stage::{ManifestSnapshot, Stage, location, skip_unreadable};
 use steam_files::tests::hold::lease;
 
 /// An install of `same.bin`, `changed.bin` and `gone.bin` in `common/Game`, and
@@ -31,7 +32,7 @@ fn update() -> (tempfile::TempDir, SwitchFiles) {
     (steamapps, files)
 }
 
-fn acf(flags: u32, manifest: u64) -> String {
+pub(super) fn acf(flags: u32, manifest: u64) -> String {
     format!(
         "\"AppState\"\n{{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\"{flags}\"\n\
          \t\"InstalledDepots\"\n\t{{\n\t\t\"11\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest}\"\n\
@@ -49,6 +50,7 @@ fn downloaded(steamapps: &Path, files: &SwitchFiles, flags: u32) -> Stage {
         steamapps.join("common/Game"),
         manifest_path.clone(),
         ManifestSnapshot::read(&manifest_path),
+        Vec::new(),
         files,
         None,
     )
@@ -63,13 +65,26 @@ fn stage_takes_only_changed_files_seeded_from_the_install() {
     let (steamapps, files) = update();
     let root = steamapps.path().join("common/Game");
     let dir = steamapps.path().join("aurelia-staging/10");
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    let build = || {
+        let base = ManifestSnapshot::read(&manifest_path);
+        let (dir, root) = (dir.clone(), root.clone());
+        Stage::build(
+            dir,
+            root,
+            manifest_path.clone(),
+            base,
+            Vec::new(),
+            &files,
+            None,
+        )
+        .unwrap()
+    };
     // Downloaded by an earlier run.
-    std::fs::create_dir_all(&dir).unwrap();
+    build();
     std::fs::write(dir.join("fresh.bin"), b"ffff").unwrap();
 
-    let manifest_path = steamapps.path().join("appmanifest_10.acf");
-    let base = ManifestSnapshot::read(&manifest_path);
-    let stage = Stage::build(dir.clone(), root.clone(), manifest_path, base, &files, None).unwrap();
+    let stage = build();
 
     assert_eq!(
         *stage.changed,
@@ -93,24 +108,58 @@ fn stage_takes_only_changed_files_seeded_from_the_install() {
 }
 
 #[test]
-fn commit_moves_changed_files_in_and_deletes_old_ones() {
-    let (steamapps, files) = update();
-    let root = steamapps.path().join("common/Game");
+fn a_path_old_depots_list_apart_is_staged() {
+    let (steamapps, mut files) = update();
+    // Another depot's override, which may be the one on disk.
+    files.old.insert(0, file("same.bin", &[b"SSSS"]));
+
     let stage = downloaded(steamapps.path(), &files, 4);
 
-    stage.commit(&lease()).unwrap();
-    stage.discard();
+    assert!(stage.changed.contains("same.bin"));
+}
 
-    for (path, content) in [
-        ("same.bin", &b"ssss"[..]),
-        ("changed.bin", b"aaaacccc"),
-        ("maps/moved.bin", b"gggg"),
-        ("fresh.bin", b"ffff"),
-    ] {
-        assert_eq!(std::fs::read(root.join(path)).unwrap(), content, "{path}");
-    }
-    assert!(!root.join("gone.bin").exists());
-    assert!(!steamapps.path().join("aurelia-staging").exists());
+#[test]
+fn only_the_recorded_build_is_current() {
+    let steamapps = tempfile::tempdir().unwrap();
+    let root = steamapps.path().join("common/Game");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("same.bin"), b"ssss").unwrap();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    let recorded = acf(4, 100).replace(
+        "\t\"StateFlags\"",
+        "\t\"buildid\"\t\t\"7\"\n\t\"StateFlags\"",
+    );
+    std::fs::write(&manifest_path, recorded).unwrap();
+    let mut maps = file("maps", &[]);
+    maps.raw.flags = FLAG_DIRECTORY;
+    std::fs::create_dir(root.join("maps")).unwrap();
+    let build = |target, live: &[u8]| {
+        std::fs::write(root.join("same.bin"), live).unwrap();
+        let files = SwitchFiles {
+            old: vec![file("same.bin", &[b"ssss"])],
+            new: vec![file("same.bin", &[b"ssss"]), maps.clone()],
+            ..Default::default()
+        };
+        Stage::build(
+            steamapps.path().join("aurelia-staging/10"),
+            root.clone(),
+            manifest_path.clone(),
+            ManifestSnapshot::read(&manifest_path),
+            target,
+            &files,
+            None,
+        )
+        .unwrap()
+    };
+
+    assert!(build(vec![(11, 100)], b"ssss").current(Some("7")));
+    assert!(!build(vec![(11, 100)], b"ssss").current(Some("8")));
+    assert!(!build(vec![(11, 200)], b"ssss").current(Some("7")));
+    // A file to repair.
+    assert!(!build(vec![(11, 100)], b"s").current(Some("7")));
+    // A folder to restore.
+    std::fs::remove_dir(root.join("maps")).unwrap();
+    assert!(!build(vec![(11, 100)], b"ssss").current(Some("7")));
 }
 
 #[test]
@@ -125,7 +174,7 @@ fn commit_refuses_once_steam_changed_the_game() {
             _ => std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap(),
         }
 
-        let committed = stage.commit(&lease());
+        let committed = stage.commit(&lease(), &[]);
 
         assert!(committed.is_err(), "{change}");
         let root = steamapps.path().join("common/Game");
@@ -148,13 +197,36 @@ fn commit_goes_ahead_over_a_steam_update_paused_before_staging() {
     let manifest = steamapps.path().join("appmanifest_10.acf");
     std::fs::write(&manifest, acf(1542, 100)).unwrap();
 
-    stage.commit(&lease()).unwrap();
+    stage.commit(&lease(), &[]).unwrap();
 
     let root = steamapps.path().join("common/Game");
     assert_eq!(
         std::fs::read(root.join("changed.bin")).unwrap(),
         b"aaaacccc"
     );
+}
+
+#[test]
+fn stages_inside_an_install_are_kept_apart_per_app() {
+    let root = tempfile::tempdir().unwrap();
+    // A volume Aurelia can't tell, as on Windows.
+    let manifest_path = root.path().join("unknown/appmanifest_10.acf");
+    let dlc = location(&manifest_path, 11, root.path());
+    assert_ne!(location(&manifest_path, 10, root.path()), dlc);
+
+    let stage = Stage::build(
+        dlc.clone(),
+        root.path().to_path_buf(),
+        manifest_path.clone(),
+        ManifestSnapshot::read(&manifest_path),
+        Vec::new(),
+        &SwitchFiles::default(),
+        None,
+    )
+    .unwrap();
+    std::fs::create_dir_all(&dlc).unwrap();
+    stage.discard();
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
 #[test]
