@@ -421,14 +421,8 @@ impl SteamClient {
         };
 
         // A Steam started now would read a file Aurelia is still changing.
-        if steam_enabled
-            && super::steam_files::steam_files_leased()
-            && !SteamClient::steam_is_running()
-        {
-            bail!(
-                "Aurelia is changing Steam's library files, and starting Steam now would undo \
-                 that. Try again once it's done."
-            );
+        if steam_enabled {
+            tokio::task::spawn_blocking(super::steam_files::start_steam_for_play).await??;
         }
         // With Steam integration the game talks to the host Steam client; make sure
         // one is running (start it silently if not) so Steamworks/Family-Sharing can

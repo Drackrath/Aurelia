@@ -14,7 +14,8 @@ pub(crate) struct SteamFileAccess {
 
 #[derive(Default)]
 struct AccessReport {
-    stopped_steam: bool,
+    /// A lease of this client was the last to end and started Steam again.
+    restarted: bool,
     restart_error: Option<anyhow::Error>,
 }
 
@@ -37,12 +38,17 @@ static HOST_HOLD: Hold = Hold::new(&HOST_STEAM);
 struct HoldState {
     /// Live leases, including ones that didn't need Steam stopped.
     leases: usize,
+    /// Live leases on any file. One on none only keeps Steam closed for those inside it.
+    writers: usize,
     /// A lease stopped Steam and nothing has started it since.
     stopped: bool,
 }
 
 struct Hold {
     state: Mutex<HoldState>,
+    /// Held while Steam is checked and stopped or started, so two leases never both
+    /// stop it, and none is admitted while it starts.
+    control: Mutex<()>,
     /// Keeps two leases on one file from losing each other's edit.
     writes: Mutex<()>,
     steam: &'static SteamControl,
@@ -53,63 +59,127 @@ impl Hold {
         Self {
             state: Mutex::new(HoldState {
                 leases: 0,
+                writers: 0,
                 stopped: false,
             }),
+            control: Mutex::new(()),
             writes: Mutex::new(()),
             steam,
         }
     }
 
-    /// Blocks while Steam stops, which can take 30 s. The state lock stays held, so
-    /// no other lease sees Steam half stopped.
+    fn leased(&self) -> bool {
+        lock(&self.state).writers > 0
+    }
+
+    /// Blocks while Steam stops, which can take 30 s. Only `control` stays held, so
+    /// no other lease sees Steam half stopped, but none waits to end.
     fn lease(&'static self, files: Vec<PathBuf>, access: SteamFileAccess) -> Result<Lease> {
-        let mut state = lock(&self.state);
+        let control = lock(&self.control);
         let running = (self.steam.running)();
         // Steam can only hold a file that existed when it read it.
         let held = running && files.iter().any(|f| f.exists());
-        let stopped_steam = match (held, access.may_restart) {
-            (false, _) => false,
-            (true, false) => return Err(undone()),
-            (true, true) => {
-                tracing::warn!("Stopping Steam until Aurelia's change is done");
-                (self.steam.stop)()?;
-                state.stopped = true;
-                lock(&access.report).stopped_steam = true;
-                true
-            }
-        };
-        state.leases += 1;
-        Ok(Lease {
+        if held && !access.may_restart {
+            return Err(undone());
+        }
+        // Counted first, so a stop that gives up after Steam began closing still
+        // starts it again.
+        {
+            let mut state = lock(&self.state);
+            state.stopped |= held;
+            state.leases += 1;
+            state.writers += usize::from(!files.is_empty());
+        }
+        let lease = Lease {
             hold: self,
             access,
             files,
-            steam_down: !running || stopped_steam,
-            stopped_steam,
-        })
+            steam_down: !running || held,
+            stopped_steam: held,
+        };
+        if held {
+            tracing::warn!("Stopping Steam until Aurelia's change is done");
+            if let Err(err) = (self.steam.stop)() {
+                drop(control);
+                drop(lease);
+                return Err(err);
+            }
+        }
+        Ok(lease)
     }
 
-    fn release(&self, stopped_steam: bool, access: &SteamFileAccess) {
+    fn release(&self, lease: &Lease) {
         let mut state = lock(&self.state);
         state.leases -= 1;
+        state.writers -= usize::from(!lease.files.is_empty());
         if state.leases > 0 {
-            if stopped_steam {
+            if lease.stopped_steam {
                 tracing::warn!("Steam stays closed until Aurelia's other changes are done");
             }
             return;
         }
-        if let Err(err) = self.start_if_stopped(&mut state) {
-            lock(&access.report).restart_error = Some(err);
+        if !state.stopped {
+            return;
+        }
+        drop(state);
+        let _control = lock(&self.control);
+        // A lease admitted meanwhile keeps Steam closed.
+        if lock(&self.state).leases > 0 {
+            return;
+        }
+        let restarted = self.start_if_stopped();
+        let mut report = lock(&lease.access.report);
+        match restarted {
+            Ok(restarted) => report.restarted |= restarted,
+            Err(err) => report.restart_error = Some(err),
         }
     }
 
-    /// Runs under the state lock, so a lease admitted next sees Steam running.
-    fn start_if_stopped(&self, state: &mut HoldState) -> Result<()> {
-        if !std::mem::take(&mut state.stopped) {
-            return Ok(());
+    /// Call with `control` held, so a lease admitted next sees Steam starting.
+    fn start_if_stopped(&self) -> Result<bool> {
+        if !std::mem::take(&mut lock(&self.state).stopped) {
+            return Ok(false);
         }
         tracing::warn!("Starting Steam again");
-        (self.steam.start)()
-            .inspect_err(|err| tracing::error!("failed starting Steam again: {err:#}"))
+        self.start()
+            .inspect_err(|err| tracing::error!("failed starting Steam again: {err:#}"))?;
+        Ok(true)
+    }
+
+    /// Call with `control` held. Waits, up to 15 s, until Steam shows as running,
+    /// so a lease admitted next doesn't take a booting Steam for a closed one.
+    fn start(&self) -> Result<()> {
+        (self.steam.start)()?;
+        let up = crate::core::time::wait_until(
+            self.steam.running,
+            std::time::Duration::from_secs(15),
+            std::time::Duration::from_millis(250),
+        );
+        if !up {
+            tracing::warn!("Steam was started but doesn't show as running after 15s");
+        }
+        Ok(())
+    }
+
+    /// Start Steam for play unless a lease is changing a Steam file, which a Steam
+    /// started now would undo. Under `control`, so no lease is admitted between
+    /// the check and the start.
+    fn start_for_play(&self) -> Result<()> {
+        let _control = lock(&self.control);
+        if (self.steam.running)() {
+            return Ok(());
+        }
+        if self.leased() {
+            bail!(
+                "Aurelia is changing Steam's library files, and starting Steam now would undo \
+                 that. Try again once it's done."
+            );
+        }
+        tracing::info!("Steam client not running; starting it with -silent");
+        if let Err(e) = self.start() {
+            tracing::warn!("could not start Steam client: {e:#}");
+        }
+        Ok(())
     }
 }
 
@@ -191,7 +261,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.hold.release(self.stopped_steam, &self.access);
+        self.hold.release(self);
     }
 }
 
@@ -212,15 +282,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a Steam-file change is running.
-pub(crate) fn steam_files_leased() -> bool {
-    lock(&HOST_HOLD.state).leases > 0
+/// Start host Steam for play, unless a Steam-file change is running.
+pub(crate) fn start_steam_for_play() -> Result<()> {
+    HOST_HOLD.start_for_play()
 }
 
 /// Start Steam if a lease stopped it. For a process about to exit, whose spawned
 /// tasks die before their leases end.
 pub fn restart_stopped_steam() {
-    let _ = HOST_HOLD.start_if_stopped(&mut lock(&HOST_HOLD.state));
+    let _control = lock(&HOST_HOLD.control);
+    let _ = HOST_HOLD.start_if_stopped();
 }
 
 impl SteamClient {
@@ -232,13 +303,13 @@ impl SteamClient {
         self
     }
 
-    /// Whether this client's changes stopped Steam, or the error from starting it
-    /// again.
+    /// Whether this client's changes started Steam again, or the error from trying.
+    /// A change that ended while another kept Steam closed restarted nothing.
     pub fn steam_restarted(&self) -> Result<bool> {
         let mut report = lock(&self.steam_files.report);
         match report.restart_error.take() {
             Some(err) => Err(err),
-            None => Ok(report.stopped_steam),
+            None => Ok(report.restarted),
         }
     }
 
