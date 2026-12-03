@@ -111,23 +111,6 @@ fn count_links(dir: &Path) -> (usize, usize) {
     counts
 }
 
-/// False only when certainly different.
-fn maybe_same_volume(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (std::fs::metadata(a), std::fs::metadata(b)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev(),
-            _ => true,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (a, b);
-        true
-    }
-}
-
 /// Check a move; changes nothing.
 pub fn plan_move(
     req: &MoveRequest<'_>,
@@ -366,7 +349,7 @@ pub fn plan_move(
             .ancestors()
             .find(|p| p.exists())
             .unwrap_or(&step.dst);
-        if maybe_same_volume(&step.src, volume) {
+        if crate::core::fsutil::same_volume(&step.src, volume) != Some(false) {
             continue;
         }
         if let Some(free) = crate::core::fsutil::available_space(volume)

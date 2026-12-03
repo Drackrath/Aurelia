@@ -11,6 +11,19 @@ pub(super) enum PendingMapping {
     Remove { root: PathBuf, tool: String },
 }
 
+impl PendingMapping {
+    /// The file [`apply_mapping`] writes.
+    pub(super) fn config_vdf(&self) -> PathBuf {
+        let (Self::Add { root, .. } | Self::Remove { root, .. }) = self;
+        root.join("config").join("config.vdf")
+    }
+
+    /// Fail, saying what Steam would `swap`, if a lease on the change would.
+    fn check(&self, client: &SteamClient, swap: &str) -> Result<()> {
+        client.check_steam_files(&[&self.config_vdf()], swap)
+    }
+}
+
 /// What [`apply_mapping`] changed.
 #[derive(Default)]
 pub(super) struct AppliedMapping {
@@ -58,27 +71,27 @@ fn mapped_tool(root: &std::path::Path, app_id: u32) -> Option<String> {
         .map(|m| m.tool)
 }
 
-/// Plan mapping; Steam must be stopped.
-pub(super) fn plan_mapping(app_id: u32, restart_steam: bool) -> Result<Option<PendingMapping>> {
+/// Plan mapping. Refuses now, before any download, if Steam would undo it.
+pub(super) fn plan_mapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
     let Some(root) = steam_config_root() else {
         return Ok(None);
     };
     if mapped_tool(&root, app_id).is_some() {
         return Ok(None);
     }
-    if SteamClient::steam_is_running() && !restart_steam {
-        bail!(
-            "Steam is running and would swap app {app_id}'s Windows build for its Linux \
-             build. Close Steam first, or re-run with --restart-steam so Aurelia can set \
-             a Steam Play tool for it."
-        );
-    }
     let tool = mapping::suggest_tool(&mapping::installed_tools(&root));
-    Ok(Some(PendingMapping::Add { root, tool }))
+    let pending = PendingMapping::Add { root, tool };
+    pending.check(
+        client,
+        &format!(
+            "Steam is running and would swap app {app_id}'s Windows build for its Linux build"
+        ),
+    )?;
+    Ok(Some(pending))
 }
 
-/// Plan unmapping; Steam must be stopped.
-pub(super) fn plan_unmapping(app_id: u32, restart_steam: bool) -> Result<Option<PendingMapping>> {
+/// Plan unmapping. Refuses now, before any download, if Steam would undo it.
+pub(super) fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
     let Some(root) = steam_config_root() else {
         return Ok(None);
     };
@@ -88,14 +101,13 @@ pub(super) fn plan_unmapping(app_id: u32, restart_steam: bool) -> Result<Option<
     if !mapping::runs_windows_builds(&tool, &mapping::installed_tool_platforms(&root)) {
         return Ok(None);
     }
-    if SteamClient::steam_is_running() && !restart_steam {
-        bail!(
-            "Steam is running and would swap app {app_id}'s native build for its Windows \
-             build: Steam Play tool {tool} is forced for it. Close Steam first, or re-run \
-             with --restart-steam so Aurelia can remove it."
-        );
-    }
-    Ok(Some(PendingMapping::Remove { root, tool }))
+    let swap = format!(
+        "Steam is running and would swap app {app_id}'s native build for its Windows build, \
+         as Steam Play tool {tool} is forced for it"
+    );
+    let pending = PendingMapping::Remove { root, tool };
+    pending.check(client, &swap)?;
+    Ok(Some(pending))
 }
 
 /// Write the change; failures only warn.

@@ -69,12 +69,8 @@ impl SteamClient {
             bail!("appmanifest not found for app {appid}");
         }
 
-        let raw = std::fs::read_to_string(&manifest_path)
-            .with_context(|| format!("failed reading {}", manifest_path.display()))?;
-
-        let rewritten = acf::rewrite_branch(&raw, branch);
-        crate::core::atomic::write_atomic(&manifest_path, rewritten.as_bytes())?;
-
+        let lease = self.lease_steam_files(&[&manifest_path]).await?;
+        lease.edit(&manifest_path, |raw| Ok(acf::rewrite_branch(raw, branch)))?;
         Ok(())
     }
 
@@ -130,6 +126,7 @@ impl SteamClient {
             std::fs::remove_dir_all(&install_dir)
                 .with_context(|| format!("failed deleting {}", install_dir.display()))?;
         }
+        super::stage::remove(&steamapps, appid);
 
         if appmanifest.exists() {
             std::fs::remove_file(&appmanifest)
@@ -197,16 +194,16 @@ impl SteamClient {
     /// game at its new path instead of reporting it as missing. Returns a
     /// progress stream (`Moving` events).
     ///
-    /// Steam should not be running during the move — it overwrites these files on
-    /// exit. A failed move restores the original layout.
+    /// A failed move restores the original layout.
     pub async fn move_install(
         &self,
         plan: crate::library::relocate::plan::MovePlan,
     ) -> Result<Receiver<DownloadProgress>> {
         use crate::library::relocate;
 
-        let roots = crate::library::all_library_roots().await;
-        let libraryfolders = relocate::find_libraryfolders_vdf(&roots);
+        let (lease, libraryfolders) = self
+            .lease_with_libraryfolders(&[&plan.src_manifest, &plan.dest_manifest])
+            .await?;
 
         let (tx, rx) = tokio::sync::mpsc::channel(64);
 
@@ -222,40 +219,25 @@ impl SteamClient {
                     });
                 })?;
 
-                // libraryfolders.vdf apps index (best-effort; Steam reconciles from
-                // the appmanifests on next launch if this can't be edited cleanly).
-                if let Some(vdf_path) = &libraryfolders {
-                    match std::fs::read_to_string(vdf_path) {
-                        Ok(text) => {
-                            match relocate::update_libraryfolders_apps(
-                                &text,
-                                plan.appid,
-                                &plan.src_library,
-                                &plan.dest_library,
-                                plan.game_bytes,
-                            ) {
-                                Some(updated) => {
-                                    if let Err(e) = crate::core::atomic::write_atomic(
-                                        vdf_path,
-                                        updated.as_bytes(),
-                                    ) {
-                                        tracing::warn!(
-                                            "moved game but could not write libraryfolders.vdf: {e}"
-                                        );
-                                    }
-                                }
-                                None => tracing::warn!(
-                                    "could not locate library entries in libraryfolders.vdf; \
-                                     Steam will reconcile the index on next launch"
-                                ),
-                            }
-                        }
-                        Err(e) => tracing::warn!("could not read libraryfolders.vdf: {e}"),
-                    }
+                if let Some(vdf) = &libraryfolders {
+                    update_libraryfolders_for(
+                        &lease,
+                        vdf,
+                        &plan.src_library,
+                        &plan.dest_library,
+                        plan.appid,
+                        plan.game_bytes,
+                    );
                 }
 
                 Ok(())
             })();
+            lease.finish();
+            if result.is_ok()
+                && let Some(steamapps) = plan.src_manifest.parent()
+            {
+                super::stage::remove(steamapps, plan.appid);
+            }
 
             match result {
                 Ok(()) => {
@@ -330,29 +312,50 @@ impl SteamClient {
         })
     }
 
+    /// Lease `manifests` with the `libraryfolders.vdf` that indexes them, if found.
+    async fn lease_with_libraryfolders(
+        &self,
+        manifests: &[&Path],
+    ) -> Result<(super::steam_files::Lease, Option<PathBuf>)> {
+        let roots = crate::library::all_library_roots().await;
+        let libraryfolders = crate::library::relocate::find_libraryfolders_vdf(&roots);
+        let mut files = manifests.to_vec();
+        files.extend(libraryfolders.as_deref());
+        let lease = self.lease_steam_files(&files).await?;
+        Ok((lease, libraryfolders))
+    }
+
     /// Relink
     pub async fn relink_install(&self, plan: RelinkPlan) -> Result<PathBuf> {
-        // Move only the manifest (files are already in place).
-        std::fs::copy(&plan.src_manifest, &plan.dest_manifest)
-            .with_context(|| format!("failed writing {}", plan.dest_manifest.display()))?;
-        std::fs::remove_file(&plan.src_manifest)
-            .with_context(|| format!("failed removing {}", plan.src_manifest.display()))?;
+        let size = crate::core::fsutil::dir_size(&plan.dest_common);
+        let (lease, libraryfolders) = self
+            .lease_with_libraryfolders(&[&plan.src_manifest, &plan.dest_manifest])
+            .await?;
 
-        update_libraryfolders_for(
-            &plan.src_library,
-            &plan.dest_library,
-            plan.appid,
-            &plan.dest_common,
-        )
-        .await;
+        // Move only the manifest (files are already in place).
+        lease.move_file(&plan.src_manifest, &plan.dest_manifest)?;
+        if let Some(vdf) = &libraryfolders {
+            update_libraryfolders_for(
+                &lease,
+                vdf,
+                &plan.src_library,
+                &plan.dest_library,
+                plan.appid,
+                size,
+            );
+        }
+        lease.finish();
+        if let Some(steamapps) = plan.src_manifest.parent() {
+            super::stage::remove(steamapps, plan.appid);
+        }
         Ok(plan.dest_common)
     }
 
     /// Import an on-disk install that Steam doesn't know about: write an
     /// `appmanifest_<appid>.acf` for the existing files in `library` and register
     /// it in `libraryfolders.vdf`. Depot manifests and the build id come from PICS
-    /// so Steam sees the game as installed and up to date. Steam should not be
-    /// running. Returns the install directory.
+    /// so Steam sees the game as installed and up to date. Returns the install
+    /// directory.
     ///
     /// This half only checks.
     pub async fn plan_import(
@@ -459,24 +462,29 @@ impl SteamClient {
             common_dir,
             manifest,
         } = plan;
-        Self::write_appmanifest(
-            &manifest,
-            AppManifestSpec {
-                appid,
-                game_name: &name,
-                installdir: &installdir,
-                installed_depots,
-                buildid: buildid.as_deref(),
-                fully_installed: true,
-                pin_updates: false,
-                language: None,
-                platform_override: crate::steam_client::PlatformOverride::Keep,
-                owner: self.steam_id(),
-            },
-        )?;
+        let size = crate::core::fsutil::dir_size(&common_dir);
+        let (lease, libraryfolders) = self.lease_with_libraryfolders(&[&manifest]).await?;
+
+        let spec = AppManifestSpec {
+            appid,
+            game_name: &name,
+            installdir: &installdir,
+            installed_depots,
+            buildid: buildid.as_deref(),
+            fully_installed: true,
+            pin_updates: false,
+            language: None,
+            platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: self.steam_id(),
+        };
+        lease.rewrite(&manifest, |old| {
+            Ok(super::manifests::render_appmanifest(old, spec))
+        })?;
 
         // Register in libraryfolders.vdf (add to this library; nothing to remove).
-        update_libraryfolders_for(&library, &library, appid, &common_dir).await;
+        if let Some(vdf) = &libraryfolders {
+            update_libraryfolders_for(&lease, vdf, &library, &library, appid, size);
+        }
         Ok(common_dir)
     }
 }

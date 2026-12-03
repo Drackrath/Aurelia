@@ -224,6 +224,9 @@ pub(crate) enum Command {
         /// Update even if the game is pinned (see `aurelia pin`), overriding the lock.
         #[arg(short = 'f', long)]
         force: bool,
+        /// Stop Steam only to apply the downloaded update, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// Launch a game and wait for it to exit.
     Play {
@@ -366,8 +369,7 @@ pub(crate) enum Command {
         /// One or more DLC app ids; several share a single Steam restart.
         #[arg(required = true, value_name = "APP_ID")]
         app_ids: Vec<u32>,
-        /// Stop Steam while applying the change, then restart it, so the running
-        /// client picks it up. Steam reads DLC state only at startup.
+        /// Stop Steam while applying the change, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
@@ -462,12 +464,21 @@ pub(crate) enum Command {
     /// List available beta branches for a game.
     Branches { app_id: u32 },
     /// Switch a game to a different branch.
-    SetBranch { app_id: u32, branch: String },
+    SetBranch {
+        app_id: u32,
+        branch: String,
+        /// Stop Steam while switching, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
+    },
     /// Swap an installed game's language depots.
     SetLanguage {
         app_id: u32,
         /// Steam language name, e.g. `german`.
         language: String,
+        /// Stop Steam only to apply the downloaded language, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// List depots for a game.
     Depots(DepotsArgs),

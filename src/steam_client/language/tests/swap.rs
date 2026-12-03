@@ -227,6 +227,21 @@ fn delete_refuses_paths_outside_the_install() {
     assert!(dir.path().join("outside").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn delete_removes_links_dangling_or_to_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lib64")).unwrap();
+    std::os::unix::fs::symlink("lib64", root.join("lib")).unwrap();
+    std::os::unix::fs::symlink("gone.so", root.join("game.so")).unwrap();
+    let files = vec!["lib".to_string(), "game.so".to_string()];
+    assert_eq!(delete_files(root, &files), 2);
+    assert!(std::fs::symlink_metadata(root.join("lib")).is_err());
+    assert!(std::fs::symlink_metadata(root.join("game.so")).is_err());
+    assert!(root.join("lib64").is_dir());
+}
+
 #[test]
 fn manifest_swap_keeps_everything_else() {
     let raw = "\"AppState\"\n{\n\t\"appid\"\t\t\"1086940\"\n\t\"StateFlags\"\t\t\"4\"\n\

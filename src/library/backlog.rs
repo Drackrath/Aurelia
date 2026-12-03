@@ -66,6 +66,9 @@ pub struct BacklogEntry {
     pub is_dlc: bool,
     #[serde(default)]
     pub restart_steam: bool,
+    /// Explicit `--language`, which a fresh install records nowhere else.
+    #[serde(default)]
+    pub language: Option<String>,
     #[serde(default)]
     pub steam_deck: bool,
     #[serde(default)]

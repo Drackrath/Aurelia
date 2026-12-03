@@ -1158,6 +1158,8 @@ Options:
           Verify the install after downloading (integrity pass)
   -N, --no-pin
           Don't pin after downgrading (Aurelia's update commands may re-upgrade it)
+  -r, --restart-steam
+          Stop Steam only to apply the downloaded build, then restart it
   -j, --json
           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...
@@ -1204,7 +1206,7 @@ Arguments:
   <APP_ID>...  One or more DLC app ids; several share a single Steam restart
 
 Options:
-  -r, --restart-steam  Stop Steam while applying the change, then restart it, so the running client picks it up. Steam reads DLC state only at startup
+  -r, --restart-steam  Stop Steam while applying the change, then restart it
   -j, --json           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help           Print help
@@ -1355,7 +1357,7 @@ Arguments:
 
 Options:
   -p, --platform <PLATFORM>  Depot platform to install. Auto-detected if omitted [possible values: windows, linux]
-  -r, --restart-steam        Stop Steam around the install and restart it afterward: for a DLC so the running client picks it up, and for either build of a game that ships both Windows and Linux builds so Aurelia can set or remove its Steam Play tool. Without this a DLC install only warns, and those installs refuse while Steam is running
+  -r, --restart-steam        Stop Steam where the install needs it closed, then restart it. A DLC, a reinstall or an interrupted install downloads with Steam open and closes it only to apply
   -d, --dry-run              Don't install — just report the estimated download and on-disk size and the language choices (from PICS, no files fetched). Pair with `--json` for tooling
   -l, --library <LIBRARY>    Steam library folder (drive/location) to install into. A library root containing a `steamapps` directory, as listed by `aurelia libraries`. Defaults to the configured `steam_library_path`
       --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the manifest, Steam client or config language, falling back to English
@@ -1410,10 +1412,11 @@ Arguments:
   [APP_ID]  App id to resume
 
 Options:
-  -a, --all         Resume every backlog entry, one after another
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+  -a, --all            Resume every backlog entry, one after another
+  -r, --restart-steam  Stop Steam where a resumed install needs it closed, then restart it
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 
 ===== aurelia install stop =====
 Stop a running install by app id. It stays in the backlog as `aborted`
@@ -1889,6 +1892,9 @@ Arguments:
           - battleye: Proton BattlEye Runtime
 
 Options:
+  -r, --restart-steam
+          Stop Steam where finishing a cancelled install needs it closed, then restart it
+
   -j, --json
           Emit output (and errors) as JSON. Works with every command
 
@@ -1920,9 +1926,10 @@ Arguments:
   <VERSION>  Runtime name, e.g. `GE-Proton9-20` or `Proton 9.0`
 
 Options:
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+  -r, --restart-steam  Stop Steam only to apply a reinstall, then restart it
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 
 ===== aurelia proton list =====
 List installable runtimes (Valve + GE) and what's already installed
@@ -2106,9 +2113,10 @@ Arguments:
   <BRANCH>  
 
 Options:
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+  -r, --restart-steam  Stop Steam while switching, then restart it
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 
 ===== aurelia set-language =====
 Swap an installed game's language depots
@@ -2120,9 +2128,10 @@ Arguments:
   <LANGUAGE>  Steam language name, e.g. `german`
 
 Options:
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+  -r, --restart-steam  Stop Steam only to apply the downloaded language, then restart it
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 
 ===== aurelia shaders =====
 Pre-compile a game's Vulkan shaders from its Steam pipeline cache (`steamapps/shadercache/<appid>`), as Steam's "Processing Vulkan shaders" does. `play` does this automatically unless `config shader-precache off`
@@ -2389,10 +2398,11 @@ Arguments:
   [APP_ID]  Game to update. Omit to list every installed game that needs an update
 
 Options:
-  -f, --force       Update even if the game is pinned (see `aurelia pin`), overriding the lock
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+  -f, --force          Update even if the game is pinned (see `aurelia pin`), overriding the lock
+  -r, --restart-steam  Stop Steam only to apply the downloaded update, then restart it
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 
 ===== aurelia user =====
 Profile by SteamID64, /profiles/ URL, friend name, `me`

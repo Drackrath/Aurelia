@@ -35,6 +35,8 @@ pub enum ErrorKind {
     SteamConfigMismatch,
     /// Requested platform build missing.
     BuildNotInstalled,
+    /// A running Steam holds a file the command would change.
+    SteamRunning,
     Unknown,
 }
 
@@ -58,6 +60,7 @@ impl ErrorKind {
         Self::Offline,
         Self::SteamConfigMismatch,
         Self::BuildNotInstalled,
+        Self::SteamRunning,
         Self::Unknown,
     ];
 
@@ -82,6 +85,7 @@ impl ErrorKind {
             Self::BuildNotInstalled => Some(
                 "install that platform's build with `aurelia install <app> --platform <platform>`",
             ),
+            Self::SteamRunning => Some("close Steam, or re-run with --restart-steam (-r)"),
             _ => None,
         }
     }
@@ -100,6 +104,7 @@ impl ErrorKind {
             Self::Offline => 86,
             Self::SteamConfigMismatch => 87,
             Self::BuildNotInstalled => 88,
+            Self::SteamRunning => 89,
             _ => 1,
         }
     }

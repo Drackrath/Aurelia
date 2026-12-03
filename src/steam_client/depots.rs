@@ -5,8 +5,8 @@ use steam_vdf_parser::{Obj, Value, Vdf};
 
 #[derive(Debug)]
 pub(crate) struct DepotKeyError {
-    depot_id: u32,
-    eresult: i32,
+    pub(super) depot_id: u32,
+    pub(super) eresult: i32,
 }
 
 impl std::fmt::Display for DepotKeyError {
@@ -23,13 +23,13 @@ impl std::error::Error for DepotKeyError {}
 
 /// Does a key failure skip it?
 ///
-/// Access denied skips any automatic depot.
+/// Access denied skips any depot the user didn't pin.
 /// Optional depots skip on any refusal.
-pub(crate) fn skip_key_failure(error: &anyhow::Error, is_override: bool, required: bool) -> bool {
-    !is_override
+pub(crate) fn skip_key_failure(error: &anyhow::Error, selection: &ManifestSelection) -> bool {
+    !selection.pinned
         && error
             .downcast_ref::<DepotKeyError>()
-            .is_some_and(|e| e.eresult == 15 || !required)
+            .is_some_and(|e| e.eresult == 15 || !selection.required)
 }
 
 /// `total` without the estimated size of each skipped depot.
@@ -127,6 +127,7 @@ impl ResolvedDepots {
                     .rows
                     .get(&depot_id.to_string())
                     .is_none_or(|row| required_depot(row, self.app_id)),
+                pinned: false,
             })
             .collect();
         // Appinfo order: a later depot's files override an earlier one's.

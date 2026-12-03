@@ -48,12 +48,12 @@ pub(crate) struct DepotLoopOpts {
     pub verify_mode: bool,
     /// Whole-app total; `0` accumulates per-depot.
     pub grand_total_bytes: u64,
-    /// Depot-pinned manifests; failures become hard errors.
-    pub manifest_overrides: Option<std::collections::HashMap<u32, u64>>,
     /// Each depot's share of `grand_total_bytes`, dropped when its key is denied.
     pub depot_sizes: std::collections::HashMap<u32, u64>,
     /// Files already in place, not read back.
     pub trusted_files: Arc<HashSet<String>>,
+    /// The only files to write, when set.
+    pub only_files: Option<Arc<HashSet<String>>>,
 }
 
 /// Depot fetch loop; `None` reports failure.
@@ -109,12 +109,7 @@ pub(crate) async fn run_depot_loop(
     let mut successful_depots = Vec::new();
     let required_selected = selections.iter().any(|selection| selection.required);
     let mut required_successful = 0;
-    let is_override = |selection: &ManifestSelection| {
-        opts.manifest_overrides
-            .as_ref()
-            .is_some_and(|m| m.contains_key(&selection.depot_id))
-    };
-    for selection in selections.iter().filter(|selection| is_override(selection)) {
+    for selection in selections.iter().filter(|selection| selection.pinned) {
         // A downgrade names this depot's manifest explicitly, so a request
         // code that comes back 401/empty (typical for very old manifests) is a
         // hard, clearly-reported failure rather than a silent skip.
@@ -162,7 +157,7 @@ pub(crate) async fn run_depot_loop(
         let key = match key.unwrap_or_else(|| Err(anyhow!("no depot key response"))) {
             Ok(k) => k,
             Err(e) => {
-                if depots::skip_key_failure(&e, is_override(&selection), selection.required) {
+                if depots::skip_key_failure(&e, &selection) {
                     tracing::warn!("Skipping depot {}: {e:#}", selection.depot_id);
                     skipped.push(selection.depot_id);
                     continue;
@@ -220,6 +215,7 @@ pub(crate) async fn run_depot_loop(
                     grand_total_bytes: opts.grand_total_bytes,
                     verify_mode: opts.verify_mode,
                     trusted_files: opts.trusted_files.clone(),
+                    only_files: opts.only_files.clone(),
                 },
                 dest,
                 shared_state.clone(),

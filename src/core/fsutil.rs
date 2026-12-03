@@ -6,6 +6,21 @@ use anyhow::Result;
 
 use walkdir::WalkDir;
 
+/// Whether `a` and `b` are on one volume, if that can be told. Windows can't
+/// tell a junctioned folder's volume this way.
+pub fn same_volume(a: &Path, b: &Path) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(std::fs::metadata(a).ok()?.dev() == std::fs::metadata(b).ok()?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        None
+    }
+}
+
 /// Free bytes on `path`'s filesystem.
 pub fn available_space(path: &Path) -> Option<u64> {
     let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;

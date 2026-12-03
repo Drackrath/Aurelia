@@ -155,14 +155,8 @@ fn reinstalled_dlc_depot_gets_its_new_manifest() {
     let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1000\"\n\t\"buildid\"\t\t\"1002\"\n\
         \t\"InstalledDepots\"\n\t{\n\t\t\"1001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"123\"\n\
         \t\t\t\"size\"\t\t\"456\"\n\t\t\t\"dlcappid\"\t\t\"2001\"\n\t\t}\n\t}\n}\n";
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("appmanifest_1000.acf");
-    std::fs::write(&path, manifest).unwrap();
-
-    SteamClient::enable_dlc_in_appmanifest(&path, 2001, &[(1001, 999, 77), (1002, 555, 5)])
-        .unwrap();
-
-    let raw = std::fs::read_to_string(&path).unwrap();
+    let raw =
+        manifests::enable_dlc_text(manifest, 2001, &[(1001, 999, 77), (1002, 555, 5)]).unwrap();
     let depots = crate::core::acf::installed_depots(&raw);
     assert_eq!(depots.get(&1001), Some(&999));
     // Matched only a buildid before.
@@ -180,14 +174,8 @@ fn base_install_tags_dlc_depots() {
         \t\t\"1001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"11\"\n\t\t\t\"size\"\t\t\"10\"\n\t\t}\n\
         \t\t\"2001\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"21\"\n\t\t\t\"size\"\t\t\"20\"\n\t\t}\n\
         \t}\n}\n";
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("appmanifest_1000.acf");
-    std::fs::write(&path, manifest).unwrap();
-
     let depots = [(1001, 11, 10), (2001, 21, 20)];
-    manifests::tag_dlc_depots(&path, &depots, &HashMap::from([(2001, 2000)])).unwrap();
-
-    let raw = std::fs::read_to_string(&path).unwrap();
+    let raw = manifests::tag_dlc_depots(manifest, &depots, &HashMap::from([(2001, 2000)]));
     assert_eq!(
         manifests::installed_dlc_depots(&raw),
         HashMap::from([(2001, 2000)])

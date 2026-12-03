@@ -9,6 +9,7 @@ use crate::app::cli::{PlatformArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::load_user_configs;
+use aurelia::core::error::{ErrorKind, TypedError, classify};
 use aurelia::core::models::{DepotPlatform, DownloadState, LibraryGame};
 use aurelia::steam_client::SteamClient;
 use std::path::PathBuf;
@@ -460,7 +461,9 @@ async fn ensure_pinned_build(
         language: None,
         steam_deck: false,
     };
-    let installed = crate::app::commands::install::install_with(client, request, json).await;
+    let mut installer = client.clone().with_steam_restart(true);
+    let installed =
+        crate::app::commands::install::install_with(&mut installer, request, json).await;
     announce(if installed.is_ok() {
         "finished"
     } else {
@@ -736,32 +739,40 @@ pub(crate) async fn cmd_play(
             tracing::warn!("pre-launch update check failed ({e:#}); launching current version");
         }
         if game.update_available {
-            if !json {
-                let kind = if update_required {
-                    "Required update"
-                } else {
-                    "Update available"
-                };
-                cli_println!("{kind} for {} — installing ...", game.name);
-            }
-            let state = Arc::new(RwLock::new(DownloadState::default()));
-            // Registered like `aurelia update`: stoppable via `install stop`
-            let update_result = match InstallGuard::register(app_id, Arc::clone(&state)) {
-                Ok(_guard) => match client.update_game(app_id, state).await {
-                    Ok(rx) => drive_progress(rx, json).await,
-                    Err(e) => Err(e),
-                },
-                Err(e) => Err(e),
-            };
-            if let Err(e) = update_result {
-                if update_required {
-                    bail!(
-                        "required update for Family-Shared game {} failed ({e:#}); \
-                         it can't launch until updated",
+            match update_before_launch(&client, &game, update_required, json).await {
+                PreLaunch::Updated => {}
+                PreLaunch::SteamOpen if update_required => {
+                    return Err(TypedError::new(
+                        ErrorKind::SteamRunning,
+                        format!(
+                            "required update for Family-Shared game {} can't install while \
+                             Steam is running; close Steam or run `aurelia update {app_id} -r` \
+                             first",
+                            game.name
+                        ),
+                    )
+                    .into());
+                }
+                PreLaunch::SteamOpen => {
+                    let warning = format!(
+                        "Skipping the update for {} because Steam is running. Close Steam or \
+                         run `aurelia update {app_id} -r` to install it.",
                         game.name
                     );
+                    if json {
+                        tracing::warn!(appid = app_id, "{warning}");
+                    } else {
+                        cli_println!("⚠ {warning}");
+                    }
                 }
-                tracing::warn!("pre-launch update failed ({e:#}); launching current version");
+                PreLaunch::Failed(e) if update_required => bail!(
+                    "required update for Family-Shared game {} failed ({e:#}); it can't \
+                     launch until updated",
+                    game.name
+                ),
+                PreLaunch::Failed(e) => {
+                    tracing::warn!("pre-launch update failed ({e:#}); launching current version")
+                }
             }
         }
     }
@@ -887,6 +898,47 @@ pub(crate) async fn cmd_play(
         cli_println!("Finished playing {}.", game.name);
     }
     Ok(())
+}
+
+/// How `play`'s update went.
+enum PreLaunch {
+    Updated,
+    /// Skipped or refused, as Steam is running.
+    SteamOpen,
+    Failed(anyhow::Error),
+}
+
+/// Install the update `play` found, announcing it only once it has started.
+async fn update_before_launch(
+    client: &SteamClient,
+    game: &LibraryGame,
+    required: bool,
+    json: bool,
+) -> PreLaunch {
+    // The update would apply only once Steam closes, after the whole download.
+    if SteamClient::steam_is_running() {
+        return PreLaunch::SteamOpen;
+    }
+    let updated = async {
+        let state = Arc::new(RwLock::new(DownloadState::default()));
+        // Registered like `aurelia update`: stoppable via `install stop`
+        let _guard = InstallGuard::register(game.app_id, Arc::clone(&state))?;
+        let rx = client.update_game(game.app_id, state).await?;
+        if !json {
+            let kind = if required {
+                "Required update"
+            } else {
+                "Update available"
+            };
+            cli_println!("{kind} for {} — installing ...", game.name);
+        }
+        drive_progress(rx, json).await
+    };
+    match updated.await {
+        Ok(()) => PreLaunch::Updated,
+        Err(e) if classify(&e).kind == ErrorKind::SteamRunning => PreLaunch::SteamOpen,
+        Err(e) => PreLaunch::Failed(e),
+    }
 }
 
 /// `aurelia running`: list the games Aurelia currently has running (stale records

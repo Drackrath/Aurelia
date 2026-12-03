@@ -8,7 +8,7 @@ fn sha(data: &[u8]) -> Vec<u8> {
     sha1::Sha1::digest(data).to_vec()
 }
 
-fn file(path: &str, chunks: &[&[u8]]) -> ListedFile {
+pub(super) fn file(path: &str, chunks: &[&[u8]]) -> ListedFile {
     let content: Vec<u8> = chunks.concat();
     let mut offset = 0;
     let chunks = chunks

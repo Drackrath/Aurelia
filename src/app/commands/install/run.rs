@@ -86,11 +86,19 @@ pub(crate) struct InstallRequest {
     pub(crate) steam_deck: bool,
 }
 
+/// `app_id`'s appmanifest in `library`.
+fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
+    library
+        .as_ref()
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"))
+}
+
 /// Install, keeping the backlog in step.
 /// Bytes already installed for `app_id` in `library`.
 fn installed_size(library: &str, app_id: u32) -> u64 {
     let steamapps = std::path::Path::new(library).join("steamapps");
-    std::fs::read_to_string(steamapps.join(format!("appmanifest_{app_id}.acf")))
+    std::fs::read_to_string(appmanifest(library, app_id))
         .ok()
         .and_then(|raw| aurelia::core::acf::parse_app_manifest(&raw).install_dir)
         .map_or(0, |dir| {
@@ -99,7 +107,9 @@ fn installed_size(library: &str, app_id: u32) -> u64 {
 }
 
 pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<()> {
-    let mut client = authed_client().await?;
+    let mut client = authed_client()
+        .await?
+        .with_steam_restart(request.restart_steam);
     let result = install_with(&mut client, request, json).await?;
     if json {
         print_result_line(result);
@@ -124,7 +134,6 @@ pub(crate) async fn install_with(
         steam_deck,
     } = request;
 
-    // Note whether this is a DLC so we can refresh Steam's view afterward.
     let dlc_parent = client.resolve_dlc_parent(app_id).await;
     let is_dlc = dlc_parent.is_some();
 
@@ -157,12 +166,12 @@ pub(crate) async fn install_with(
         if windows_build::steam_prefers_linux(host, platform, available, is_dlc) {
             (
                 PlatformOverride::WindowsOnLinux,
-                windows_build::plan_mapping(app_id, restart_steam)?,
+                windows_build::plan_mapping(client, app_id)?,
             )
         } else if windows_build::native_with_windows_twin(host, platform, available, is_dlc) {
             (
                 PlatformOverride::Clear,
-                windows_build::plan_unmapping(app_id, restart_steam)?,
+                windows_build::plan_unmapping(client, app_id)?,
             )
         } else {
             (PlatformOverride::Keep, None)
@@ -231,6 +240,10 @@ pub(crate) async fn install_with(
         },
         None => (Some(std::path::PathBuf::from(&library_root)), false),
     };
+    // The appmanifest the install records into, a DLC's being its base game's.
+    let manifest = space_root
+        .as_ref()
+        .map(|root| appmanifest(root, dlc_parent.unwrap_or(app_id)));
     // An installed DLC's files already count.
     if let Some(space_root) = space_root.filter(|_| !dlc_installed) {
         let est = client
@@ -267,14 +280,31 @@ pub(crate) async fn install_with(
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
-    // Stop late; nothing below `?`-returns.
-    let manage_steam =
-        steam_guard_stop_optional(restart_steam && (is_dlc || pending_mapping.is_some()), json)?;
-    let applied = pending_mapping
+    // Unless allowed to stop Steam, an unattended resume with Steam open would
+    // re-check every downloaded file only to be refused, so it waits.
+    if auto_attempts > 0
+        && let Some(manifest) = &manifest
+    {
+        client.check_steam_files(&[manifest], "Steam is running and would undo this install")?;
+    }
+
+    // Over an installed build, a Steam running from the mapping to the end would
+    // switch builds. A fresh install gives it nothing to switch, so it maps last.
+    let fresh = !is_dlc && manifest.as_ref().is_some_and(|m| !m.exists());
+    let (early_mapping, late_mapping) = match pending_mapping {
+        Some(pending) if fresh => (None, Some(pending)),
+        pending => (pending, None),
+    };
+    let mapping_lease = match &early_mapping {
+        Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
+        None => None,
+    };
+    let mut applied = early_mapping
         .as_ref()
         .map(|p| windows_build::apply_mapping(p, app_id, json))
         .unwrap_or_default();
 
+    let prior = backlog::get(app_id);
     // Recorded first, so a crash stays resumable.
     let started = aurelia::core::time::now_unix();
     let mut record = backlog::BacklogEntry {
@@ -286,6 +316,7 @@ pub(crate) async fn install_with(
         install_dir: None,
         is_dlc,
         restart_steam,
+        language: language.clone(),
         steam_deck,
         downloaded_bytes: on_disk,
         total_bytes: 0,
@@ -297,7 +328,7 @@ pub(crate) async fn install_with(
     };
     note_backlog(backlog::upsert(record.clone()));
 
-    let outcome = match client
+    let mut outcome = match client
         .install_game(
             app_id,
             platform,
@@ -335,36 +366,57 @@ pub(crate) async fn install_with(
         }
         Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
     };
-    // Always restore a Steam client that we stopped, including when the download
-    // failed or was cancelled. Otherwise a failed DLC install can leave Steam
-    // stopped and hide the original install error behind cleanup failure.
-    let settled = finish_backlog(app_id, record, &state, outcome);
-    settle_with_restart(settled, || steam_guard_restart(manage_steam, json))?;
-    let steam_restarted = manage_steam;
-
-    // A newly installed DLC is invisible to an already-running Steam client until it
-    // re-reads the appmanifest (which it does at startup).
-    let steam_restart_required = is_dlc && !manage_steam && SteamClient::steam_is_running();
-    if steam_restart_required && !json {
-        cli_eprintln!();
-        cli_eprintln!(
-            "Note: the DLC content is installed, but a running Steam client reads DLC state"
-        );
-        cli_eprintln!(
-            "      only at startup. Restart Steam (or re-run with --restart-steam) for it to"
-        );
-        cli_eprintln!("      be recognized in-game.");
+    // A refusal changed no Steam file, so the backlog goes back as it was. A new
+    // install refused only once downloaded keeps its entry, so a resume finds it.
+    if let Err(e) = &outcome
+        && classify(e).kind == ErrorKind::SteamRunning
+        && let Ok(prior) = prior
+    {
+        let (downloaded, total) = state
+            .read()
+            .map(|s| (s.downloaded_bytes, s.total_bytes))
+            .unwrap_or_default();
+        match prior {
+            None if downloaded > 0 => {
+                record.downloaded_bytes = record.downloaded_bytes.max(downloaded);
+                record.total_bytes = total;
+                record.reason = Some(format!("{e:#}"));
+                note_backlog(backlog::upsert(record));
+            }
+            prior => restore_backlog(app_id, prior),
+        }
+        return outcome.map(|()| serde_json::Value::Null);
     }
+    if outcome.is_ok()
+        && let Some(pending) = &late_mapping
+    {
+        // Refused, the install stays in the backlog, and its resume maps first.
+        match client.lease_steam_files(&[&pending.config_vdf()]).await {
+            Ok(_steam_closed) => applied = windows_build::apply_mapping(pending, app_id, json),
+            Err(err) => outcome = Err(err),
+        }
+    }
+    finish_backlog(app_id, record, &state, outcome)?;
+    drop(mapping_lease);
+    let steam_restarted = client.steam_restarted()?;
 
     Ok(serde_json::json!({
         "app_id": app_id,
         "status": "installed",
         "dlc": is_dlc,
-        "steam_restart_required": steam_restart_required,
+        "steam_restart_required": false,
         "steam_restarted": steam_restarted,
         "compat_tool": applied.added,
         "compat_tool_removed": applied.removed,
     }))
+}
+
+/// Put back the backlog entry an install replaced before Steam refused it.
+fn restore_backlog(app_id: u32, prior: Option<backlog::BacklogEntry>) {
+    note_backlog(match prior {
+        Some(entry) => backlog::upsert(entry),
+        None => backlog::remove(app_id).map(drop),
+    });
 }
 
 /// Log, never fail on, backlog writes.
@@ -380,6 +432,13 @@ pub(super) fn stop_requested(state: &Arc<RwLock<DownloadState>>) -> bool {
         .read()
         .map(|s| s.abort_signal.load(Ordering::SeqCst))
         .unwrap_or(false)
+}
+
+/// `kind` as the backlog records it.
+fn error_type(kind: ErrorKind) -> Option<String> {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
 }
 
 /// Settle the backlog entry from `outcome`.
@@ -422,9 +481,7 @@ pub(super) fn finish_backlog(
     } else {
         record.state = backlog::BacklogState::Interrupted;
         record.reason = Some(format!("{err:#}"));
-        record.error_type = serde_json::to_value(kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string));
+        record.error_type = error_type(kind);
         err
     };
     note_backlog(backlog::upsert(record));
@@ -495,7 +552,12 @@ pub(crate) fn dry_run_json(
 }
 
 /// `aurelia install resume <app_id>|--all`.
-pub(crate) async fn cmd_install_resume(app_id: Option<u32>, all: bool, json: bool) -> Result<()> {
+pub(crate) async fn cmd_install_resume(
+    app_id: Option<u32>,
+    all: bool,
+    restart_steam: bool,
+    json: bool,
+) -> Result<()> {
     let entries = backlog::load()?;
     let ids: Vec<u32> = if all {
         entries.iter().map(|e| e.app_id).collect()
@@ -516,13 +578,18 @@ pub(crate) async fn cmd_install_resume(app_id: Option<u32>, all: bool, json: boo
         }
         return Ok(());
     }
-    resume_entries(&ids, false, json).await
+    resume_entries(&ids, false, restart_steam, json).await
 }
 
 /// Resume `ids` one after another.
 ///
 /// `auto` counts attempts; manual resets them.
-pub(crate) async fn resume_entries(ids: &[u32], auto: bool, json: bool) -> Result<()> {
+pub(crate) async fn resume_entries(
+    ids: &[u32],
+    auto: bool,
+    restart_steam: bool,
+    json: bool,
+) -> Result<()> {
     let mut failures: Vec<(u32, anyhow::Error)> = Vec::new();
     for &app_id in ids {
         let Some(entry) = backlog::get(app_id)? else {
@@ -560,15 +627,32 @@ pub(crate) async fn resume_entries(ids: &[u32], auto: bool, json: bool) -> Resul
             platform: Some(
                 DepotPlatform::from_name(&entry.platform).unwrap_or(DepotPlatform::Windows),
             ),
-            restart_steam: entry.restart_steam,
+            restart_steam: restart_steam || entry.restart_steam,
             library: Some(entry.library.clone()),
             on_disk: entry.downloaded_bytes,
             auto_attempts,
-            // Manifest keeps the earlier choice.
-            language: None,
+            // Else the appmanifest keeps the earlier choice.
+            language: entry.language.clone(),
             steam_deck: entry.steam_deck,
         };
-        if let Err(e) = run_install(request, json).await {
+        let result = run_install(request, json).await;
+        if auto
+            && let Err(e) = &result
+            && classify(e).kind == ErrorKind::SteamRunning
+        {
+            // Its output reaches no one, so `install list` shows why.
+            let reason = format!("{e:#} To resume it, run `aurelia install resume {app_id}`.");
+            tracing::warn!("App {app_id} was not resumed: {reason}");
+            // Steam refused it before it changed anything, so it doesn't count.
+            note_backlog(backlog::update(|entries| {
+                if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
+                    entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
+                    entry.reason = Some(reason);
+                    entry.error_type = error_type(ErrorKind::SteamRunning);
+                }
+            }));
+        }
+        if let Err(e) = result {
             if ids.len() == 1 {
                 return Err(e);
             }

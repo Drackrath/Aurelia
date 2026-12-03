@@ -65,6 +65,7 @@ impl SteamClient {
             pending_confirmations: Vec::new(),
             confirmation_hook: None,
             restore_error: None,
+            steam_files: Default::default(),
         })
     }
 
@@ -83,6 +84,7 @@ impl SteamClient {
             pending_confirmations: Vec::new(),
             confirmation_hook: None,
             restore_error: None,
+            steam_files: Default::default(),
         }
     }
 

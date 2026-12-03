@@ -103,7 +103,7 @@ pub fn steam_client_installed(
 /// Whether the host's Steam client is currently running. Checks `~/.steam/steam.pid`
 /// first (the client writes its PID there), then falls back to scanning `/proc` for
 /// the `steam` or `steamwebhelper` processes. Detection must be reliable: a
-/// false negative would make [`ensure_steam_running`] run `steam` again, which only
+/// false negative would make `play` run `steam` again, which only
 /// brings the already-open client to the foreground (the opposite of `-silent`).
 #[cfg(target_os = "linux")]
 pub fn is_steam_running() -> bool {
@@ -196,23 +196,6 @@ fn steam_running_among<N: AsRef<std::ffi::OsStr>>(
 #[cfg(target_os = "windows")]
 pub fn is_steam_running() -> bool {
     false
-}
-
-/// Start the host's Steam client minimised to the tray (`steam -silent`) if it
-/// isn't already running, so Steamworks/Family-Sharing has a client to talk to.
-/// Fully detached (its own session, no stdio) so it outlives this launch and never
-/// blocks it. Best-effort: a failure to start is logged, not fatal.
-#[cfg(target_os = "linux")]
-pub fn ensure_steam_running() {
-    if is_steam_running() {
-        tracing::info!("Steam client already running; not starting it");
-        return;
-    }
-    tracing::info!("Steam client not running; starting `steam -silent` (tray)");
-    match start_steam_detached(&["-silent"]) {
-        Ok(()) => tracing::info!("Launched Steam client (-silent)"),
-        Err(e) => tracing::warn!("could not start Steam client: {e:#}"),
-    }
 }
 
 /// Flatpak app id of Valve's Steam.

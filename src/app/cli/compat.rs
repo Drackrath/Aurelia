@@ -16,6 +16,9 @@ pub(crate) enum ProtonCommand {
     Install {
         /// Runtime name, e.g. `GE-Proton9-20` or `Proton 9.0`.
         version: String,
+        /// Stop Steam only to apply a reinstall, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// Uninstall an installed custom (GE) runtime from compatibilitytools.d.
     Uninstall { version: String },
@@ -27,6 +30,10 @@ pub(crate) enum ProtonCommand {
     Anticheat {
         /// Which runtime to install.
         runtime: AntiCheatArg,
+        /// Stop Steam where finishing a cancelled install needs it closed, then
+        /// restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
 }
 

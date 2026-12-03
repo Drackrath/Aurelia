@@ -179,7 +179,9 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         );
     }
 
-    let mut client = authed_client().await?;
+    let mut client = authed_client()
+        .await?
+        .with_steam_restart(args.restart_steam);
 
     // Auto-detect the platform for the non-pinned depots; overridden depots are
     // force-included by install_game regardless of platform.
@@ -246,6 +248,7 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
                 )
             })?;
     }
+    client.steam_restarted()?;
 
     if json {
         print_json(&serde_json::json!({

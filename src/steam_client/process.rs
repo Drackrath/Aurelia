@@ -52,21 +52,10 @@ impl SteamClient {
         crate::core::steam_host::steam_is_logged_on()
     }
 
-    /// Make sure the desktop Steam client is up for a `--steam` launch: start it
-    /// silently if it isn't running, then wait (up to `timeout`) for it to sign in
-    /// so Steamworks/DRM can initialise. Best-effort, like the Linux path: on
-    /// failure or timeout the game launches anyway and the reason is logged.
+    /// Wait up to `timeout` for the Steam a `--steam` launch started to sign in.
+    /// Best-effort: on timeout the game launches anyway.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub async fn ensure_host_steam_ready(timeout: std::time::Duration) {
-        if SteamClient::steam_is_running() {
-            tracing::info!("Steam client already running; not starting it");
-        } else {
-            tracing::info!("Steam client not running; starting it with -silent");
-            if let Err(e) = SteamClient::start_steam() {
-                tracing::warn!("could not start Steam client: {e:#}");
-                return;
-            }
-        }
         let start = std::time::Instant::now();
         while !(SteamClient::steam_is_running() && SteamClient::steam_is_logged_on()) {
             if start.elapsed() >= timeout {
@@ -90,7 +79,7 @@ impl SteamClient {
     /// Windows only. Editing appmanifests is only reliable while Steam is stopped,
     /// because Steam flushes its in-memory app state to disk on exit.
     #[cfg(target_os = "windows")]
-    pub fn shutdown_steam() -> Result<()> {
+    pub(crate) fn shutdown_steam() -> Result<()> {
         if !SteamClient::steam_is_running() {
             return Ok(());
         }
@@ -114,7 +103,7 @@ impl SteamClient {
     /// than popping its window to the foreground — Aurelia only restarts Steam to
     /// have it re-read state (e.g. after a DLC/move change), not to bring it up.
     #[cfg(target_os = "windows")]
-    pub fn start_steam() -> Result<()> {
+    pub(crate) fn start_steam() -> Result<()> {
         let exe = steam_exe_path().context("could not locate steam.exe to start Steam")?;
         Command::new(&exe)
             .arg("-silent")
@@ -125,7 +114,7 @@ impl SteamClient {
 
     /// Stop host Steam and wait (Linux, macOS).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn shutdown_steam() -> Result<()> {
+    pub(crate) fn shutdown_steam() -> Result<()> {
         // Either request would start a stopped Steam.
         if !SteamClient::steam_is_running() {
             return Ok(());
@@ -149,13 +138,13 @@ impl SteamClient {
 
     /// Start host Steam silently (Linux).
     #[cfg(target_os = "linux")]
-    pub fn start_steam() -> Result<()> {
+    pub(crate) fn start_steam() -> Result<()> {
         crate::core::steam_host::start_steam_detached(&["-silent"]).context("failed to start Steam")
     }
 
     /// Start host Steam silently (macOS).
     #[cfg(target_os = "macos")]
-    pub fn start_steam() -> Result<()> {
+    pub(crate) fn start_steam() -> Result<()> {
         SteamClient::open_in_background(&["-b", "com.valvesoftware.steam", "--args", "-silent"])
             .context("failed to start Steam (is Steam.app installed?)")
     }

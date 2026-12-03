@@ -1,6 +1,7 @@
 //! Switch an installed game's language.
 //!
 //! Swaps language depots like Steam does.
+use super::stage::Stage;
 use super::*;
 use crate::core::acf;
 use steam_vdf_parser::{Obj, Value};
@@ -210,15 +211,12 @@ pub(crate) fn plan_language_switch(
 
 /// Files only the removed depots own.
 pub(crate) fn files_to_delete(removed: &[Vec<String>], remaining: &[Vec<String>]) -> Vec<String> {
-    let keep: HashSet<String> = remaining
-        .iter()
-        .flatten()
-        .map(|f| f.to_ascii_lowercase())
-        .collect();
+    let key = super::platform_switch::key;
+    let keep: HashSet<String> = remaining.iter().flatten().map(|f| key(f)).collect();
     let mut out: Vec<String> = removed
         .iter()
         .flatten()
-        .filter(|f| !keep.contains(&f.to_ascii_lowercase()))
+        .filter(|f| !keep.contains(&key(f)))
         .cloned()
         .collect();
     out.sort();
@@ -226,26 +224,39 @@ pub(crate) fn files_to_delete(removed: &[Vec<String>], remaining: &[Vec<String>]
     out
 }
 
-/// Relative manifest path, safely under `root`.
+/// Relative manifest path, safely under `root`, by the download's rules.
 pub(crate) fn confined_path(root: &Path, rel: &str) -> Option<PathBuf> {
-    let rel = Path::new(rel);
-    let safe = rel
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
-    safe.then(|| root.join(rel))
+    let rel = crate::core::paths::safe_relative_path(rel)?;
+    // Colons mean streams on Windows.
+    let stream = cfg!(windows) && rel.to_string_lossy().contains(':');
+    (!stream).then(|| root.join(rel))
 }
 
-/// Delete files, then emptied folders.
+/// Delete files, then listed or emptied folders once empty, but none a link
+/// leads out of `root`.
 pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
     let mut removed = 0;
     let mut dirs = HashSet::new();
+    let Ok(real) = root.canonicalize() else {
+        return 0;
+    };
     for rel in files {
         let Some(path) = confined_path(root, rel) else {
             tracing::warn!("skipping unsafe depot path {rel:?}");
             continue;
         };
-        if path.is_file() && std::fs::remove_file(&path).is_ok() {
-            removed += 1;
+        if path
+            .parent()
+            .is_none_or(|parent| !crate::core::paths::resolves_within(&real, parent))
+        {
+            tracing::warn!("skipping {rel:?}, which a link leads out of the install");
+            continue;
+        }
+        // Links too, dangling or to folders.
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() => _ = dirs.insert(path.clone()),
+            Ok(_) if std::fs::remove_file(&path).is_ok() => removed += 1,
+            _ => {}
         }
         let mut parent = path.parent();
         while let Some(dir) = parent.filter(|d| d.starts_with(root) && *d != root) {
@@ -286,7 +297,6 @@ impl SteamClient {
         if language.is_empty() {
             bail!("language must not be empty");
         }
-
         let resolved = depots::fetch(&connection, appid, None).await?;
         let manifests = resolved.manifest_ids(&branch);
         let plan = plan_language_switch(&resolved.rows, appid, &installed, &manifests, &language)?;
@@ -307,53 +317,40 @@ impl SteamClient {
             }
             emit_queued(&tx, "reading depot file lists").await;
 
-            // Fail before changing anything.
-            let mut removed_files = Vec::new();
-            let mut remaining_files = Vec::new();
-            for (depot, manifest) in &plan.remove {
-                match client
-                    .fetch_manifest_files(resolved.source_app(*depot), *depot, *manifest)
-                    .await
-                {
-                    Ok(files) => {
-                        removed_files.push(files.into_iter().map(|f| f.filename).collect())
-                    }
-                    Err(e) => {
-                        emit_failed_err(&tx, &format!("file list of depot {depot}"), &e).await;
-                        return;
-                    }
+            // The new language downloads beside the install while Steam runs.
+            let mut selections = plan
+                .add
+                .iter()
+                .map(|&(depot_id, manifest_id)| ManifestSelection {
+                    app_id: resolved.source_app(depot_id),
+                    depot_id,
+                    manifest_id,
+                    appinfo_vdf: String::new(),
+                    required: true,
+                    pinned: false,
+                })
+                .collect();
+            let dropped: Vec<u32> = plan.remove.iter().map(|&(depot, _)| depot).collect();
+            let stage = match Stage::prepare(
+                &client,
+                &manifest_path,
+                appid,
+                &install_root,
+                &dropped,
+                &mut selections,
+                &resolved,
+            )
+            .await
+            {
+                Ok(stage) => stage,
+                Err(e) => {
+                    emit_failed_err(&tx, "staging the language switch", &e).await;
+                    return;
                 }
-            }
-            if !plan.remove.is_empty() {
-                for (depot, manifest) in plan.keep.iter().chain(&plan.add) {
-                    match client
-                        .fetch_manifest_files(resolved.source_app(*depot), *depot, *manifest)
-                        .await
-                    {
-                        Ok(files) => {
-                            remaining_files.push(files.into_iter().map(|f| f.filename).collect())
-                        }
-                        Err(e) => {
-                            emit_failed_err(&tx, &format!("file list of depot {depot}"), &e).await;
-                            return;
-                        }
-                    }
-                }
-            }
+            };
 
             let mut added = Vec::new();
-            if !plan.add.is_empty() {
-                let selections = plan
-                    .add
-                    .iter()
-                    .map(|&(depot_id, manifest_id)| ManifestSelection {
-                        app_id: resolved.source_app(depot_id),
-                        depot_id,
-                        manifest_id,
-                        appinfo_vdf: String::new(),
-                        required: true,
-                    })
-                    .collect();
+            if !selections.is_empty() {
                 let Some(hosts) = fetch_content_hosts(&client, &connection, &tx, appid).await
                 else {
                     return;
@@ -372,14 +369,14 @@ impl SteamClient {
                     },
                     appid,
                     selections,
-                    &install_root,
+                    &stage.dir,
                     &hosts,
                     &DepotLoopOpts {
                         verify_mode: false,
                         grand_total_bytes: 0,
-                        manifest_overrides: None,
                         depot_sizes: HashMap::new(),
                         trusted_files: Arc::default(),
+                        only_files: Some(Arc::clone(&stage.changed)),
                     },
                 )
                 .await
@@ -392,23 +389,25 @@ impl SteamClient {
                 added = done;
             }
 
-            let doomed = files_to_delete(&removed_files, &remaining_files);
-            let deleted = delete_files(&install_root, &doomed);
-            tracing::info!("Removed {deleted} file(s) of the old language for app {appid}");
-
-            let remove: HashSet<u32> = plan.remove.iter().map(|(d, _)| *d).collect();
-            let result = std::fs::read_to_string(&manifest_path)
-                .with_context(|| format!("reading {}", manifest_path.display()))
-                .and_then(|raw| {
-                    let updated = super::manifests::switch_language_in_manifest(
-                        &raw, &remove, &added, &plan.dlc, &language,
-                    );
-                    crate::core::atomic::write_atomic(&manifest_path, updated.as_bytes())
-                });
+            let what = format!("The {language} version of {game_name}");
+            let lease = match stage.apply(&client, &what, &added).await {
+                Ok(lease) => lease,
+                Err(err) => {
+                    emit_failed_err(&tx, "language switch", &err).await;
+                    return;
+                }
+            };
+            let remove: HashSet<u32> = dropped.into_iter().collect();
+            let result = lease.edit(&manifest_path, |raw| {
+                Ok(super::manifests::switch_language_in_manifest(
+                    raw, &remove, &added, &plan.dlc, &language,
+                ))
+            });
             if let Err(err) = result {
                 emit_failed_err(&tx, "appmanifest", &err).await;
                 return;
             }
+            stage.finish(lease).await;
             if let Ok(mut state) = shared_state.write() {
                 state.finish("Language switched");
             }
