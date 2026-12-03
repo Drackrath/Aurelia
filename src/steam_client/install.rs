@@ -104,14 +104,13 @@ pub struct InstallOptions {
 
 /// Where an install downloads, and when it leases its appmanifest.
 enum Target {
-    /// Into the install, under a lease held throughout: a new install, whose
-    /// appmanifest is written before Steam can read it, or a platform switch,
+    /// Into the install, under a lease held throughout: a platform switch,
     /// which rebuilds the install.
     Held(Lease),
     /// Beside the install, with Steam open until the stage moves in.
     Staged(Box<Stage>),
-    /// Into the install with Steam open until it is recorded: an interrupted
-    /// install, whose appmanifest lists no build yet.
+    /// Into the install with Steam open until it is recorded: a new or
+    /// interrupted install, whose appmanifest lists no build yet.
     Resumed,
 }
 
@@ -331,16 +330,9 @@ impl SteamClient {
             )
         });
 
-        // Only a new install leases its appmanifest now; see `Target`. A DLC
-        // records into its base game's, which is never new.
         let recorded = std::fs::read_to_string(&manifest_path)
             .map(|raw| acf::installed_depots(&raw))
             .unwrap_or_default();
-        let lease = if dlc_appid.is_some() || manifest_path.exists() {
-            None
-        } else {
-            Some(self.lease_steam_files(&[&manifest_path]).await?)
-        };
         std::fs::create_dir_all(&install_dir)
             .with_context(|| format!("failed creating {}", install_dir.display()))?;
         if let Ok(mut state) = shared_state.write() {
@@ -564,10 +556,9 @@ impl SteamClient {
                 build_id = Some(bid);
             }
 
-            let target = match lease {
-                Some(lease) => Target::Held(lease),
+            let target = match &resolved_depots {
                 // A platform switch rebuilds the install in place, so Steam closes now.
-                None if switch.is_some() => {
+                _ if switch.is_some() => {
                     match client_clone.lease_steam_files(&[&manifest_path]).await {
                         Ok(lease) => Target::Held(lease),
                         Err(err) => {
@@ -576,29 +567,27 @@ impl SteamClient {
                         }
                     }
                 }
-                None => match &resolved_depots {
-                    Some(resolved) if !recorded.is_empty() => match Stage::prepare(
-                        &client_clone,
-                        &manifest_path,
-                        appid,
-                        &install_dir,
-                        &[],
-                        &mut selections,
-                        resolved,
-                    )
-                    .await
-                    {
-                        Ok(stage) => Target::Staged(Box::new(stage)),
-                        Err(err) => {
-                            emit_failed_err(&tx, "staging the download", &err).await;
-                            if let Ok(mut state) = shared_state_clone.write() {
-                                state.finish("Download failed");
-                            }
-                            return;
+                Some(resolved) if !recorded.is_empty() => match Stage::prepare(
+                    &client_clone,
+                    &manifest_path,
+                    appid,
+                    &install_dir,
+                    &[],
+                    &mut selections,
+                    resolved,
+                )
+                .await
+                {
+                    Ok(stage) => Target::Staged(Box::new(stage)),
+                    Err(err) => {
+                        emit_failed_err(&tx, "staging the download", &err).await;
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Download failed");
                         }
-                    },
-                    _ => Target::Resumed,
+                        return;
+                    }
                 },
+                _ => Target::Resumed,
             };
 
             let _ = tx
@@ -676,9 +665,9 @@ impl SteamClient {
                 }
             }
 
-            // Register the install start with Steam: an "update required" appmanifest
-            // written up front shows the app as installing rather than missing. The
-            // other targets keep the recorded build until the download is applied.
+            // A platform switch keeps the old depots listed while it rebuilds, so a
+            // resumed one knows them. The other targets keep the recorded build until
+            // the download is applied.
             if let Target::Held(lease) = &target {
                 let spec = AppManifestSpec {
                     appid,

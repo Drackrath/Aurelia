@@ -313,6 +313,7 @@ pub(crate) async fn install_with(
         install_dir: None,
         is_dlc,
         restart_steam,
+        language: language.clone(),
         downloaded_bytes: on_disk,
         total_bytes: 0,
         reason: Some("install did not finish".into()),
@@ -360,11 +361,25 @@ pub(crate) async fn install_with(
         }
         Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
     };
-    // A refusal left the install as it was, and any download waits in the stage,
-    // so put the backlog back as it was.
-    let refused = matches!(&outcome, Err(e) if classify(e).kind == ErrorKind::SteamRunning);
-    if refused && let Ok(prior) = prior {
-        restore_backlog(app_id, prior);
+    // A refusal changed no Steam file, so the backlog goes back as it was. A new
+    // install refused only once downloaded keeps its entry, so a resume finds it.
+    if let Err(e) = &outcome
+        && classify(e).kind == ErrorKind::SteamRunning
+        && let Ok(prior) = prior
+    {
+        let (downloaded, total) = state
+            .read()
+            .map(|s| (s.downloaded_bytes, s.total_bytes))
+            .unwrap_or_default();
+        match prior {
+            None if downloaded > 0 => {
+                record.downloaded_bytes = record.downloaded_bytes.max(downloaded);
+                record.total_bytes = total;
+                record.reason = Some(format!("{e:#}"));
+                note_backlog(backlog::upsert(record));
+            }
+            prior => restore_backlog(app_id, prior),
+        }
         return outcome.map(|()| serde_json::Value::Null);
     }
     if outcome.is_ok()
@@ -602,15 +617,28 @@ pub(crate) async fn resume_entries(
             library: Some(entry.library.clone()),
             on_disk: entry.downloaded_bytes,
             auto_attempts,
-            // Manifest keeps the earlier choice.
-            language: None,
+            // Else the appmanifest keeps the earlier choice.
+            language: entry.language.clone(),
         };
         let result = run_install(request, json).await;
-        if auto && matches!(&result, Err(e) if classify(e).kind == ErrorKind::SteamRunning) {
+        if auto
+            && let Err(e) = &result
+            && classify(e).kind == ErrorKind::SteamRunning
+        {
+            // Its output reaches no one, so `install list` shows why.
+            let reason = format!(
+                "{e:#} The daemon tries again only when it starts, so the command is \
+                 `aurelia install resume {app_id}`."
+            );
+            tracing::warn!("App {app_id} was not resumed: {reason}");
             // Steam refused it before it changed anything, so it doesn't count.
             note_backlog(backlog::update(|entries| {
                 if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
                     entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
+                    entry.reason = Some(reason);
+                    entry.error_type = serde_json::to_value(ErrorKind::SteamRunning)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string));
                 }
             }));
         }

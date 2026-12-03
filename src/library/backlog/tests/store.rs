@@ -10,6 +10,7 @@ fn entry(app_id: u32, state: BacklogState) -> BacklogEntry {
         install_dir: None,
         is_dlc: false,
         restart_steam: false,
+        language: None,
         downloaded_bytes: 10,
         total_bytes: 100,
         reason: None,
