@@ -1,6 +1,5 @@
-//! Every change to a Steam file (`appmanifest_<appid>.acf`, `libraryfolders.vdf`,
-//! `config.vdf`) goes through a [`Lease`]. A running Steam reads these files at
-//! startup and later writes its own copy back, undoing any change made since.
+//! Every change to a Steam file goes through a [`Lease`]: a running Steam writes
+//! its own copy back, undoing any change made since it read the file.
 use super::*;
 use crate::core::error::{ErrorKind, TypedError};
 use std::sync::{Mutex, MutexGuard};
@@ -77,8 +76,7 @@ impl Hold {
     fn lease(&'static self, files: Vec<PathBuf>, access: SteamFileAccess) -> Result<Lease> {
         let control = lock(&self.control);
         let running = (self.steam.running)();
-        // Steam can only hold a file that existed when it read it.
-        let held = running && files.iter().any(|f| f.exists());
+        let held = running && holds(&files);
         if held && !access.may_restart {
             return Err(undone());
         }
@@ -157,27 +155,6 @@ impl Hold {
         );
         if !up {
             tracing::warn!("Steam was started but doesn't show as running after 15s");
-        }
-        Ok(())
-    }
-
-    /// Start Steam for play unless a lease is changing a Steam file, which a Steam
-    /// started now would undo. Under `control`, so no lease is admitted between
-    /// the check and the start.
-    fn start_for_play(&self) -> Result<()> {
-        let _control = lock(&self.control);
-        if (self.steam.running)() {
-            return Ok(());
-        }
-        if self.leased() {
-            bail!(
-                "Aurelia is changing Steam's library files, and starting Steam now would undo \
-                 that. Try again once it's done."
-            );
-        }
-        tracing::info!("Steam client not running; starting it with -silent");
-        if let Err(e) = self.start() {
-            tracing::warn!("could not start Steam client: {e:#}");
         }
         Ok(())
     }
@@ -274,6 +251,12 @@ pub fn steam_running(why: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
+/// Whether a running Steam holds any of `files`. It can only hold a file that
+/// existed when it read it.
+fn holds(files: &[impl AsRef<Path>]) -> bool {
+    files.iter().any(|f| f.as_ref().exists())
+}
+
 fn undone() -> anyhow::Error {
     steam_running("Steam is running and would undo this change")
 }
@@ -282,9 +265,24 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Start host Steam for play, unless a Steam-file change is running.
+/// Start host Steam for play unless a lease is changing a Steam file. Under
+/// `control`, so no lease starts between the check and the start.
 pub(crate) fn start_steam_for_play() -> Result<()> {
-    HOST_HOLD.start_for_play()
+    let _control = lock(&HOST_HOLD.control);
+    if (HOST_HOLD.steam.running)() {
+        return Ok(());
+    }
+    if HOST_HOLD.leased() {
+        bail!(
+            "Aurelia is changing Steam's library files, and starting Steam now would undo \
+             that. Try again once it's done."
+        );
+    }
+    tracing::info!("Steam client not running; starting it with -silent");
+    if let Err(e) = HOST_HOLD.start() {
+        tracing::warn!("could not start Steam client: {e:#}");
+    }
+    Ok(())
 }
 
 /// Start Steam if a lease stopped it. For a process about to exit, whose spawned
@@ -295,9 +293,8 @@ pub fn restart_stopped_steam() {
 }
 
 impl SteamClient {
-    /// Let this client's changes stop a running Steam and start it again afterward.
-    /// Without it they fail with [`ErrorKind::SteamRunning`] when Steam holds a file
-    /// they would change.
+    /// Let this client's changes stop a running Steam and restart it afterward.
+    /// Without it they fail with [`ErrorKind::SteamRunning`].
     pub fn with_steam_restart(mut self, allow: bool) -> Self {
         self.steam_files.may_restart = allow;
         self
@@ -313,17 +310,17 @@ impl SteamClient {
         }
     }
 
-    /// Fails as [`Self::lease_steam_files`] would now, without stopping Steam. For
-    /// long work that leases only once it is done, so a refusal still comes first.
-    pub fn check_steam_files(&self, files: &[&Path]) -> Result<()> {
-        let held = (HOST_HOLD.steam.running)() && files.iter().any(|f| f.exists());
+    /// Fail, saying `why`, where [`Self::lease_steam_files`] would, without stopping
+    /// Steam: for long work that leases only at the end.
+    pub fn check_steam_files(&self, files: &[&Path], why: &str) -> Result<()> {
+        let held = (HOST_HOLD.steam.running)() && holds(files);
         if held && !self.steam_files.may_restart {
-            return Err(undone());
+            return Err(steam_running(why));
         }
         Ok(())
     }
 
-    /// Writers take this before any long work, so a refusal comes first.
+    /// Lease `files`, refused or stopping Steam as [`Self::with_steam_restart`] allows.
     pub async fn lease_steam_files(&self, files: &[&Path]) -> Result<Lease> {
         let files = files.iter().map(|f| f.to_path_buf()).collect();
         let access = self.steam_files.clone();

@@ -201,11 +201,9 @@ impl SteamClient {
     ) -> Result<Receiver<DownloadProgress>> {
         use crate::library::relocate;
 
-        let roots = crate::library::all_library_roots().await;
-        let libraryfolders = relocate::find_libraryfolders_vdf(&roots);
-        let mut files = vec![plan.src_manifest.as_path(), plan.dest_manifest.as_path()];
-        files.extend(libraryfolders.as_deref());
-        let lease = self.lease_steam_files(&files).await?;
+        let (lease, libraryfolders) = self
+            .lease_with_libraryfolders(&[&plan.src_manifest, &plan.dest_manifest])
+            .await?;
 
         let (tx, rx) = tokio::sync::mpsc::channel(64);
 
@@ -220,9 +218,6 @@ impl SteamClient {
                         ..Default::default()
                     });
                 })?;
-                if let Some(steamapps) = plan.src_manifest.parent() {
-                    super::stage::remove(steamapps, plan.appid);
-                }
 
                 if let Some(vdf) = &libraryfolders {
                     update_libraryfolders_for(
@@ -238,6 +233,11 @@ impl SteamClient {
                 Ok(())
             })();
             lease.finish();
+            if result.is_ok()
+                && let Some(steamapps) = plan.src_manifest.parent()
+            {
+                super::stage::remove(steamapps, plan.appid);
+            }
 
             match result {
                 Ok(()) => {
@@ -312,21 +312,29 @@ impl SteamClient {
         })
     }
 
-    /// Relink
-    pub async fn relink_install(&self, plan: RelinkPlan) -> Result<PathBuf> {
+    /// Lease `manifests` with the `libraryfolders.vdf` that indexes them, if found.
+    async fn lease_with_libraryfolders(
+        &self,
+        manifests: &[&Path],
+    ) -> Result<(super::steam_files::Lease, Option<PathBuf>)> {
         let roots = crate::library::all_library_roots().await;
         let libraryfolders = crate::library::relocate::find_libraryfolders_vdf(&roots);
-        let mut files = vec![plan.src_manifest.as_path(), plan.dest_manifest.as_path()];
+        let mut files = manifests.to_vec();
         files.extend(libraryfolders.as_deref());
         let lease = self.lease_steam_files(&files).await?;
+        Ok((lease, libraryfolders))
+    }
+
+    /// Relink
+    pub async fn relink_install(&self, plan: RelinkPlan) -> Result<PathBuf> {
+        let size = crate::core::fsutil::dir_size(&plan.dest_common);
+        let (lease, libraryfolders) = self
+            .lease_with_libraryfolders(&[&plan.src_manifest, &plan.dest_manifest])
+            .await?;
 
         // Move only the manifest (files are already in place).
         lease.move_file(&plan.src_manifest, &plan.dest_manifest)?;
-        if let Some(steamapps) = plan.src_manifest.parent() {
-            super::stage::remove(steamapps, plan.appid);
-        }
         if let Some(vdf) = &libraryfolders {
-            let size = crate::core::fsutil::dir_size(&plan.dest_common);
             update_libraryfolders_for(
                 &lease,
                 vdf,
@@ -335,6 +343,10 @@ impl SteamClient {
                 plan.appid,
                 size,
             );
+        }
+        lease.finish();
+        if let Some(steamapps) = plan.src_manifest.parent() {
+            super::stage::remove(steamapps, plan.appid);
         }
         Ok(plan.dest_common)
     }
@@ -450,11 +462,8 @@ impl SteamClient {
             common_dir,
             manifest,
         } = plan;
-        let roots = crate::library::all_library_roots().await;
-        let libraryfolders = crate::library::relocate::find_libraryfolders_vdf(&roots);
-        let mut files = vec![manifest.as_path()];
-        files.extend(libraryfolders.as_deref());
-        let lease = self.lease_steam_files(&files).await?;
+        let size = crate::core::fsutil::dir_size(&common_dir);
+        let (lease, libraryfolders) = self.lease_with_libraryfolders(&[&manifest]).await?;
 
         let spec = AppManifestSpec {
             appid,
@@ -474,7 +483,6 @@ impl SteamClient {
 
         // Register in libraryfolders.vdf (add to this library; nothing to remove).
         if let Some(vdf) = &libraryfolders {
-            let size = crate::core::fsutil::dir_size(&common_dir);
             update_libraryfolders_for(&lease, vdf, &library, &library, appid, size);
         }
         Ok(common_dir)

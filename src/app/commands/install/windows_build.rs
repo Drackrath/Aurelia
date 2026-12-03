@@ -19,10 +19,8 @@ impl PendingMapping {
     }
 
     /// Fail, saying what Steam would `swap`, if a lease on the change would.
-    fn check(&self, client: &SteamClient, swap: impl FnOnce() -> String) -> Result<()> {
-        client
-            .check_steam_files(&[&self.config_vdf()])
-            .map_err(|_| aurelia::steam_client::steam_running(swap()))
+    fn check(&self, client: &SteamClient, swap: &str) -> Result<()> {
+        client.check_steam_files(&[&self.config_vdf()], swap)
     }
 }
 
@@ -83,9 +81,12 @@ pub(super) fn plan_mapping(client: &SteamClient, app_id: u32) -> Result<Option<P
     }
     let tool = mapping::suggest_tool(&mapping::installed_tools(&root));
     let pending = PendingMapping::Add { root, tool };
-    pending.check(client, || {
-        format!("Steam is running and would swap app {app_id}'s Windows build for its Linux build")
-    })?;
+    pending.check(
+        client,
+        &format!(
+            "Steam is running and would swap app {app_id}'s Windows build for its Linux build"
+        ),
+    )?;
     Ok(Some(pending))
 }
 
@@ -105,7 +106,7 @@ pub(super) fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option
          as Steam Play tool {tool} is forced for it"
     );
     let pending = PendingMapping::Remove { root, tool };
-    pending.check(client, || swap)?;
+    pending.check(client, &swap)?;
     Ok(Some(pending))
 }
 

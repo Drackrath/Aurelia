@@ -40,13 +40,11 @@ pub(super) struct SwitchFiles {
 impl SwitchFiles {
     /// Paths only the old build has.
     pub(super) fn old_only(&self) -> Vec<String> {
-        let paths = |lists: &[&[ListedFile]]| {
-            let paths = lists
-                .iter()
-                .flat_map(|l| l.iter().map(|f| f.raw.path.clone()));
-            vec![paths.collect()]
-        };
-        super::language::files_to_delete(&paths(&[&self.old]), &paths(&[&self.new, &self.kept]))
+        let path = |f: &ListedFile| f.raw.path.clone();
+        super::language::files_to_delete(
+            &[self.old.iter().map(path).collect()],
+            &[self.new.iter().chain(&self.kept).map(path).collect()],
+        )
     }
 }
 

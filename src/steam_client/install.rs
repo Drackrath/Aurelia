@@ -556,18 +556,18 @@ impl SteamClient {
                 build_id = Some(bid);
             }
 
-            let target = match &resolved_depots {
-                // A platform switch rebuilds the install in place, so Steam closes now.
-                _ if switch.is_some() => {
-                    match client_clone.lease_steam_files(&[&manifest_path]).await {
-                        Ok(lease) => Target::Held(lease),
-                        Err(err) => {
-                            emit_failed_err(&tx, "platform switch", &err).await;
-                            return;
-                        }
+            let target = if switch.is_some() {
+                match client_clone.lease_steam_files(&[&manifest_path]).await {
+                    Ok(lease) => Target::Held(lease),
+                    Err(err) => {
+                        emit_failed_err(&tx, "platform switch", &err).await;
+                        return;
                     }
                 }
-                Some(resolved) if !recorded.is_empty() => match Stage::prepare(
+            } else if let Some(resolved) = &resolved_depots
+                && !recorded.is_empty()
+            {
+                match Stage::prepare(
                     &client_clone,
                     &manifest_path,
                     appid,
@@ -586,8 +586,9 @@ impl SteamClient {
                         }
                         return;
                     }
-                },
-                _ => Target::Resumed,
+                }
+            } else {
+                Target::Resumed
             };
 
             let _ = tx
@@ -665,9 +666,8 @@ impl SteamClient {
                 }
             }
 
-            // A platform switch keeps the old depots listed while it rebuilds, so a
-            // resumed one knows them. The other targets keep the recorded build until
-            // the download is applied.
+            // A platform switch records the old depots while it rebuilds, so a resume
+            // knows them. Other targets record only once applied.
             if let Target::Held(lease) = &target {
                 let spec = AppManifestSpec {
                     appid,

@@ -5,9 +5,8 @@ use platform_switch::SwitchFiles;
 use stage::{ManifestSnapshot, Stage, location, skip_unreadable};
 use steam_files::tests::hold::lease;
 
-/// An install of `same.bin`, `changed.bin` and `gone.bin` in `common/Game`, and
-/// an update that changes `changed.bin`, moves `gone.bin` to `maps/moved.bin`
-/// and adds `fresh.bin`.
+/// An install of `same.bin`, `changed.bin` and `gone.bin`, and an update that
+/// changes one, moves one to `maps/moved.bin` and adds `fresh.bin`.
 fn update() -> (tempfile::TempDir, SwitchFiles) {
     let steamapps = tempfile::tempdir().unwrap();
     let root = steamapps.path().join("common/Game");

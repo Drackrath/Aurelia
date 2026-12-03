@@ -1,17 +1,14 @@
-//! Stage a change to an installed build beside the install, like Steam's own
-//! updater.
-//!
-//! The change's new files are downloaded into a folder Steam ignores, so
-//! Steam can run meanwhile. It has to close only while they are moved in.
+//! Stage a build beside the install, as Steam's updater does: Steam keeps
+//! running while it downloads and closes only while the files move in.
 use super::platform_switch::{Depot, NoRoom, OldContent, SwitchFiles, key, rebuild};
 use super::steam_files::Lease;
 use super::*;
 use crate::core::acf;
 use crate::core::error::{ErrorKind, classify};
+use crate::core::fsutil::same_volume;
 use crate::library::depot_browser::{EntryKind, entry_kind, sha1_file};
 
-/// A new build staged beside the live install. A running Steam keeps a whole old
-/// build until `commit` moves the changed files in, with Steam closed.
+/// A new build staged beside the live install.
 pub(crate) struct Stage {
     /// The new build's changed files, folders and symlinks, laid out like the install.
     pub(super) dir: PathBuf,
@@ -65,9 +62,8 @@ impl ManifestSnapshot {
 }
 
 impl Stage {
-    /// Stage the change from the build `manifest_path` records at `root` to
-    /// `selections`, with the `dropped` depots removed. Fails with `DiskFull`
-    /// before writing anything, or when a `dropped` depot's listing can't be read.
+    /// Stage the change from the recorded build to `selections`, minus `dropped`.
+    /// Fails before writing when out of disk or a `dropped` listing is unread.
     pub(crate) async fn prepare(
         client: &SteamClient,
         manifest_path: &Path,
@@ -241,36 +237,29 @@ impl Stage {
             && buildid.and_then(|b| b.parse().ok()) == Some(acf::parse_app_manifest(&raw).build_id)
     }
 
-    /// Close Steam and move the staged build in once every staged depot is in
-    /// `downloaded`, returning the lease to record it under. If Steam is open
-    /// and may not be stopped, the refusal says `what` waits in the stage for
-    /// the next run.
+    /// Close Steam and move the build in once every staged depot is `downloaded`.
+    /// A refusal says `what` waits in the stage.
     pub(crate) async fn apply(
         &self,
         client: &SteamClient,
         what: &str,
         downloaded: &[(u32, u64, u64)],
     ) -> Result<Lease> {
-        let lease = if self.changed.is_empty() {
-            client.lease_steam_files(&[&self.manifest_path]).await?
-        } else {
-            let download = format!("{what} is downloaded and staged");
-            lease_to_apply(client, &self.manifest_path, &download).await?
-        };
-        self.commit(&lease, downloaded)?;
+        let download = format!("{what} is downloaded and staged");
+        let lease = lease_to_apply(client, &self.manifest_path, &download).await?;
+        // Many renames, while Steam stays closed.
+        tokio::task::block_in_place(|| self.commit(&lease, downloaded))?;
         Ok(lease)
     }
 
-    /// End `lease`, so Steam can start, then remove the stage, which takes a
-    /// while when it is large.
+    /// End `lease` so Steam can start, then remove the stage.
     pub(crate) async fn finish(self, lease: Lease) {
         lease.finish();
         let _ = tokio::task::spawn_blocking(move || self.discard()).await;
     }
 
-    /// Move the staged build into the install. Refuses if Steam changed the
-    /// game since staging began, or the download skipped a staged depot,
-    /// keeping the stage for the next run to reuse.
+    /// Move the staged build in. Refuses, keeping the stage, if Steam changed the
+    /// game or the download skipped a staged depot.
     pub(super) fn commit(
         &self,
         _steam_closed: &Lease,
@@ -303,7 +292,7 @@ impl Stage {
         if let Some(rel) = paths.find(|rel| {
             super::language::confined_path(&self.root, rel).is_some_and(|to| {
                 to.parent()
-                    .is_some_and(|parent| !super::language::inside(&root, parent))
+                    .is_some_and(|parent| !crate::core::paths::resolves_within(&root, parent))
             })
         }) {
             bail!("a link leads {rel} out of the install, so nothing was moved in");
@@ -352,7 +341,6 @@ impl Stage {
         Ok(())
     }
 
-    /// Remove the stage.
     pub(super) fn discard(self) {
         remove_at(&self.dir);
     }
@@ -390,9 +378,8 @@ fn lacks_exec(_: u32, _: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Drop the `selections` whose manifests are `unreadable` and which the download
-/// would skip, as Steam denies their keys. Fails, as the download would, on any
-/// other unreadable one, or once no required depot is left.
+/// Drop the `unreadable` selections the download would skip as denied. Fails on
+/// any other, or once no required depot is left.
 pub(super) fn skip_unreadable(
     selections: &mut Vec<ManifestSelection>,
     unreadable: &HashMap<u32, anyhow::Error>,
@@ -416,8 +403,7 @@ pub(super) fn skip_unreadable(
     Ok(())
 }
 
-/// Lease the record to apply a finished download. If Steam is open and may not
-/// be stopped, the refusal says the `download` waits for the next run.
+/// Lease the record to apply a finished `download`, which a refusal says waits.
 pub(crate) async fn lease_to_apply(
     client: &SteamClient,
     manifest_path: &Path,
@@ -431,31 +417,14 @@ pub(crate) async fn lease_to_apply(
     }
 }
 
-/// Where `appid`'s change to the install at `root` stages:
-/// `<steamapps>/aurelia-staging/<appid>`, which Steam ignores and which can't
-/// pass for a game's folder under `common`. Moving files in needs one volume,
-/// so an install not known to share its appmanifest's stages in
-/// `<root>/.aurelia-staging/<appid>`, apart from its DLCs'.
+/// Where `appid`'s stage goes: beside `steamapps/common`, which Steam ignores, or
+/// inside the install when it may sit on another volume, as files move in by rename.
 pub(super) fn location(manifest_path: &Path, appid: u32, root: &Path) -> PathBuf {
     let staging = match manifest_path.parent() {
-        Some(steamapps) if same_volume(steamapps, root) => steamapps.join("aurelia-staging"),
+        Some(steamapps) if same_volume(steamapps, root) == Some(true) => {
+            steamapps.join("aurelia-staging")
+        }
         _ => root.join(".aurelia-staging"),
     };
     staging.join(appid.to_string())
-}
-
-/// Whether `a` and `b` are known to be on one volume.
-#[cfg(unix)]
-fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => false,
-    }
-}
-
-/// Windows can't tell a junctioned install's volume this way.
-#[cfg(not(unix))]
-fn same_volume(_: &Path, _: &Path) -> bool {
-    false
 }

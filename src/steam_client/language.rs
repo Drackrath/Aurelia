@@ -226,30 +226,10 @@ pub(crate) fn files_to_delete(removed: &[Vec<String>], remaining: &[Vec<String>]
 
 /// Relative manifest path, safely under `root`, by the download's rules.
 pub(crate) fn confined_path(root: &Path, rel: &str) -> Option<PathBuf> {
-    use std::path::Component;
-    if rel.contains('\0') {
-        return None;
-    }
-    let mut out = PathBuf::new();
-    for c in Path::new(rel).components() {
-        match c {
-            Component::Normal(part) => out.push(part),
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
+    let rel = crate::core::paths::safe_relative_path(rel)?;
     // Colons mean streams on Windows.
-    let bad = out.as_os_str().is_empty() || (cfg!(windows) && out.to_string_lossy().contains(':'));
-    (!bad).then(|| root.join(out))
-}
-
-/// Whether the nearest existing ancestor of `path` resolves inside `root`,
-/// itself resolved.
-pub(crate) fn inside(root: &Path, path: &Path) -> bool {
-    path.ancestors()
-        .find(|p| std::fs::symlink_metadata(p).is_ok())
-        .and_then(|p| p.canonicalize().ok())
-        .is_some_and(|p| p.starts_with(root))
+    let stream = cfg!(windows) && rel.to_string_lossy().contains(':');
+    (!stream).then(|| root.join(rel))
 }
 
 /// Delete files, then listed or emptied folders once empty, but none a link
@@ -265,7 +245,10 @@ pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
             tracing::warn!("skipping unsafe depot path {rel:?}");
             continue;
         };
-        if path.parent().is_none_or(|parent| !inside(&real, parent)) {
+        if path
+            .parent()
+            .is_none_or(|parent| !crate::core::paths::resolves_within(&real, parent))
+        {
             tracing::warn!("skipping {rel:?}, which a link leads out of the install");
             continue;
         }

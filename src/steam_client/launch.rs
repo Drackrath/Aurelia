@@ -420,20 +420,18 @@ impl SteamClient {
             None => launch_options,
         };
 
-        // A Steam started now would read a file Aurelia is still changing.
+        // With Steam integration the game talks to the host Steam client; start it
+        // silently and wait for it to sign in so Steamworks/Family-Sharing can
+        // initialise. Best-effort.
         if steam_enabled {
             tokio::task::spawn_blocking(super::steam_files::start_steam_for_play).await??;
         }
-        // With Steam integration the game talks to the host Steam client; make sure
-        // one is running (start it silently if not) so Steamworks/Family-Sharing can
-        // initialise. Best-effort.
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         if steam_enabled {
             SteamClient::ensure_host_steam_ready(std::time::Duration::from_secs(30)).await;
         }
         #[cfg(target_os = "linux")]
         if steam_enabled {
-            crate::core::steam_host::ensure_steam_running();
             // Avoid racing a cold client.
             let timeout = std::time::Duration::from_secs(30);
             if crate::core::steam_host::wait_for_steam_logged_on(timeout).await {
@@ -967,7 +965,6 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            // Verify repairs in place and leaves the record alone.
             let Some(stage) = stage else {
                 emit_completed(&tx, "verify completed").await;
                 return;

@@ -280,13 +280,11 @@ pub(crate) async fn install_with(
     if auto_attempts > 0
         && let Some(manifest) = &manifest
     {
-        client.check_steam_files(&[manifest])?;
+        client.check_steam_files(&[manifest], "Steam is running and would undo this install")?;
     }
 
-    // Over an installed build, Steam must stay closed from the mapping until the
-    // install ends, or it switches the build itself. A fresh install leaves Steam
-    // nothing to switch, so its mapping waits for the end and Steam stays open. A
-    // Steam restarted before the download would read the new appmanifest.
+    // Over an installed build, a Steam running from the mapping to the end would
+    // switch builds. A fresh install gives it nothing to switch, so it maps last.
     let fresh = !is_dlc && manifest.as_ref().is_some_and(|m| !m.exists());
     let (early_mapping, late_mapping) = match pending_mapping {
         Some(pending) if fresh => (None, Some(pending)),
@@ -429,6 +427,13 @@ pub(super) fn stop_requested(state: &Arc<RwLock<DownloadState>>) -> bool {
         .unwrap_or(false)
 }
 
+/// `kind` as the backlog records it.
+fn error_type(kind: ErrorKind) -> Option<String> {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+}
+
 /// Settle the backlog entry from `outcome`.
 pub(super) fn finish_backlog(
     app_id: u32,
@@ -469,9 +474,7 @@ pub(super) fn finish_backlog(
     } else {
         record.state = backlog::BacklogState::Interrupted;
         record.reason = Some(format!("{err:#}"));
-        record.error_type = serde_json::to_value(kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string));
+        record.error_type = error_type(kind);
         err
     };
     note_backlog(backlog::upsert(record));
@@ -630,19 +633,14 @@ pub(crate) async fn resume_entries(
             && classify(e).kind == ErrorKind::SteamRunning
         {
             // Its output reaches no one, so `install list` shows why.
-            let reason = format!(
-                "{e:#} The daemon tries again only when it starts, so the command is \
-                 `aurelia install resume {app_id}`."
-            );
+            let reason = format!("{e:#} To resume it, run `aurelia install resume {app_id}`.");
             tracing::warn!("App {app_id} was not resumed: {reason}");
             // Steam refused it before it changed anything, so it doesn't count.
             note_backlog(backlog::update(|entries| {
                 if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
                     entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
                     entry.reason = Some(reason);
-                    entry.error_type = serde_json::to_value(ErrorKind::SteamRunning)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_string));
+                    entry.error_type = error_type(ErrorKind::SteamRunning);
                 }
             }));
         }
