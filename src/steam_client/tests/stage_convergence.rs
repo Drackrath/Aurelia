@@ -131,6 +131,8 @@ struct Row {
     refused: bool,
     /// Left in the stage by an earlier run for another build.
     staged: &'static [E],
+    /// Left beside the stage by a commit that died.
+    aside: &'static [E],
     /// The only files staged, when set.
     fetched: &'static [&'static str],
 }
@@ -218,6 +220,15 @@ fn stage_converges_on_the_new_build() {
             ..Default::default()
         },
         Row {
+            name: "a link over a folder holding the user's files",
+            // Each kind of step a commit takes, before the link fails.
+            old: &[F("gone/x", &[b"gggg"]), F("d", &[b"dddd"]), D("cache")],
+            new: &[D("d"), F("cache", &[b"cccc"]), L("saves", "cloud")],
+            live: &[F("saves/slot", &[b"ssss"])],
+            refused: true,
+            ..Default::default()
+        },
+        Row {
             name: "file or link to folder",
             old: &[
                 F("a", &[b"aaaa"]),
@@ -257,6 +268,20 @@ fn stage_converges_on_the_new_build() {
             old: &[D("data"), F("data/obsolete", &[b"oooo"])],
             new: &[D("data")],
             live: &[L("data", "../../outside")],
+            ..Default::default()
+        },
+        Row {
+            name: "a link the new build makes a folder, with an old file behind it",
+            old: &[F("a/obsolete", &[b"oooo"])],
+            new: &[D("a"), D("b")],
+            live: &[D("b"), L("a", "b")],
+            ..Default::default()
+        },
+        Row {
+            name: "a folder a dead commit set aside where this one sets a file",
+            old: &[F("a", &[b"aaaa"])],
+            new: &[F("a", &[b"bbbb"])],
+            aside: &[D("0")],
             ..Default::default()
         },
         Row {
@@ -320,6 +345,7 @@ fn stage_converges_on_the_new_build() {
         if !row.staged.is_empty() {
             lay_out(&dir, row.staged, |_| true);
         }
+        lay_out(&dir.with_extension("old"), row.aside, |_| true);
         // Each failure converges on the rerun.
         for rerun in [false, true] {
             let stage = Stage::build(
@@ -357,9 +383,15 @@ fn stage_converges_on_the_new_build() {
                     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
                 }
             };
+            let staged = tree(&stage.dir);
             chmod(0o555);
             let committed = stage.commit(&lease(), &downloaded);
             chmod(0o755);
+            // A failure puts everything back, ready for the rerun.
+            if committed.is_err() {
+                assert_eq!(tree(&root), old, "{}", row.name);
+                assert_eq!(tree(&stage.dir), staged, "{}", row.name);
+            }
             match committed {
                 Ok(()) => {
                     assert!(!row.refused, "{}", row.name);
