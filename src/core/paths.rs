@@ -66,15 +66,14 @@ pub fn wineprefix_for_game(
     if let Some(dir) = config.prefix_dir(app_id) {
         return dir.join("pfx");
     }
-    let use_steam_runtime = matches!(
-        user_config.map(|c| &c.steam_runtime_policy),
-        Some(crate::core::models::SteamRuntimePolicy::Enabled)
+    let use_steam_wine = matches!(
+        user_config.map(|c| &c.steam_wine_policy),
+        Some(crate::core::models::SteamWinePolicy::Enabled)
     );
 
     let use_per_game_compat_data = user_config
         .map(|c| {
-            use_steam_runtime
-                && c.steam_prefix_mode == crate::core::models::SteamPrefixMode::PerGame
+            use_steam_wine && c.steam_prefix_mode == crate::core::models::SteamPrefixMode::PerGame
         })
         .unwrap_or(config.use_shared_compat_data);
 
@@ -242,7 +241,7 @@ pub fn compat_data_dir(library_root: &Path, app_id: u32) -> PathBuf {
 /// the launcher sets, but a Proton launch ignores it: `proton run` derives its prefix
 /// from `STEAM_COMPAT_DATA_PATH`, which is always `<library>/steamapps/compatdata/
 /// <appid>` regardless of prefix mode (the same asymmetry documented on
-/// [`resolve_steam_runtime_wine`](crate::core::runner::resolve_steam_runtime_wine)). In the default `Shared` mode the two therefore
+/// [`resolve_steam_wine_wine`](crate::core::runner::resolve_steam_wine_wine)). In the default `Shared` mode the two therefore
 /// disagree: the launcher points `WINEPREFIX` at the master prefix while the game
 /// runs — and writes its saves — in compatdata.
 ///

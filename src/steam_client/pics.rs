@@ -27,7 +27,7 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
         if !depots::required_depot(value, app_id) {
             continue;
         }
-        if !should_keep_depot(depots::depot_oslist(value), platform) {
+        if !should_keep_depot(depots::depot_oslist(value), platform) || depots::deck_only(value) {
             continue;
         }
         let public = obj
@@ -155,7 +155,7 @@ pub(super) fn parse_launch_info_from_vdf(
             LaunchTarget::from(host)
         };
         // A host only sees the builds it can run. A Mac runs its own builds
-        // natively and Windows builds through the in-Wine Steam runtime.
+        // natively and Windows builds through the Steam-Wine client.
         let supported = match target {
             LaunchTarget::NativeMacos => host == DepotPlatform::Macos,
             LaunchTarget::NativeLinux => host == DepotPlatform::Linux,

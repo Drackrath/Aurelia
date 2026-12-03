@@ -310,7 +310,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
         ids(&targets),
         [
             "linux",
-            "windows-runtime",
+            "windows-wine",
             "windows-host",
             "windows-standalone"
         ]
@@ -334,7 +334,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [None, Some("steam-runtime"), Some("host-steam"), None]
+        [None, Some("steam-wine"), Some("host-steam"), None]
     );
     assert_eq!(default_id(&targets), Some("windows-standalone"));
     assert_eq!(targets[0].flags, ["--platform", "linux", "--steam"]);
@@ -347,9 +347,9 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
         true,
         false,
         Some(LaunchTarget::WindowsProton),
-        SteamMode::InWineRuntime,
+        SteamMode::InWineSteam,
     );
-    assert_eq!(default_id(&targets), Some("windows-runtime"));
+    assert_eq!(default_id(&targets), Some("windows-wine"));
 
     // Missing build flags every target.
     std::fs::remove_file(tmp.path().join("bin/x64/factorio")).unwrap();
@@ -364,7 +364,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [Some("build"), Some("steam-runtime"), None, None]
+        [Some("build"), Some("steam-wine"), None, None]
     );
     assert_eq!(default_id(&targets), Some("windows-host"));
 
@@ -380,7 +380,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         ids(&targets),
-        ["windows-runtime", "windows-host", "windows-standalone"]
+        ["windows-wine", "windows-host", "windows-standalone"]
     );
 }
 

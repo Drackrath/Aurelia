@@ -10,26 +10,26 @@ pub enum SteamMode {
     /// install is present. DLL overrides stay at Proton's defaults so `lsteamclient`
     /// loads builtin and bridges to the running client.
     HostBridge,
-    /// Run against the Windows Steam runtime installed **inside Wine**
-    /// (`aurelia steam-runtime install`): the game loads the real `steamclient.dll`
+    /// Run against the Steam-Wine client installed **inside Wine**
+    /// (`aurelia steam-wine install`): the game loads the real `steamclient.dll`
     /// and connects to the in-Wine `steam.exe` Aurelia starts. Provides Steam DRM
     /// (and offline Steamworks) with no host Steam install.
-    InWineRuntime,
+    InWineSteam,
     /// No Steam client — the standalone fake-Steam trap. DRM-protected games can't run.
     Standalone,
 }
 
 /// Resolve the Steam-integration mode, reconciling the `--steam` flag with the
-/// configurable [`SteamRuntimePolicy`] and which Steam installs are present.
+/// configurable [`SteamWinePolicy`] and which Steam installs are present.
 ///
 /// The policy is the authoritative knob, resolved per-game first
-/// (`aurelia config game <id> --steam-runtime …`) and, when that is `Auto`, from the
-/// global default (`aurelia config steam-runtime-policy …`):
-///   - `Enabled`  — always use the in-Wine Steam runtime (real `steamclient.dll` +
+/// (`aurelia config game <id> --steam-wine …`) and, when that is `Auto`, from the
+/// global default (`aurelia config steam-wine-policy …`):
+///   - `Enabled`  — always use the Steam-Wine client (real `steamclient.dll` +
 ///     the `steam.exe` Aurelia starts), even when a host Steam exists.
-///   - `Disabled` — never use the in-Wine runtime; `--steam` bridges to host Steam.
-///   - `Auto`     — `--steam` prefers the host client and falls back to the in-Wine
-///     runtime when no host Steam is installed (previously it assumed a
+///   - `Disabled` — never use the Steam-Wine client; `--steam` bridges to host Steam.
+///   - `Auto`     — `--steam` prefers the host client and falls back to the Steam-Wine
+///     client when no host Steam is installed (previously it assumed a
 ///     host Steam and silently ran DRM-protected games without DRM,
 ///     issue #3). Without `--steam`, standalone.
 ///
@@ -48,14 +48,12 @@ pub fn resolve_steam_mode_for(
     launcher_config: &crate::core::config::LauncherConfig,
     steam_enabled: bool,
 ) -> (SteamMode, &'static str) {
-    use crate::core::models::SteamRuntimePolicy;
+    use crate::core::models::SteamWinePolicy;
 
     // Per-game wins; `Auto` inherits global.
-    let per_game = user_config
-        .map(|c| c.steam_runtime_policy)
-        .unwrap_or_default();
+    let per_game = user_config.map(|c| c.steam_wine_policy).unwrap_or_default();
     let effective = match per_game {
-        SteamRuntimePolicy::Auto => launcher_config.steam_runtime_policy,
+        SteamWinePolicy::Auto => launcher_config.steam_wine_policy,
         explicit => explicit,
     };
 
@@ -67,10 +65,10 @@ pub fn resolve_steam_mode_for(
     let host_installed = || crate::core::steam_host::host_steam_client_path().is_some();
 
     match effective {
-        // Explicitly configured to use the in-Wine runtime.
-        SteamRuntimePolicy::Enabled => {
+        // Explicitly configured to use the Steam-Wine client.
+        SteamWinePolicy::Enabled => {
             if master_installed() {
-                (SteamMode::InWineRuntime, "policy_enabled")
+                (SteamMode::InWineSteam, "policy_enabled")
             } else if steam_enabled && host_installed() {
                 // Configured for the runtime but it isn't installed — honour --steam
                 // by bridging to host Steam rather than silently disabling DRM.
@@ -80,7 +78,7 @@ pub fn resolve_steam_mode_for(
             }
         }
         // In-Wine runtime forbidden: --steam uses host Steam (or standalone).
-        SteamRuntimePolicy::Disabled => {
+        SteamWinePolicy::Disabled => {
             if steam_enabled && host_installed() {
                 (SteamMode::HostBridge, "host")
             } else if steam_enabled {
@@ -89,8 +87,8 @@ pub fn resolve_steam_mode_for(
                 (SteamMode::Standalone, "policy_disabled")
             }
         }
-        // Auto: --steam prefers host, else the in-Wine runtime, else standalone.
-        SteamRuntimePolicy::Auto => {
+        // Auto: --steam prefers host, else the Steam-Wine client, else standalone.
+        SteamWinePolicy::Auto => {
             if !steam_enabled {
                 // Opportunistically bridge a running host Steam.
                 if host_installed() && crate::core::steam_host::is_steam_running() {
@@ -102,7 +100,7 @@ pub fn resolve_steam_mode_for(
             } else if host_installed() {
                 (SteamMode::HostBridge, "host")
             } else if master_installed() {
-                (SteamMode::InWineRuntime, "steam_flag_no_host")
+                (SteamMode::InWineSteam, "steam_flag_no_host")
             } else {
                 (SteamMode::Standalone, "steam_flag_no_steam")
             }

@@ -70,6 +70,8 @@ pub struct BacklogEntry {
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
+    pub steam_deck: bool,
+    #[serde(default)]
     pub downloaded_bytes: u64,
     #[serde(default)]
     pub total_bytes: u64,

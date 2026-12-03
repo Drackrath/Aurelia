@@ -39,6 +39,7 @@ pub(crate) struct InstallCommand {
     pub(crate) library: Option<String>,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
 }
 
 pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<()> {
@@ -49,6 +50,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         dry_run,
         library,
         language,
+        steam_deck,
     } = command;
     let platform = platform.map(Into::into);
     // `--dry-run` reports the size estimate and stops — it never touches Steam or
@@ -65,6 +67,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         on_disk: 0,
         auto_attempts: 0,
         language,
+        steam_deck,
     };
     run_install(request, json).await
 }
@@ -80,6 +83,7 @@ pub(crate) struct InstallRequest {
     pub(crate) auto_attempts: u32,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
 }
 
 /// `app_id`'s appmanifest in `library`.
@@ -127,6 +131,7 @@ pub(crate) async fn install_with(
         on_disk,
         auto_attempts,
         language,
+        steam_deck,
     } = request;
 
     let dlc_parent = client.resolve_dlc_parent(app_id).await;
@@ -312,6 +317,7 @@ pub(crate) async fn install_with(
         is_dlc,
         restart_steam,
         language: language.clone(),
+        steam_deck,
         downloaded_bytes: on_disk,
         total_bytes: 0,
         reason: Some("install did not finish".into()),
@@ -331,6 +337,7 @@ pub(crate) async fn install_with(
                 library_override: Some(library_root.clone()),
                 language,
                 platform_override,
+                steam_deck,
                 ..Default::default()
             },
             Arc::clone(&state),
@@ -626,6 +633,7 @@ pub(crate) async fn resume_entries(
             auto_attempts,
             // Else the appmanifest keeps the earlier choice.
             language: entry.language.clone(),
+            steam_deck: entry.steam_deck,
         };
         let result = run_install(request, json).await;
         if auto

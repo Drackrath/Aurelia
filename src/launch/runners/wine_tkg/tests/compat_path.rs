@@ -7,7 +7,7 @@ fn shared_inwine_resolves_to_master_pfx() {
     let got = game_compat_data_path(
         Path::new("/games"),
         123,
-        SteamMode::InWineRuntime,
+        SteamMode::InWineSteam,
         SteamPrefixMode::Shared,
         &master,
     );
@@ -25,7 +25,7 @@ fn per_game_inwine_uses_appid_compatdata() {
     let got = game_compat_data_path(
         Path::new("/games"),
         123,
-        SteamMode::InWineRuntime,
+        SteamMode::InWineSteam,
         SteamPrefixMode::PerGame,
         &master,
     );
@@ -52,7 +52,7 @@ fn root_layout_master_falls_back_to_appid() {
     let got = game_compat_data_path(
         Path::new("/games"),
         123,
-        SteamMode::InWineRuntime,
+        SteamMode::InWineSteam,
         SteamPrefixMode::Shared,
         &master,
     );

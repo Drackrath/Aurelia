@@ -36,6 +36,9 @@ pub(crate) struct InstallArgs {
     /// language, falling back to English.
     #[arg(long, value_name = "LANGUAGE")]
     pub(crate) language: Option<String>,
+    /// Also install the depots Steam installs only on a Steam Deck.
+    #[arg(long)]
+    pub(crate) steam_deck: bool,
 }
 
 #[derive(clap::Subcommand)]

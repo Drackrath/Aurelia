@@ -403,7 +403,7 @@ pub(crate) async fn cmd_list(
             "unlicensed"
         };
         let mut branch = branch_suffix(g);
-        // Flag games whose only local copy lives in the in-Wine Steam runtime's own
+        // Flag games whose only local copy lives in the Steam-Wine client's own
         // library (installed via the in-Wine Steam, e.g. Family-Shared titles) — they
         // launch through the in-Wine Steam rather than Aurelia's Proton pipeline.
         if g.from_windows_steam {

@@ -44,8 +44,8 @@ fn unresolvable_name_falls_back_to_itself() {
 }
 
 #[test]
-fn steam_runtime_is_supported_on_desktop_targets() {
-    let result = ensure_steam_runtime_supported();
+fn steam_wine_is_supported_on_desktop_targets() {
+    let result = ensure_steam_wine_supported();
     if cfg!(any(target_os = "linux", target_os = "macos")) {
         assert!(result.is_ok());
     } else {

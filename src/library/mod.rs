@@ -58,7 +58,7 @@ pub struct InstalledAppInfo {
     /// SteamID64 of the account that owns this local install (`LastOwner` in the
     /// appmanifest). Differs from the logged-in user for Family-Shared games.
     pub last_owner: Option<u64>,
-    /// This install was found in the in-Wine Steam runtime's own library (inside the
+    /// This install was found in the Steam-Wine client's own library (inside the
     /// master prefix), not Aurelia's Linux library. Set by [`scan_installed_app_info`]
     /// when merging the Windows-Steam discovery pass.
     pub from_windows_steam: bool,

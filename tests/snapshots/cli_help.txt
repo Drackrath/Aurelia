@@ -53,7 +53,7 @@ Commands:
   cloud           Manage Steam Cloud saves for a game
   workshop        Manage Steam Workshop items for a game
   proton          Download and manage Proton/Wine runtimes
-  steam-runtime   Install, repair, or inspect the master Windows Steam runtime prefix
+  steam-wine      Install, repair, or inspect the Steam-Wine client prefix
   luxtorpeda      Manage the optional luxtorpeda native-engine plugin
   umu             Manage the optional umu-launcher plugin (Proton via umu)
   scripts         Manage per-game launch scripts
@@ -448,8 +448,8 @@ Commands:
   dlc-cache                        View or set DLC cache seconds
   country                          View or set the price country
   experimental                     View or set the experimental-features gate
-  steam-runtime-runner             View or set the Wine/Proton runner that hosts the Windows Steam runtime
-  steam-runtime-policy             View or set the global default Steam-integration policy for launches
+  steam-wine-runner                View or set the Wine/Proton runner that hosts the Steam-Wine client
+  steam-wine-policy                View or set the global default Steam-integration policy for launches
   install-resume                   View or set whether the daemon resumes interrupted installs when it starts. `manual` (default) waits for `install resume`; `auto` resumes `interrupted` backlog entries, never paused or stopped ones
   platform-switch-install          View or set when a game switched to another platform with `config game --platform` downloads that build (Linux). `play` (default) downloads it on the next `play`; `switch` downloads it as soon as the platform is set
   download-limit                   View or set the global download limit
@@ -640,13 +640,13 @@ Options:
   -S, --no-launch-script
           Clear the per-game launch script (falls back to the auto-detected script)
 
-  -r, --steam-runtime <auto|on|off>
-          Use the self-contained Windows Steam runtime for this game: `on` starts the master Steam client in Wine to satisfy Steamworks/DRM handshakes without the host Steam client. Requires `aurelia config steam-runtime-runner` and `aurelia steam-runtime install`. `auto` is the default (off)
+  -r, --steam-wine <auto|on|off>
+          Use the Steam-Wine client for this game: `on` starts the master Steam client in Wine to satisfy Steamworks/DRM handshakes without the host Steam client. Requires `aurelia config steam-wine-runner` and `aurelia steam-wine install`. `auto` is the default (off)
 
           Possible values:
           - auto: Default behavior (currently off)
           - on:   Start the master Steam client in Wine for this game's Steamworks/DRM handshake
-          - off:  Never use the master Steam runtime for this game
+          - off:  Never use the Steam-Wine client for this game
 
   -m, --steam-prefix-mode <shared|per-game>
           How the master Steam prefix backs this game: `shared` runs it in the master prefix directly; `per-game` copies Steam into the game's own prefix
@@ -919,12 +919,12 @@ Options:
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia config steam-runtime-policy =====
+===== aurelia config steam-wine-policy =====
 View or set the global default Steam-integration policy for launches.
 
-Applied when a game's own policy (`config game <id> --steam-runtime …`) is `auto`. Controls how `aurelia play --steam` provides Steam DRM / Steamworks: `auto` prefers the host Steam client and falls back to the in-Wine Steam runtime when no host Steam is installed; `on` always uses the in-Wine runtime; `off` never does (host Steam only). Omit the value to print the current setting.
+Applied when a game's own policy (`config game <id> --steam-wine …`) is `auto`. Controls how `aurelia play --steam` provides Steam DRM / Steamworks: `auto` prefers the host Steam client and falls back to the Steam-Wine client when no host Steam is installed; `on` always uses the Steam-Wine client; `off` never does (host Steam only). Omit the value to print the current setting.
 
-Usage: aurelia config steam-runtime-policy [OPTIONS] [POLICY]
+Usage: aurelia config steam-wine-policy [OPTIONS] [POLICY]
 
 Arguments:
   [POLICY]
@@ -933,7 +933,7 @@ Arguments:
           Possible values:
           - auto: Default behavior (currently off)
           - on:   Start the master Steam client in Wine for this game's Steamworks/DRM handshake
-          - off:  Never use the master Steam runtime for this game
+          - off:  Never use the Steam-Wine client for this game
 
 Options:
   -j, --json
@@ -945,12 +945,12 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-===== aurelia config steam-runtime-runner =====
-View or set the Wine/Proton runner that hosts the Windows Steam runtime.
+===== aurelia config steam-wine-runner =====
+View or set the Wine/Proton runner that hosts the Steam-Wine client.
 
-Used by `steam-runtime install`/`repair` to drive `SteamSetup.exe` and the background Steam client under a bare Wine. Accepts an installed runtime name (see `aurelia proton list`) such as `GE-Proton9-20` or `experimental`, or an absolute path to a Wine build. A Proton tree is fine — its bundled bare Wine is used automatically. Pass an empty value to clear it.
+Used by `steam-wine install`/`repair` to drive `SteamSetup.exe` and the background Steam client under a bare Wine. Accepts an installed runtime name (see `aurelia proton list`) such as `GE-Proton9-20` or `experimental`, or an absolute path to a Wine build. A Proton tree is fine — its bundled bare Wine is used automatically. Pass an empty value to clear it.
 
-Usage: aurelia config steam-runtime-runner [OPTIONS] [RUNNER]
+Usage: aurelia config steam-wine-runner [OPTIONS] [RUNNER]
 
 Arguments:
   [RUNNER]
@@ -1361,6 +1361,7 @@ Options:
   -d, --dry-run              Don't install — just report the estimated download and on-disk size and the language choices (from PICS, no files fetched). Pair with `--json` for tooling
   -l, --library <LIBRARY>    Steam library folder (drive/location) to install into. A library root containing a `steamapps` directory, as listed by `aurelia libraries`. Defaults to the configured `steam_library_path`
       --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the manifest, Steam client or config language, falling back to English
+      --steam-deck           Also install the depots Steam installs only on a Steam Deck
   -j, --json                 Emit output (and errors) as JSON. Works with every command
   -v, --verbose...           Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help                 Print help
@@ -1801,12 +1802,12 @@ Options:
           [possible values: windows, linux]
 
   -m, --steam-mode <STEAM_MODE>
-          Steam integration for a Windows build, for this launch only: `runtime` (in-Wine Steam), `host` (bridge to host Steam) or `none` (standalone). Overrides the configured Steam-runtime policy
+          Steam integration for a Windows build, for this launch only: `wine` (Steam-Wine client), `host` (bridge to host Steam) or `none` (standalone). Overrides the configured Steam-Wine policy
 
           Possible values:
-          - runtime: The in-Wine Steam runtime
-          - host:    Bridge to the host Steam client
-          - none:    Standalone, no Steam client
+          - wine: The Steam-Wine client
+          - host: Bridge to the host Steam client
+          - none: Standalone, no Steam client
 
       --launch-option <ID>
           Start this entry from `aurelia launch-options`, by its id, instead of the default one
@@ -2162,18 +2163,18 @@ Options:
   -v, --verbose...         Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help               Print help
 
-===== aurelia steam-runtime =====
-Install, repair, or inspect the master Windows Steam runtime prefix
+===== aurelia steam-wine =====
+Install, repair, or inspect the Steam-Wine client prefix
 
-Usage: aurelia steam-runtime [OPTIONS] <COMMAND>
+Usage: aurelia steam-wine [OPTIONS] <COMMAND>
 
 Commands:
-  install    Download SteamSetup.exe (if needed) and install Steam into the master prefix. Requires `steam_runtime_runner` to be configured
-  repair     Stop Steam, back up the master prefix (timestamped `.bak-*`), then reinstall. Requires `steam_runtime_runner` to be configured
-  uninstall  Remove the master Windows Steam prefix entirely (uninstall the runtime). Stops any Steam running in it first, then deletes the whole master prefix (including any `.bak-*`). Reinstall later with `steam-runtime install`
-  login      (Re-)start the in-Wine Steam client interactively so you can sign in — use after the runtime's Steam session expired, or to switch accounts. Does NOT reinstall. The in-Wine Steam keeps its own login (separate from `aurelia login`). Requires `steam_runtime_runner` and an installed runtime [alias: relogin]
+  install    Download SteamSetup.exe (if needed) and install Steam into the master prefix. Requires `steam_wine_runner` to be configured
+  repair     Stop Steam, back up the master prefix (timestamped `.bak-*`), then reinstall. Requires `steam_wine_runner` to be configured
+  uninstall  Remove the master Windows Steam prefix entirely (uninstall the Steam-Wine client). Stops any Steam running in it first, then deletes the whole master prefix (including any `.bak-*`). Reinstall later with `steam-wine install`
+  login      (Re-)start the in-Wine Steam client interactively so you can sign in — use after its Steam session expired, or to switch accounts. Does NOT reinstall. The in-Wine Steam keeps its own login (separate from `aurelia login`). Requires `steam_wine_runner` and an installed Steam-Wine client [alias: relogin]
   stop       Stop the in-Wine Steam client running in the master prefix (kills its Wine session), without uninstalling. Use to shut down a Steam started by `login` or one left running after a game launch
-  status     Show the resolved master prefix, layout, whether steam.exe is present, and whether a Steam-runtime runner is configured
+  status     Show the resolved master prefix, layout, whether steam.exe is present, and whether a Steam-Wine runner is configured
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2181,10 +2182,10 @@ Options:
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia steam-runtime install =====
-Download SteamSetup.exe (if needed) and install Steam into the master prefix. Requires `steam_runtime_runner` to be configured
+===== aurelia steam-wine install =====
+Download SteamSetup.exe (if needed) and install Steam into the master prefix. Requires `steam_wine_runner` to be configured
 
-Usage: aurelia steam-runtime install [OPTIONS]
+Usage: aurelia steam-wine install [OPTIONS]
 
 Options:
   -r, --reinstall   Remove the existing master Steam prefix first, then install a fresh copy. Use when Steam reports a corrupted install ("please reinstall"). Unlike `repair` (which keeps a `.bak`), this deletes the old prefix outright
@@ -2192,50 +2193,50 @@ Options:
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia steam-runtime login =====
-(Re-)start the in-Wine Steam client interactively so you can sign in — use after the runtime's Steam session expired, or to switch accounts. Does NOT reinstall. The in-Wine Steam keeps its own login (separate from `aurelia login`). Requires `steam_runtime_runner` and an installed runtime
+===== aurelia steam-wine login =====
+(Re-)start the in-Wine Steam client interactively so you can sign in — use after its Steam session expired, or to switch accounts. Does NOT reinstall. The in-Wine Steam keeps its own login (separate from `aurelia login`). Requires `steam_wine_runner` and an installed Steam-Wine client
 
-Usage: aurelia steam-runtime login [OPTIONS]
-
-Options:
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
-
-===== aurelia steam-runtime repair =====
-Stop Steam, back up the master prefix (timestamped `.bak-*`), then reinstall. Requires `steam_runtime_runner` to be configured
-
-Usage: aurelia steam-runtime repair [OPTIONS]
+Usage: aurelia steam-wine login [OPTIONS]
 
 Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia steam-runtime status =====
-Show the resolved master prefix, layout, whether steam.exe is present, and whether a Steam-runtime runner is configured
+===== aurelia steam-wine repair =====
+Stop Steam, back up the master prefix (timestamped `.bak-*`), then reinstall. Requires `steam_wine_runner` to be configured
 
-Usage: aurelia steam-runtime status [OPTIONS]
+Usage: aurelia steam-wine repair [OPTIONS]
 
 Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia steam-runtime stop =====
+===== aurelia steam-wine status =====
+Show the resolved master prefix, layout, whether steam.exe is present, and whether a Steam-Wine runner is configured
+
+Usage: aurelia steam-wine status [OPTIONS]
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
+===== aurelia steam-wine stop =====
 Stop the in-Wine Steam client running in the master prefix (kills its Wine session), without uninstalling. Use to shut down a Steam started by `login` or one left running after a game launch
 
-Usage: aurelia steam-runtime stop [OPTIONS]
+Usage: aurelia steam-wine stop [OPTIONS]
 
 Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
-===== aurelia steam-runtime uninstall =====
-Remove the master Windows Steam prefix entirely (uninstall the runtime). Stops any Steam running in it first, then deletes the whole master prefix (including any `.bak-*`). Reinstall later with `steam-runtime install`
+===== aurelia steam-wine uninstall =====
+Remove the master Windows Steam prefix entirely (uninstall the Steam-Wine client). Stops any Steam running in it first, then deletes the whole master prefix (including any `.bak-*`). Reinstall later with `steam-wine install`
 
-Usage: aurelia steam-runtime uninstall [OPTIONS]
+Usage: aurelia steam-wine uninstall [OPTIONS]
 
 Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command

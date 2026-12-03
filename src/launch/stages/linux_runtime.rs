@@ -117,7 +117,7 @@ async fn tool_runtime(ctx: &PipelineContext) -> Option<(Runtime, PathBuf)> {
         launcher,
         ctx.steam_enabled,
     );
-    if mode == crate::launch::runners::wine_tkg::steam_mode::SteamMode::InWineRuntime {
+    if mode == crate::launch::runners::wine_tkg::steam_mode::SteamMode::InWineSteam {
         return None;
     }
     let root = spec.program.parent()?.to_path_buf();

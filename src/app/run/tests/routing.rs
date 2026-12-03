@@ -79,16 +79,15 @@ fn relative_path_args_resolve_against_cwd() {
     let expected = cwd.join("./runners/p").to_string_lossy().into_owned();
     assert_eq!(proton, Some(expected));
 
-    // Steam-runtime runner: path, name, clear.
+    // Steam-Wine runner: path, name, clear.
     let runner_of = |arg: &str| {
-        let mut cli =
-            Cli::try_parse_from(["aurelia", "config", "steam-runtime-runner", arg]).unwrap();
+        let mut cli = Cli::try_parse_from(["aurelia", "config", "steam-wine-runner", arg]).unwrap();
         absolutize_path_args(&mut cli.command);
         let Command::Config {
-            command: ConfigCommand::SteamRuntimeRunner { runner },
+            command: ConfigCommand::SteamWineRunner { runner },
         } = cli.command
         else {
-            panic!("expected steam-runtime-runner");
+            panic!("expected steam-wine-runner");
         };
         runner
     };

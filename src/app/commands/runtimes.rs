@@ -369,30 +369,30 @@ pub(crate) async fn cmd_proton_default(version: String, json: bool) -> Result<()
     Ok(())
 }
 
-/// Config, refusing when the platform can't host the runtime or the runner is unset.
-async fn steam_runtime_config(gerund: &str) -> Result<aurelia::core::config::LauncherConfig> {
+/// Config, refusing when the platform can't host Steam-Wine or the runner is unset.
+async fn steam_wine_config(gerund: &str) -> Result<aurelia::core::config::LauncherConfig> {
     // A corrupt config is reported first; then the platform, since no runner
     // choice makes this work off Linux.
     let config = load_launcher_config().await?;
-    aurelia::core::runner::ensure_steam_runtime_supported()?;
-    if config.steam_runtime_runner.as_os_str().is_empty() {
+    aurelia::core::runner::ensure_steam_wine_supported()?;
+    if config.steam_wine_runner.as_os_str().is_empty() {
         bail!(
             "{}",
-            aurelia::core::runner::steam_runtime_runner_unset_msg(gerund)
+            aurelia::core::runner::steam_wine_runner_unset_msg(gerund)
         );
     }
     Ok(config)
 }
 
-/// `steam-runtime install`: install Steam into the master Windows prefix.
-pub(crate) async fn cmd_steam_runtime_install(reinstall: bool, json: bool) -> Result<()> {
+/// `steam-wine install`: install Steam into the master Windows prefix.
+pub(crate) async fn cmd_steam_wine_install(reinstall: bool, json: bool) -> Result<()> {
     // Pre-check here (before install_master_steam downloads SteamSetup.exe) so an
     // unconfigured runner fails fast with an actionable message and no wasted work.
-    let config = steam_runtime_config("installing").await?;
+    let config = steam_wine_config("installing").await?;
     // `--reinstall`: wipe the old (possibly corrupted) prefix first, then install fresh.
     if reinstall {
         if !json {
-            cli_println!("Removing the existing Windows Steam runtime ...");
+            cli_println!("Removing the existing Steam-Wine client ...");
         }
         aurelia::launch::uninstall_master_steam().await?;
     }
@@ -411,7 +411,7 @@ pub(crate) async fn cmd_steam_runtime_install(reinstall: bool, json: bool) -> Re
         } else {
             "installed"
         };
-        cli_println!("Master Steam runtime {verb}; Steam client started.");
+        cli_println!("Steam-Wine client {verb}; Steam client started.");
         if let Some(exe) = &steam_cfg.steam_exe {
             cli_println!("steam.exe path    : {}", exe.display());
         }
@@ -419,8 +419,8 @@ pub(crate) async fn cmd_steam_runtime_install(reinstall: bool, json: bool) -> Re
     Ok(())
 }
 
-/// `steam-runtime uninstall`: remove the master Windows Steam prefix entirely.
-pub(crate) async fn cmd_steam_runtime_uninstall(json: bool) -> Result<()> {
+/// `steam-wine uninstall`: remove the master Windows Steam prefix entirely.
+pub(crate) async fn cmd_steam_wine_uninstall(json: bool) -> Result<()> {
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     let existed = steam_cfg.root_dir.exists();
     aurelia::launch::uninstall_master_steam().await?;
@@ -431,19 +431,19 @@ pub(crate) async fn cmd_steam_runtime_uninstall(json: bool) -> Result<()> {
         }));
     } else if existed {
         cli_println!(
-            "Removed the master Windows Steam runtime ({}).",
+            "Removed the Steam-Wine client ({}).",
             steam_cfg.root_dir.display()
         );
-        cli_println!("Reinstall with `aurelia steam-runtime install`.");
+        cli_println!("Reinstall with `aurelia steam-wine install`.");
     } else {
-        cli_println!("No master Windows Steam runtime was installed — nothing to remove.");
+        cli_println!("No Steam-Wine client was installed — nothing to remove.");
     }
     Ok(())
 }
 
-/// `steam-runtime repair`: back up the master prefix and reinstall.
-pub(crate) async fn cmd_steam_runtime_repair(json: bool) -> Result<()> {
-    let config = steam_runtime_config("repairing").await?;
+/// `steam-wine repair`: back up the master prefix and reinstall.
+pub(crate) async fn cmd_steam_wine_repair(json: bool) -> Result<()> {
+    let config = steam_wine_config("repairing").await?;
     aurelia::launch::repair_master_steam(&config).await?;
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     if json {
@@ -452,15 +452,15 @@ pub(crate) async fn cmd_steam_runtime_repair(json: bool) -> Result<()> {
             "steam_exe": steam_cfg.steam_exe,
         }));
     } else {
-        cli_println!("Master Steam runtime repaired (backed up old prefix, reinstalled).");
+        cli_println!("Steam-Wine client repaired (backed up old prefix, reinstalled).");
     }
     Ok(())
 }
 
-/// `steam-runtime login`: (re-)start the in-Wine Steam client interactively so the
+/// `steam-wine login`: (re-)start the in-Wine Steam client interactively so the
 /// user can sign in again (expired session, or switching accounts) without a reinstall.
-pub(crate) async fn cmd_steam_runtime_login(json: bool) -> Result<()> {
-    let config = steam_runtime_config("signing in").await?;
+pub(crate) async fn cmd_steam_wine_login(json: bool) -> Result<()> {
+    let config = steam_wine_config("signing in").await?;
     aurelia::launch::relogin_master_steam(&config).await?;
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     if json {
@@ -469,7 +469,7 @@ pub(crate) async fn cmd_steam_runtime_login(json: bool) -> Result<()> {
             "wine_prefix": steam_cfg.wine_prefix,
         }));
     } else {
-        cli_println!("Started the Windows Steam client for the master runtime.");
+        cli_println!("Started the Steam-Wine client.");
         cli_println!("Sign in (username/password + Steam Guard) in the Steam window that appears.");
         cli_println!("The login is saved in the master prefix and reused by `play --steam`.");
         cli_println!("You can close Steam once it shows you as signed in.");
@@ -477,8 +477,8 @@ pub(crate) async fn cmd_steam_runtime_login(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `steam-runtime stop`: kill the in-Wine Steam client running in the master prefix.
-pub(crate) async fn cmd_steam_runtime_stop(json: bool) -> Result<()> {
+/// `steam-wine stop`: kill the in-Wine Steam client running in the master prefix.
+pub(crate) async fn cmd_steam_wine_stop(json: bool) -> Result<()> {
     let was_running = aurelia::launch::stop_master_steam();
     if json {
         print_json(&serde_json::json!({
@@ -492,12 +492,12 @@ pub(crate) async fn cmd_steam_runtime_stop(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `steam-runtime status`: report the resolved master prefix and configuration.
-pub(crate) async fn cmd_steam_runtime_status(json: bool) -> Result<()> {
+/// `steam-wine status`: report the resolved master prefix and configuration.
+pub(crate) async fn cmd_steam_wine_status(json: bool) -> Result<()> {
     let config = load_launcher_config().await?;
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     let steam_exe_present = steam_cfg.steam_exe.is_some();
-    let runner = config.steam_runtime_runner.to_string_lossy().to_string();
+    let runner = config.steam_wine_runner.to_string_lossy().to_string();
     let runner_configured = !runner.is_empty();
     let running =
         aurelia::steam_client::SteamClient::is_steam_running_in_prefix(&steam_cfg.wine_prefix);
@@ -514,15 +514,15 @@ pub(crate) async fn cmd_steam_runtime_status(json: bool) -> Result<()> {
             "logged_in": logged_in,
             "saved_login": saved_login,
             "running": running,
-            "steam_runtime_runner": runner_configured.then_some(runner.clone()),
-            "steam_runtime_runner_configured": runner_configured,
-            "supported": aurelia::core::runner::STEAM_RUNTIME_SUPPORTED,
+            "steam_wine_runner": runner_configured.then_some(runner.clone()),
+            "steam_wine_runner_configured": runner_configured,
+            "supported": aurelia::core::runner::STEAM_WINE_SUPPORTED,
         }));
     } else {
-        if !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED {
+        if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
             cli_println!(
                 "Supported here    : no — {}",
-                aurelia::core::runner::steam_runtime_unsupported_msg()
+                aurelia::core::runner::steam_wine_unsupported_msg()
             );
         }
         cli_println!("Master Steam root : {}", steam_cfg.root_dir.display());

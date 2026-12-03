@@ -1,5 +1,5 @@
-//! `config game <appid> --steam-runtime <auto|on|off>` — the CLI setter for the per-game
-//! Steam-runtime policy that gates the self-contained Windows Steam runtime at launch.
+//! `config game <appid> --steam-wine <auto|on|off>` — the CLI setter for the per-game
+//! Steam-Wine policy that gates the Steam-Wine client at launch.
 //!
 //! Before this, the only way to enable it was hand-editing `user_apps.json` (every
 //! non-defaulted field required, and a typo silently dropped all per-game config at
@@ -25,24 +25,21 @@ fn sandbox() -> TempDir {
 #[test]
 fn enabling_writes_a_complete_valid_user_apps_entry() {
     let tmp = sandbox();
-    let o = aurelia(
-        tmp.path(),
-        &["config", "game", "570", "--steam-runtime", "on"],
-    );
+    let o = aurelia(tmp.path(), &["config", "game", "570", "--steam-wine", "on"]);
     assert!(o.status.success(), "{}", out(&o));
-    assert!(out(&o).contains("Steam runtime: on"), "{}", out(&o));
+    assert!(out(&o).contains("Steam-Wine: on"), "{}", out(&o));
 
     let json = fs::read_to_string(tmp.path().join("user_apps.json")).unwrap();
     // The whole point: the setter writes a full entry, not a partial one that would fail
     // to parse. Round-tripping it back through the CLI must succeed.
     assert!(
-        json.contains("\"steam_runtime_policy\": \"Enabled\""),
+        json.contains("\"steam_wine_policy\": \"Enabled\""),
         "{json}"
     );
     assert!(json.contains("\"launch_options\""), "{json}"); // a non-defaulted field is present
     let view = aurelia(tmp.path(), &["config", "game", "570"]);
     assert!(view.status.success(), "{}", out(&view));
-    assert!(out(&view).contains("Steam runtime: on"), "{}", out(&view));
+    assert!(out(&view).contains("Steam-Wine: on"), "{}", out(&view));
 }
 
 #[test]
@@ -62,16 +59,16 @@ fn off_and_auto_are_distinct() {
     assert!(
         out(&aurelia(
             tmp.path(),
-            &["config", "game", "570", "--steam-runtime", "off"]
+            &["config", "game", "570", "--steam-wine", "off"]
         ))
-        .contains("Steam runtime: off")
+        .contains("Steam-Wine: off")
     );
     assert!(
         out(&aurelia(
             tmp.path(),
-            &["config", "game", "570", "--steam-runtime", "auto"]
+            &["config", "game", "570", "--steam-wine", "auto"]
         ))
-        .contains("Steam runtime: auto")
+        .contains("Steam-Wine: auto")
     );
 }
 
@@ -82,7 +79,7 @@ fn corrupt_user_apps_errors_instead_of_resetting() {
     let tmp = sandbox();
     fs::write(
         tmp.path().join("user_apps.json"),
-        r#"{ "570": { "steam_runtime_policy": Enabled } }"#,
+        r#"{ "570": { "steam_wine_policy": Enabled } }"#,
     )
     .unwrap();
 
@@ -99,10 +96,7 @@ fn setter_refuses_to_overwrite_a_corrupt_file() {
     let corrupt = r#"{ "570": { bad json } }"#;
     fs::write(tmp.path().join("user_apps.json"), corrupt).unwrap();
 
-    let o = aurelia(
-        tmp.path(),
-        &["config", "game", "570", "--steam-runtime", "on"],
-    );
+    let o = aurelia(tmp.path(), &["config", "game", "570", "--steam-wine", "on"]);
     assert!(!o.status.success(), "{}", out(&o));
     assert_eq!(
         fs::read_to_string(tmp.path().join("user_apps.json")).unwrap(),
