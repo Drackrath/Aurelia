@@ -5,7 +5,7 @@
 //! hash, so only chunks found nowhere on disk are downloaded. The old build
 //! stays whole until the switch finishes, so an interrupted one leaves a
 //! valid install behind.
-use super::depot_files::ListedFile;
+use super::depot_files::{ListedFile, listing};
 use super::*;
 use crate::library::depot_browser::{EntryKind, entry_kind};
 use sha1::Digest;
@@ -13,6 +13,9 @@ use std::io::{Read, Seek, SeekFrom, Write};
 
 /// `(source app, depot, manifest)`.
 pub(super) type Depot = (u32, u32, u64);
+
+/// Manifests already read, by `(depot, manifest)`.
+pub(super) type Manifests = HashMap<(u32, u64), steam_cdn::DepotManifest>;
 
 /// An install replacing a build of another platform.
 pub(crate) struct PlatformSwitch {
@@ -115,7 +118,7 @@ impl PlatformSwitch {
                 state.downloaded_bytes = estimate * count / depots;
             }
         };
-        let files = client.switch_files(&old, &new, &self.kept, listed).await?;
+        let (files, _) = client.switch_files(&old, &new, &self.kept, listed).await?;
         let total: u64 = files
             .new
             .iter()
@@ -474,43 +477,57 @@ impl SteamClient {
         new: &[Depot],
         kept: &[Depot],
         listed: impl Fn(u64),
-    ) -> Result<SwitchFiles> {
+    ) -> Result<(SwitchFiles, Manifests)> {
+        // A depot the new build leaves as it was is in both: read it once.
+        let mut sides: HashMap<Depot, Vec<u8>> = HashMap::new();
+        for (side, depots) in [(0, old), (1, new), (2, kept)] {
+            for &depot in depots {
+                sides.entry(depot).or_default().push(side);
+            }
+        }
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
         let mut tasks = tokio::task::JoinSet::new();
-        let jobs = [(0, old), (1, new), (2, kept)]
-            .into_iter()
-            .flat_map(|(side, depots)| depots.iter().map(move |&depot| (side, depot)));
-        for (side, (app, depot, manifest)) in jobs {
+        for ((app, depot, manifest), sides) in sides {
             let client = self.clone();
             let limit = Arc::clone(&limit);
             tasks.spawn(async move {
                 let _permit = limit.acquire_owned().await;
-                (
-                    side,
-                    depot,
-                    client.fetch_manifest_listing(app, depot, manifest).await,
-                )
+                let fetched = client.fetch_manifest(app, depot, manifest).await;
+                (sides, depot, manifest, fetched)
             });
         }
         let mut files = SwitchFiles::default();
+        let mut manifests = Manifests::new();
         let mut done = 0;
         while let Some(joined) = tasks.join_next().await {
-            let (side, depot, listing) = joined.context("failed reading the depot listings")?;
-            done += 1;
+            let (sides, depot, manifest_id, fetched) =
+                joined.context("failed reading the depot listings")?;
+            done += sides.len() as u64;
             listed(done);
-            match (side, listing) {
-                (0, Ok(list)) => files.old.extend(list),
-                (1, Ok(list)) => files.new.extend(list),
-                (_, Ok(list)) => files.kept.extend(list),
-                (0, Err(e)) => {
-                    tracing::warn!("manifest of old depot {depot}: {e}");
-                    files.old_unread = true;
+            let manifest = match fetched {
+                Ok(manifest) => manifest,
+                Err(e) => {
+                    if sides.contains(&0) {
+                        tracing::warn!("manifest of old depot {depot}: {e}");
+                        files.old_unread = true;
+                    }
+                    if sides.iter().any(|&side| side != 0) {
+                        files.unknown.insert(depot, e);
+                    }
+                    continue;
                 }
-                (_, Err(e)) => {
-                    files.unknown.insert(depot, e);
+            };
+            for side in &sides {
+                match side {
+                    0 => files.old.extend(listing(&manifest)),
+                    1 => files.new.extend(listing(&manifest)),
+                    _ => files.kept.extend(listing(&manifest)),
                 }
             }
+            if sides.contains(&1) {
+                manifests.insert((depot, manifest_id), manifest);
+            }
         }
-        Ok(files)
+        Ok((files, manifests))
     }
 }

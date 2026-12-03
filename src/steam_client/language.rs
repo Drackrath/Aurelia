@@ -388,6 +388,7 @@ impl SteamClient {
                         depot_sizes: HashMap::new(),
                         trusted_files: Arc::default(),
                         only_files: Some(Arc::clone(&stage.changed)),
+                        manifests: Some(&stage.manifests),
                     },
                 )
                 .await
