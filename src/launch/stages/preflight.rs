@@ -121,8 +121,10 @@ impl PipelineStage for PreflightStage {
                 }
                 ctx.resolved_executable_path = Some(game_exe_path.to_path_buf());
 
-                let looks_like_path = game_exe_path.is_absolute()
-                    || (game_exe_path.components().count() > 1 && !game_exe.starts_with('-'));
+                let is_url = crate::steam_client::is_launch_url(game_exe);
+                let looks_like_path = !is_url
+                    && (game_exe_path.is_absolute()
+                        || (game_exe_path.components().count() > 1 && !game_exe.starts_with('-')));
                 if looks_like_path {
                     if !game_exe_path.exists() {
                         let fallback_path = ctx

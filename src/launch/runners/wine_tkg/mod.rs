@@ -194,6 +194,10 @@ impl Runner for WineTkgRunner {
         let game = ctx.launch_info.command(ctx.install_dir()?);
 
         spec.cwd = Some(game.cwd);
+        // Bare wine needs ShellExecute for URLs.
+        if ctx.launch_info.is_url() && !use_umu && spec.args.is_empty() {
+            spec.args.push("start".to_string());
+        }
         spec.args.push(game.program.to_string_lossy().to_string());
         spec.args.extend(game.args);
 

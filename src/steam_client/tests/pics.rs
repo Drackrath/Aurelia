@@ -182,3 +182,15 @@ fn available_platforms_lists_mac_depots() {
     );
     assert_eq!(available_platforms(None), vec![DepotPlatform::Windows]);
 }
+
+#[test]
+fn ea_url_entry_is_a_windows_build() {
+    // Mass Effect Legendary Edition, 1328670.
+    let vdf = launch_vdf(
+        r#""0" { "executable" "steam2ea://launchgame/1328670?platform=steam&theme=met" }"#,
+    );
+    assert_eq!(
+        parsed_targets(&vdf, DepotPlatform::Linux),
+        [LaunchTarget::WindowsProton]
+    );
+}

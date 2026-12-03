@@ -26,6 +26,8 @@ impl PipelineStage for ResolveDllProvidersStage {
             })?;
 
         let (exe_path, game_exe_dir) = match &ctx.launch_info {
+            // URL launches have no exe dir.
+            Some(info) if info.is_url() => (install.to_path_buf(), install.to_path_buf()),
             Some(info) => {
                 let exe = info.command(install).program;
                 let dir = exe.parent().unwrap_or(install).to_path_buf();
