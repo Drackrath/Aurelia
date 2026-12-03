@@ -297,25 +297,44 @@ impl Stage {
         }) {
             bail!("a link leads {rel} out of the install, so nothing was moved in");
         }
+        // Left by a commit that died; this one numbers its entries the same way.
+        let _ = std::fs::remove_dir_all(self.dir.with_extension("old"));
+        let mut journal = Journal::default();
+        self.swap_in(&mut journal).map_err(|e| {
+            if journal.undo() {
+                e
+            } else {
+                e.context("some files could not be put back; run the command again to finish")
+            }
+        })
+    }
+
+    /// Move the build in, logging each step in `journal` for a failure to undo.
+    fn swap_in(&self, journal: &mut Journal) -> Result<()> {
         // While the old folders and links still lead where the old build put them.
-        super::language::delete_files(&self.root, &self.removed);
+        let pruned = super::language::remove_files(&self.root, &self.removed, |path| {
+            // Left in place on failure, as a failed delete leaves it.
+            let _ = self.set_aside(journal, path);
+        });
+        journal.0.extend(pruned.into_iter().map(Step::Pruned));
         for dir in &self.dirs {
             if let Some(path) = super::language::confined_path(&self.root, dir) {
                 // An old file or link where the new build has a folder.
                 if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir()) {
-                    std::fs::remove_file(&path)
-                        .with_context(|| format!("failed removing {}", path.display()))?;
+                    self.set_aside(journal, &path)?;
                 }
-                std::fs::create_dir_all(&path)
-                    .with_context(|| format!("failed creating {}", path.display()))?;
+                journal.create_dir(&path)?;
             }
         }
-        self.move_in(self.changed.iter())?;
-        self.move_in(&self.links)
+        self.move_in(journal, self.changed.iter().chain(&self.links))
     }
 
     /// Rename staged entries over their live paths.
-    fn move_in<'a>(&self, paths: impl IntoIterator<Item = &'a String>) -> Result<()> {
+    fn move_in<'a>(
+        &self,
+        journal: &mut Journal,
+        paths: impl IntoIterator<Item = &'a String>,
+    ) -> Result<()> {
         for rel in paths {
             let (Some(from), Some(to)) = (
                 super::language::confined_path(&self.dir, rel),
@@ -327,18 +346,22 @@ impl Stage {
             if std::fs::symlink_metadata(&from).is_err() {
                 continue;
             }
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("failed creating {}", parent.display()))?;
+            match std::fs::symlink_metadata(&to) {
+                // An old empty folder; one holding files fails the move.
+                Ok(m) if m.is_dir() => journal.prune(&to),
+                Ok(_) => self.set_aside(journal, &to)?,
+                Err(_) => {}
             }
-            // An old empty folder; one holding files fails the move.
-            if std::fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
-                let _ = std::fs::remove_dir(&to);
-            }
-            std::fs::rename(&from, &to)
-                .with_context(|| format!("failed moving {} into place", to.display()))?;
+            journal.rename(&from, &to)?;
         }
         Ok(())
+    }
+
+    /// Move the live entry at `path` beside the stage, under a fresh number so
+    /// it never lands behind a folder or link set aside before it.
+    fn set_aside(&self, journal: &mut Journal, path: &Path) -> Result<()> {
+        let aside = self.dir.with_extension("old");
+        journal.rename(path, &aside.join(journal.0.len().to_string()))
     }
 
     pub(super) fn discard(self) {
@@ -357,10 +380,72 @@ fn remove_at(dir: &Path) {
     {
         tracing::warn!("could not remove {}: {e}", dir.display());
     }
+    let _ = std::fs::remove_dir_all(dir.with_extension("old"));
     let _ = std::fs::remove_file(dir.with_extension("target"));
     // The shared folder, once empty.
     if let Some(staging) = dir.parent() {
         let _ = std::fs::remove_dir(staging);
+    }
+}
+
+/// The steps of a commit so far, oldest first, for a failure to undo.
+#[derive(Default)]
+struct Journal(Vec<Step>);
+
+#[derive(Debug)]
+enum Step {
+    Made(PathBuf),
+    /// Renamed from the first path to the second.
+    Moved(PathBuf, PathBuf),
+    Pruned(PathBuf),
+}
+
+impl Journal {
+    /// Make `dir` and any missing parents.
+    fn create_dir(&mut self, dir: &Path) -> Result<()> {
+        if dir.is_dir() {
+            return Ok(());
+        }
+        if let Some(parent) = dir.parent() {
+            self.create_dir(parent)?;
+        }
+        std::fs::create_dir(dir).with_context(|| format!("failed creating {}", dir.display()))?;
+        self.0.push(Step::Made(dir.into()));
+        Ok(())
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
+        if let Some(parent) = to.parent() {
+            self.create_dir(parent)?;
+        }
+        std::fs::rename(from, to)
+            .with_context(|| format!("failed moving {} to {}", from.display(), to.display()))?;
+        self.0.push(Step::Moved(from.into(), to.into()));
+        Ok(())
+    }
+
+    /// Remove `dir` if it is empty.
+    fn prune(&mut self, dir: &Path) {
+        if std::fs::remove_dir(dir).is_ok() {
+            self.0.push(Step::Pruned(dir.into()));
+        }
+    }
+
+    /// Undo every step, newest first, returning whether all came back.
+    fn undo(self) -> bool {
+        let mut whole = true;
+        for step in self.0.into_iter().rev() {
+            let undone = match &step {
+                Step::Made(dir) => std::fs::remove_dir(dir),
+                Step::Moved(from, to) => std::fs::rename(to, from),
+                Step::Pruned(dir) => std::fs::create_dir(dir),
+            };
+            if let Err(e) = undone {
+                tracing::warn!("could not undo {step:?}: {e}");
+                whole = false;
+            }
+        }
+        whole
     }
 }
 

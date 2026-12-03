@@ -236,9 +236,22 @@ pub(crate) fn confined_path(root: &Path, rel: &str) -> Option<PathBuf> {
 /// leads out of `root`.
 pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
     let mut removed = 0;
+    remove_files(root, files, |path| {
+        removed += usize::from(std::fs::remove_file(path).is_ok());
+    });
+    removed
+}
+
+/// [`delete_files`], with each file or link handed to `remove`. Returns the
+/// folders removed, deepest first.
+pub(crate) fn remove_files(
+    root: &Path,
+    files: &[String],
+    mut remove: impl FnMut(&Path),
+) -> Vec<PathBuf> {
     let mut dirs = HashSet::new();
     let Ok(real) = root.canonicalize() else {
-        return 0;
+        return Vec::new();
     };
     for rel in files {
         let Some(path) = confined_path(root, rel) else {
@@ -255,8 +268,8 @@ pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
         // Links too, dangling or to folders.
         match std::fs::symlink_metadata(&path) {
             Ok(m) if m.is_dir() => _ = dirs.insert(path.clone()),
-            Ok(_) if std::fs::remove_file(&path).is_ok() => removed += 1,
-            _ => {}
+            Ok(_) => remove(&path),
+            Err(_) => {}
         }
         let mut parent = path.parent();
         while let Some(dir) = parent.filter(|d| d.starts_with(root) && *d != root) {
@@ -267,10 +280,8 @@ pub(crate) fn delete_files(root: &Path, files: &[String]) -> usize {
     // Deepest first; non-empty ones fail.
     let mut dirs: Vec<_> = dirs.into_iter().collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for dir in dirs {
-        let _ = std::fs::remove_dir(dir);
-    }
-    removed
+    dirs.retain(|dir| std::fs::remove_dir(dir).is_ok());
+    dirs
 }
 
 impl SteamClient {
