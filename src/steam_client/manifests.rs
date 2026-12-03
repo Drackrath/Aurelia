@@ -294,9 +294,8 @@ impl SteamClient {
         self.resolve_install_game_info(appid).await.0
     }
 
-    /// Enable or disable an owned DLC by editing the base game's appmanifest
-    /// `DisabledDLC` lists. Returns the base game's appid.
-    pub async fn set_dlc_enabled(&self, dlc_appid: u32, enabled: bool) -> Result<u32> {
+    /// The base game of DLC `dlc_appid` and the appmanifest that enables it.
+    pub async fn dlc_base_manifest(&self, dlc_appid: u32) -> Result<(u32, PathBuf)> {
         let base_appid = self.resolve_dlc_parent(dlc_appid).await.ok_or_else(|| {
             anyhow!("app {dlc_appid} is not a DLC, or its base game could not be determined")
         })?;
@@ -305,9 +304,18 @@ impl SteamClient {
         if !manifest.exists() {
             bail!("base game (app {base_appid}) for DLC {dlc_appid} is not installed");
         }
+        Ok((base_appid, manifest))
+    }
 
-        let lease = self.lease_steam_files(&[&manifest]).await?;
-        lease.edit(&manifest, |raw| {
+    /// Enable or disable an owned DLC by editing the `DisabledDLC` list of its
+    /// base game's leased appmanifest.
+    pub fn set_dlc_enabled(
+        lease: &Lease,
+        manifest: &Path,
+        dlc_appid: u32,
+        enabled: bool,
+    ) -> Result<()> {
+        lease.edit(manifest, |raw| {
             Ok(apply_dlc_disabled(raw, dlc_appid, !enabled))
         })?;
         tracing::info!(
@@ -315,7 +323,7 @@ impl SteamClient {
             if enabled { "Enabled" } else { "Disabled" },
             manifest.display()
         );
-        Ok(base_appid)
+        Ok(())
     }
 
     /// Resolve the ownership / install / enable status of each DLC of a base game.
