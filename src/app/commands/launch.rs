@@ -9,7 +9,7 @@ use crate::app::cli::{PlatformArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::load_user_configs;
-use aurelia::core::error::{ErrorKind, classify};
+use aurelia::core::error::{ErrorKind, TypedError, classify};
 use aurelia::core::models::{DepotPlatform, DownloadState, LibraryGame};
 use aurelia::steam_client::SteamClient;
 use std::path::PathBuf;
@@ -742,11 +742,18 @@ pub(crate) async fn cmd_play(
         if game.update_available {
             match update_before_launch(&client, &game, update_required, json).await {
                 PreLaunch::Updated => {}
-                PreLaunch::SteamOpen if update_required => bail!(
-                    "required update for Family-Shared game {} can't install while Steam is \
-                     running; close Steam or run `aurelia update {app_id} -r` first",
-                    game.name
-                ),
+                PreLaunch::SteamOpen if update_required => {
+                    return Err(TypedError::new(
+                        ErrorKind::SteamRunning,
+                        format!(
+                            "required update for Family-Shared game {} can't install while \
+                             Steam is running; close Steam or run `aurelia update {app_id} -r` \
+                             first",
+                            game.name
+                        ),
+                    )
+                    .into());
+                }
                 PreLaunch::SteamOpen => {
                     let warning = format!(
                         "Skipping the update for {} because Steam is running. Close Steam or \

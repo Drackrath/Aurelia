@@ -236,7 +236,6 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
             .with_context(|| format!("failed to verify app {}", args.app_id))?;
         drive_progress(vrx, json).await?;
     }
-    client.steam_restarted()?;
 
     let pinned = !args.no_pin;
     if pinned {
@@ -249,6 +248,7 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
                 )
             })?;
     }
+    client.steam_restarted()?;
 
     if json {
         print_json(&serde_json::json!({

@@ -111,7 +111,15 @@ pub(super) fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option
 
 /// Write the change; failures only warn.
 pub(super) fn apply_mapping(pending: &PendingMapping, app_id: u32, json: bool) -> AppliedMapping {
-    let warn = |err| warn_unmapped(app_id, json, err);
+    let warn = |err: anyhow::Error| {
+        tracing::warn!("Steam Play tool not updated for {app_id}: {err:#}");
+        if !json {
+            cli_eprintln!(
+                "⚠ Could not update the Steam Play tool for {app_id} ({err:#}); Steam may \
+                 switch it to the other build."
+            );
+        }
+    };
     let mut applied = AppliedMapping::default();
     match pending {
         PendingMapping::Add { root, tool } => match mapping::ensure_app_mapping(root, app_id, tool)
@@ -144,31 +152,4 @@ pub(super) fn apply_mapping(pending: &PendingMapping, app_id: u32, json: bool) -
         }
     }
     applied
-}
-
-/// [`apply_mapping`] under its own Steam-file lease, which stops Steam only while
-/// it writes.
-pub(super) async fn apply_mapping_leased(
-    client: &SteamClient,
-    pending: &PendingMapping,
-    app_id: u32,
-    json: bool,
-) -> AppliedMapping {
-    match client.lease_steam_files(&[&pending.config_vdf()]).await {
-        Ok(_steam_closed) => apply_mapping(pending, app_id, json),
-        Err(err) => {
-            warn_unmapped(app_id, json, err);
-            AppliedMapping::default()
-        }
-    }
-}
-
-fn warn_unmapped(app_id: u32, json: bool, err: anyhow::Error) {
-    tracing::warn!("Steam Play tool not updated for {app_id}: {err:#}");
-    if !json {
-        cli_eprintln!(
-            "⚠ Could not update the Steam Play tool for {app_id} ({err:#}); Steam may \
-             switch it to the other build."
-        );
-    }
 }

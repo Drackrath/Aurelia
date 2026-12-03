@@ -103,9 +103,9 @@ fn installed_size(library: &str, app_id: u32) -> u64 {
 }
 
 pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<()> {
-    // An unattended resume never stops the user's Steam.
-    let restart_steam = request.restart_steam && request.auto_attempts == 0;
-    let mut client = authed_client().await?.with_steam_restart(restart_steam);
+    let mut client = authed_client()
+        .await?
+        .with_steam_restart(request.restart_steam);
     let result = install_with(&mut client, request, json).await?;
     if json {
         print_result_line(result);
@@ -275,8 +275,8 @@ pub(crate) async fn install_with(
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
-    // An unattended resume never stops Steam. With Steam open it would re-check
-    // every downloaded file only to be refused, so it waits.
+    // Unless allowed to stop Steam, an unattended resume with Steam open would
+    // re-check every downloaded file only to be refused, so it waits.
     if auto_attempts > 0
         && let Some(manifest) = &manifest
     {
@@ -324,7 +324,7 @@ pub(crate) async fn install_with(
     };
     note_backlog(backlog::upsert(record.clone()));
 
-    let outcome = match client
+    let mut outcome = match client
         .install_game(
             app_id,
             platform,
@@ -385,7 +385,11 @@ pub(crate) async fn install_with(
     if outcome.is_ok()
         && let Some(pending) = &late_mapping
     {
-        applied = windows_build::apply_mapping_leased(client, pending, app_id, json).await;
+        // Refused, the install stays in the backlog, and its resume maps first.
+        match client.lease_steam_files(&[&pending.config_vdf()]).await {
+            Ok(_steam_closed) => applied = windows_build::apply_mapping(pending, app_id, json),
+            Err(err) => outcome = Err(err),
+        }
     }
     finish_backlog(app_id, record, &state, outcome)?;
     drop(mapping_lease);

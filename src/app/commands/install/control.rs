@@ -241,7 +241,14 @@ pub(crate) async fn cmd_uninstall(app_id: u32, delete_prefix: bool, json: bool) 
     client
         .uninstall_game(app_id, delete_prefix)
         .await
-        .with_context(|| format!("failed to uninstall app {app_id}"))?;
+        .with_context(|| match backlog::get(app_id) {
+            // An unfinished install has no record until it finishes.
+            Ok(Some(_)) => format!(
+                "failed to uninstall app {app_id}; remove its unfinished install with \
+                 `aurelia install forget {app_id} --delete-files`"
+            ),
+            _ => format!("failed to uninstall app {app_id}"),
+        })?;
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
