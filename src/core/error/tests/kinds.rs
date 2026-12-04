@@ -72,7 +72,8 @@ fn ordinal(kind: ErrorKind) -> usize {
         ErrorKind::SteamConfigMismatch => 15,
         ErrorKind::BuildNotInstalled => 16,
         ErrorKind::SteamRunning => 17,
-        ErrorKind::Unknown => 18,
+        ErrorKind::AlreadyInstalled => 18,
+        ErrorKind::Unknown => 19,
     }
 }
 
@@ -80,7 +81,7 @@ fn ordinal(kind: ErrorKind) -> usize {
 fn all_lists_every_kind_once() {
     let mut seen: Vec<usize> = ErrorKind::ALL.iter().map(|k| ordinal(*k)).collect();
     seen.sort_unstable();
-    assert_eq!(seen, (0..=18).collect::<Vec<_>>());
+    assert_eq!(seen, (0..=19).collect::<Vec<_>>());
 }
 
 #[test]
