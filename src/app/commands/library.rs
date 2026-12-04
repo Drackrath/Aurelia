@@ -103,6 +103,17 @@ pub(crate) fn detect_installed_platform(install_path: &str) -> Option<String> {
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(extension))
     };
+    // A macOS install also gets the depots without an OS limit, which can hold the
+    // Windows build, so on a Mac a top-level bundle outranks any `.exe`.
+    if cfg!(target_os = "macos")
+        && std::fs::read_dir(install_path).is_ok_and(|entries| {
+            entries.flatten().map(|entry| entry.path()).any(|path| {
+                has_extension(&path, "app") && path.join("Contents/Info.plist").is_file()
+            })
+        })
+    {
+        return Some("macos".to_string());
+    }
     let outcome = walk_install_dir(install_path, |path| {
         let bundle_plist = path.ends_with("Contents/Info.plist")
             && path
