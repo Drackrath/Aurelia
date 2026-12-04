@@ -564,6 +564,34 @@ pub(crate) async fn cmd_workshop_favorites(app_id: u32, json: bool) -> Result<()
     Ok(())
 }
 
+/// `workshop user-files`: one author's items.
+pub(crate) async fn cmd_workshop_user_files(
+    steam_id: u64,
+    app_id: u32,
+    page: u32,
+    count: u32,
+    json: bool,
+) -> Result<()> {
+    let client = authed_client().await?;
+    let (mut items, total) = client
+        .user_workshop_files(steam_id, app_id, page, count)
+        .await?;
+    client.resolve_workshop_creators(&mut items).await;
+    if json {
+        print_json(&serde_json::json!({ "total": total, "items": items }));
+        return Ok(());
+    }
+    if items.is_empty() {
+        cli_println!("No Workshop items by {steam_id} for app {app_id}.");
+        return Ok(());
+    }
+    for item in &items {
+        cli_println!("{} {}", item.id, item.title);
+    }
+    cli_println!("\nPage {page}, {total} item(s) in total.");
+    Ok(())
+}
+
 /// `workshop favorite` / `unfavorite`.
 pub(crate) async fn cmd_workshop_favorite(id: u64, favorite: bool, json: bool) -> Result<()> {
     let client = authed_client().await?;

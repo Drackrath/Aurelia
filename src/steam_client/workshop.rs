@@ -316,6 +316,40 @@ impl SteamClient {
             .collect())
     }
 
+    /// One page of a user's published files.
+    pub async fn user_workshop_files(
+        &self,
+        steam_id: u64,
+        app_id: u32,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<WorkshopItem>, u32)> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetUserFiles_Request::new();
+        request.set_steamid(steam_id);
+        request.set_appid(app_id);
+        request.set_type("myfiles".to_string());
+        request.set_page(page.max(1));
+        request.set_numperpage(per_page.clamp(1, 100));
+        request.set_return_previews(true);
+        request.set_return_tags(true);
+        request.set_return_vote_data(true);
+        request.set_return_children(true);
+        request.set_return_short_description(true);
+        request.set_strip_description_bbcode(true);
+        let response: CPublishedFile_GetUserFiles_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetUserFiles")?;
+        let items = response
+            .publishedfiledetails
+            .iter()
+            .filter(|d| d.publishedfileid() != 0 && d.result() == 1)
+            .map(|d| detail_to_workshop_item(d, app_id))
+            .collect();
+        Ok((items, response.total()))
+    }
+
     /// Whether the item is in our favourites.
     pub async fn is_workshop_favorite(&self, id: u64, app_id: u32) -> Result<bool> {
         let connection = self.require_connection()?;
@@ -367,19 +401,28 @@ impl SteamClient {
         let description = detail.file_description().to_string();
         let comments_total = detail.num_comments_public();
 
-        let mut required_items = if item.kind == WorkshopItemKind::Item && !item.children.is_empty()
-        {
-            self.fetch_published_file_details(&item.children)
-                .await
-                .unwrap_or_default()
-        } else {
+        // Item children = requirements, collection children = members
+        let children = if item.children.is_empty() {
             Vec::new()
+        } else {
+            let mut fetched = Vec::with_capacity(item.children.len());
+            for chunk in item.children.chunks(100) {
+                match self.fetch_published_file_details(chunk).await {
+                    Ok(mut part) => fetched.append(&mut part),
+                    Err(e) => tracing::debug!("child details failed: {e}"),
+                }
+            }
+            fetched
         };
         let mut everyone = vec![item.clone()];
-        everyone.append(&mut required_items);
+        everyone.extend(children);
         self.resolve_workshop_creators(&mut everyone).await;
         item = everyone.remove(0);
-        let required_items = everyone;
+        let (required_items, collection_items) = if item.kind == WorkshopItemKind::Collection {
+            (Vec::new(), everyone)
+        } else {
+            (everyone, Vec::new())
+        };
 
         let user_vote = self
             .workshop_user_vote(id)
@@ -416,6 +459,7 @@ impl SteamClient {
             description,
             media,
             required_items,
+            collection_items,
             app_relationships,
             user_vote,
             favorited,

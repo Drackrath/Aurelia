@@ -584,6 +584,8 @@ pub struct WorkshopItemPage {
     pub media: Vec<WorkshopMedia>,
     /// Items this one depends on.
     pub required_items: Vec<WorkshopItem>,
+    /// Members, when this is a collection.
+    pub collection_items: Vec<WorkshopItem>,
     pub app_relationships: Vec<WorkshopAppRelation>,
     /// `up`, `down`, or `None` if not voted.
     pub user_vote: Option<String>,

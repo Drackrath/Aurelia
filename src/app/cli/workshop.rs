@@ -44,6 +44,18 @@ pub(crate) enum WorkshopCommand {
     },
     /// List your favourite Workshop items for a game.
     Favorites { app_id: u32 },
+    /// List a user's Workshop items for a game.
+    UserFiles {
+        /// The user's 64-bit SteamID.
+        steam_id: u64,
+        app_id: u32,
+        /// 1-based page number.
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        /// Items per page, at most 100.
+        #[arg(long, default_value_t = 30)]
+        count: u32,
+    },
     /// Add an item to your favourites.
     Favorite {
         /// The Workshop published-file id.
