@@ -28,10 +28,25 @@ fn exe_inside_a_bundle_stays_macos() {
     assert_eq!(platform(&files).as_deref(), Some("macos"));
 }
 
+/// A macOS install also holds the depots without an OS limit, `.exe` included.
+#[test]
+fn top_level_bundle_beats_exe_on_macos_only() {
+    let expected = if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "windows"
+    };
+    assert_eq!(
+        platform(&["Game.EXE", "Game.app/Contents/Info.plist"]).as_deref(),
+        Some(expected)
+    );
+}
+
 #[test]
 fn exe_is_windows_and_anything_else_linux() {
+    assert_eq!(platform(&["Game.EXE"]).as_deref(), Some("windows"));
     assert_eq!(
-        platform(&["Game.EXE", "Other.app/Contents/Info.plist"]).as_deref(),
+        platform(&["Game.EXE", "Tools/Other.app/Contents/Info.plist"]).as_deref(),
         Some("windows")
     );
     assert_eq!(
