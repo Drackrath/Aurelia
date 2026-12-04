@@ -2496,6 +2496,12 @@ Usage: aurelia workshop [OPTIONS] <COMMAND>
 
 Commands:
   browse       Browse/search a game's Workshop to discover items to subscribe to or install
+  show         Everything for one item's page: description, media, requirements, your vote, favourite state and recent change notes
+  changes      Read an item's change notes, newest first
+  favorites    List your favourite Workshop items for a game
+  user-files   List a user's Workshop items for a game
+  favorite     Add an item to your favourites
+  unfavorite   Remove an item from your favourites
   info         Show metadata for one or more Workshop items (or collections)
   list         List the Workshop items you're subscribed to for a game
   install      Download one or more Workshop items (or collections) and register them
@@ -2561,6 +2567,21 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
+===== aurelia workshop changes =====
+Read an item's change notes, newest first
+
+Usage: aurelia workshop changes [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The Workshop published-file id
+
+Options:
+  -n, --count <COUNT>  How many entries to fetch (1–100) [default: 20]
+  -s, --start <START>  Index of the first entry (for paging) [default: 0]
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
+
 ===== aurelia workshop comment =====
 Post a comment to a Workshop item
 
@@ -2589,6 +2610,32 @@ Options:
   -j, --json           Emit output (and errors) as JSON. Works with every command
   -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help           Print help
+
+===== aurelia workshop favorite =====
+Add an item to your favourites
+
+Usage: aurelia workshop favorite [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The Workshop published-file id
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
+===== aurelia workshop favorites =====
+List your favourite Workshop items for a game
+
+Usage: aurelia workshop favorites [OPTIONS] <APP_ID>
+
+Arguments:
+  <APP_ID>  
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
 
 ===== aurelia workshop info =====
 Show metadata for one or more Workshop items (or collections)
@@ -2644,6 +2691,19 @@ Options:
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
+===== aurelia workshop show =====
+Everything for one item's page: description, media, requirements, your vote, favourite state and recent change notes
+
+Usage: aurelia workshop show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The Workshop published-file id
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
 ===== aurelia workshop status =====
 Show installed vs subscribed Workshop items for a game
 
@@ -2668,6 +2728,19 @@ Arguments:
 Options:
   -i, --install     Also download the content after subscribing
   -R, --no-recurse  Subscribe only to the given ids; do not expand collections to their members
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
+===== aurelia workshop unfavorite =====
+Remove an item from your favourites
+
+Usage: aurelia workshop unfavorite [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The Workshop published-file id
+
+Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
@@ -2699,4 +2772,20 @@ Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
+
+===== aurelia workshop user-files =====
+List a user's Workshop items for a game
+
+Usage: aurelia workshop user-files [OPTIONS] <STEAM_ID> <APP_ID>
+
+Arguments:
+  <STEAM_ID>  The user's 64-bit SteamID
+  <APP_ID>    
+
+Options:
+      --page <PAGE>    1-based page number [default: 1]
+      --count <COUNT>  Items per page, at most 100 [default: 30]
+  -j, --json           Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...     Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help           Print help
 

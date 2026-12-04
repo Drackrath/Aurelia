@@ -58,7 +58,49 @@ fn avatar_url(hash: &[u8]) -> Option<String> {
     ))
 }
 
+/// A user's public name and avatar.
+#[derive(Debug, Clone)]
+pub struct PersonaSummary {
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// Steam IDs per `GetPlayerLinkDetails` call.
+const LINK_DETAILS_BATCH: usize = 100;
+
 impl SteamClient {
+    /// Public names and avatars for many users (`Player.GetPlayerLinkDetails`).
+    /// Unknown or private ids are simply absent.
+    pub async fn persona_summaries(
+        &self,
+        steam_ids: &[u64],
+    ) -> Result<HashMap<u64, PersonaSummary>> {
+        let connection = self.require_connection()?;
+        let mut out = HashMap::new();
+        for chunk in steam_ids.chunks(LINK_DETAILS_BATCH) {
+            let mut request = CPlayer_GetPlayerLinkDetails_Request::new();
+            request.steamids = chunk.to_vec();
+            let resp: CPlayer_GetPlayerLinkDetails_Response = connection
+                .service_method(request)
+                .await
+                .context("failed calling Player.GetPlayerLinkDetails")?;
+            for acc in &resp.accounts {
+                if let Some(p) = acc.public_data.as_ref()
+                    && let Some(name) = nonempty(p.persona_name())
+                {
+                    out.insert(
+                        p.steamid(),
+                        PersonaSummary {
+                            name,
+                            avatar_url: avatar_url(p.sha_digest_avatar()),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Merge link details, profile info and persona state.
     pub async fn user_profile(&self, steam_id: u64) -> Result<UserProfile> {
         let connection = self.require_connection()?;

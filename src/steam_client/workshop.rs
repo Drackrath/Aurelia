@@ -8,7 +8,10 @@
 //! Shares the parent's imports via `use super::*`.
 use super::*;
 
-use crate::core::models::{WorkshopComment, WorkshopItem, WorkshopItemKind};
+use crate::core::models::{
+    WorkshopAppRelation, WorkshopChange, WorkshopComment, WorkshopCommentPage, WorkshopItem,
+    WorkshopItemKind, WorkshopItemPage, WorkshopMedia,
+};
 use steam_vent_proto::enums::ECommentThreadType;
 use steam_vent_proto::steammessages_clientserver_ucm::CMsgClientUCMEnumerateUserSubscribedFilesWithUpdates;
 use steam_vent_proto::steammessages_community_steamclient::{
@@ -16,11 +19,17 @@ use steam_vent_proto::steammessages_community_steamclient::{
     CCommunity_PostCommentToThread_Request, CCommunity_PostCommentToThread_Response,
 };
 use steam_vent_proto::steammessages_publishedfile_steamclient::{
-    CPublishedFile_GetDetails_Request, CPublishedFile_GetDetails_Response,
-    CPublishedFile_QueryFiles_Request, CPublishedFile_QueryFiles_Response,
-    CPublishedFile_Subscribe_Request, CPublishedFile_Subscribe_Response,
-    CPublishedFile_Unsubscribe_Request, CPublishedFile_Unsubscribe_Response,
-    CPublishedFile_Vote_Request, CPublishedFile_Vote_Response, PublishedFileDetails,
+    CPublishedFile_AreFilesInSubscriptionList_Request,
+    CPublishedFile_AreFilesInSubscriptionList_Response, CPublishedFile_GetAppRelationships_Request,
+    CPublishedFile_GetAppRelationships_Response, CPublishedFile_GetChangeHistory_Request,
+    CPublishedFile_GetChangeHistory_Response, CPublishedFile_GetDetails_Request,
+    CPublishedFile_GetDetails_Response, CPublishedFile_GetUserFiles_Request,
+    CPublishedFile_GetUserFiles_Response, CPublishedFile_GetUserVoteSummary_Request,
+    CPublishedFile_GetUserVoteSummary_Response, CPublishedFile_QueryFiles_Request,
+    CPublishedFile_QueryFiles_Response, CPublishedFile_Subscribe_Request,
+    CPublishedFile_Subscribe_Response, CPublishedFile_Unsubscribe_Request,
+    CPublishedFile_Unsubscribe_Response, CPublishedFile_Vote_Request, CPublishedFile_Vote_Response,
+    PublishedFileDetails,
 };
 
 /// Maximum depth `expand_collections` will recurse into nested collections
@@ -62,6 +71,11 @@ fn expand_frontier(
     next
 }
 
+/// Unset result counts as OK.
+fn listed_detail_ok(detail: &PublishedFileDetails) -> bool {
+    detail.publishedfileid() != 0 && (!detail.has_result() || detail.result() == 1)
+}
+
 /// Map a `PublishedFileDetails` (from GetDetails or QueryFiles) into our
 /// [`WorkshopItem`]. `fallback_app_id` is used when the detail carries no
 /// `consumer_appid` (QueryFiles results sometimes omit it — we know the app we
@@ -91,14 +105,375 @@ fn detail_to_workshop_item(detail: &PublishedFileDetails, fallback_app_id: u32) 
         hcontent_file: detail.hcontent_file(),
         file_url: detail.file_url().to_string(),
         file_size: detail.file_size(),
+        time_created: i64::from(detail.time_created()),
         // proto field is `uint32`; widen to the model's `i64`.
         time_updated: i64::from(detail.time_updated()),
         kind,
         children,
+        creator_id: detail.creator().to_string(),
+        creator_name: String::new(),
+        preview_url: detail.preview_url().to_string(),
+        previews: image_previews(detail),
+        short_description: detail.short_description().to_string(),
+        tags: detail
+            .tags
+            .iter()
+            .map(|t| t.tag().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+        subscriptions: detail.subscriptions(),
+        lifetime_subscriptions: detail.lifetime_subscriptions(),
+        favorited: detail.favorited(),
+        views: detail.views(),
+        votes_up: detail.vote_data.votes_up(),
+        votes_down: detail.vote_data.votes_down(),
+        vote_score: detail.vote_data.score(),
+        mature: detail.maybe_inappropriate_sex() || detail.maybe_inappropriate_violence(),
     }
 }
 
+/// `k_EItemPreviewType_Image`.
+const PREVIEW_TYPE_IMAGE: u32 = 0;
+/// `k_EItemPreviewType_YouTubeVideo`.
+const PREVIEW_TYPE_YOUTUBE: u32 = 1;
+
+/// Favourites list (probed live: 1 is subscriptions).
+const LIST_FAVORITED: u32 = 2;
+
+/// Main preview, then images and videos.
+fn detail_media(detail: &PublishedFileDetails) -> Vec<WorkshopMedia> {
+    let mut media = Vec::new();
+    if !detail.preview_url().is_empty() {
+        media.push(WorkshopMedia {
+            kind: "image".into(),
+            url: detail.preview_url().to_string(),
+            youtube_id: String::new(),
+        });
+    }
+    let mut previews: Vec<_> = detail.previews.iter().collect();
+    previews.sort_by_key(|p| p.sortorder());
+    for p in previews {
+        match p.preview_type() {
+            PREVIEW_TYPE_IMAGE if !p.url().is_empty() => media.push(WorkshopMedia {
+                kind: "image".into(),
+                url: p.url().to_string(),
+                youtube_id: String::new(),
+            }),
+            PREVIEW_TYPE_YOUTUBE if !p.youtubevideoid().is_empty() => media.push(WorkshopMedia {
+                kind: "video".into(),
+                url: String::new(),
+                youtube_id: p.youtubevideoid().to_string(),
+            }),
+            _ => {}
+        }
+    }
+    media
+}
+
+/// Extra preview images, in Steam's order.
+fn image_previews(detail: &PublishedFileDetails) -> Vec<String> {
+    let mut previews: Vec<_> = detail
+        .previews
+        .iter()
+        .filter(|p| p.preview_type() == PREVIEW_TYPE_IMAGE && !p.url().is_empty())
+        .collect();
+    previews.sort_by_key(|p| p.sortorder());
+    previews.into_iter().map(|p| p.url().to_string()).collect()
+}
+
 impl SteamClient {
+    /// Fill `creator_name` in one batched lookup. Best effort.
+    pub async fn resolve_workshop_creators(&self, items: &mut [WorkshopItem]) {
+        let mut ids: Vec<u64> = items
+            .iter()
+            .map(|i| i.creator)
+            .filter(|&c| c != 0)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return;
+        }
+        match self.persona_summaries(&ids).await {
+            Ok(people) => {
+                for item in items.iter_mut() {
+                    if let Some(p) = people.get(&item.creator) {
+                        item.creator_name = p.name.clone();
+                    }
+                }
+            }
+            Err(e) => tracing::debug!("resolving Workshop creators failed: {e}"),
+        }
+    }
+
+    /// One item with full BBCode description.
+    async fn fetch_full_detail(&self, id: u64) -> Result<PublishedFileDetails> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetDetails_Request::new();
+        request.publishedfileids = vec![id];
+        request.set_includechildren(true);
+        request.set_includetags(true);
+        request.set_includeadditionalpreviews(true);
+        request.set_includevotes(true);
+        let response: CPublishedFile_GetDetails_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetDetails")?;
+        response
+            .publishedfiledetails
+            .into_iter()
+            .find(|d| d.result() == 1 && d.publishedfileid() == id)
+            .with_context(|| format!("Workshop item {id} not found or not visible"))
+    }
+
+    /// Change notes, newest first.
+    pub async fn workshop_change_history(
+        &self,
+        id: u64,
+        start: u32,
+        count: u32,
+    ) -> Result<(Vec<WorkshopChange>, u32)> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetChangeHistory_Request::new();
+        request.set_publishedfileid(id);
+        request.set_startindex(start);
+        request.set_count(count.clamp(1, 100));
+        let response: CPublishedFile_GetChangeHistory_Response = connection
+            .service_method(request)
+            .await
+            .with_context(|| format!("failed fetching change notes for Workshop item {id}"))?;
+        let changes = response
+            .changes
+            .iter()
+            .map(|c| WorkshopChange {
+                timestamp: i64::from(c.timestamp()),
+                description: c.change_description().to_string(),
+            })
+            .collect();
+        Ok((changes, response.total()))
+    }
+
+    /// Our vote: `Some(true)` up, `Some(false)` down.
+    pub async fn workshop_user_vote(&self, id: u64) -> Result<Option<bool>> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetUserVoteSummary_Request::new();
+        request.publishedfileids = vec![id];
+        let response: CPublishedFile_GetUserVoteSummary_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetUserVoteSummary")?;
+        Ok(response
+            .summaries
+            .iter()
+            .find(|v| v.publishedfileid() == id)
+            .and_then(|v| {
+                if v.vote_for() {
+                    Some(true)
+                } else if v.vote_against() {
+                    Some(false)
+                } else {
+                    None
+                }
+            }))
+    }
+
+    /// Apps/DLC the item is tied to.
+    pub async fn workshop_app_relationships(&self, id: u64) -> Result<Vec<WorkshopAppRelation>> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetAppRelationships_Request::new();
+        request.set_publishedfileid(id);
+        let response: CPublishedFile_GetAppRelationships_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetAppRelationships")?;
+        Ok(response
+            .app_relationships
+            .iter()
+            .map(|r| WorkshopAppRelation {
+                app_id: r.appid(),
+                relationship: r.relationship(),
+            })
+            .collect())
+    }
+
+    /// Our favourited items for `app_id`.
+    pub async fn favorite_workshop_items(&self, app_id: u32) -> Result<Vec<WorkshopItem>> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetUserFiles_Request::new();
+        request.set_steamid(u64::from(connection.steam_id()));
+        request.set_appid(app_id);
+        request.set_type("myfavorites".to_string());
+        request.set_numperpage(100);
+        request.set_return_previews(true);
+        request.set_return_tags(true);
+        request.set_return_vote_data(true);
+        request.set_return_short_description(true);
+        request.set_strip_description_bbcode(true);
+        let response: CPublishedFile_GetUserFiles_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetUserFiles")?;
+        Ok(response
+            .publishedfiledetails
+            .iter()
+            .filter(|d| d.publishedfileid() != 0)
+            .map(|d| detail_to_workshop_item(d, app_id))
+            .collect())
+    }
+
+    /// One page of a user's published files.
+    pub async fn user_workshop_files(
+        &self,
+        steam_id: u64,
+        app_id: u32,
+        page: u32,
+        per_page: u32,
+    ) -> Result<(Vec<WorkshopItem>, u32)> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_GetUserFiles_Request::new();
+        request.set_steamid(steam_id);
+        request.set_appid(app_id);
+        request.set_type("myfiles".to_string());
+        request.set_page(page.max(1));
+        request.set_numperpage(per_page.clamp(1, 100));
+        request.set_return_previews(true);
+        request.set_return_tags(true);
+        request.set_return_vote_data(true);
+        request.set_return_children(true);
+        request.set_return_short_description(true);
+        request.set_strip_description_bbcode(true);
+        let response: CPublishedFile_GetUserFiles_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.GetUserFiles")?;
+        let items = response
+            .publishedfiledetails
+            .iter()
+            .filter(|d| listed_detail_ok(d))
+            .map(|d| detail_to_workshop_item(d, app_id))
+            .collect();
+        Ok((items, response.total()))
+    }
+
+    /// Whether the item is in our favourites.
+    pub async fn is_workshop_favorite(&self, id: u64, app_id: u32) -> Result<bool> {
+        let connection = self.require_connection()?;
+        let mut request = CPublishedFile_AreFilesInSubscriptionList_Request::new();
+        request.set_appid(app_id);
+        request.publishedfileids = vec![id];
+        request.set_listtype(LIST_FAVORITED);
+        let response: CPublishedFile_AreFilesInSubscriptionList_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling PublishedFile.AreFilesInSubscriptionList")?;
+        Ok(response
+            .files
+            .iter()
+            .any(|f| f.publishedfileid() == id && f.inlist()))
+    }
+
+    /// Add to or remove from favourites.
+    pub async fn set_workshop_favorite(&self, id: u64, app_id: u32, favorite: bool) -> Result<()> {
+        let connection = self.require_connection()?;
+        if favorite {
+            let mut request = CPublishedFile_Subscribe_Request::new();
+            request.set_publishedfileid(id);
+            request.set_appid(app_id as i32);
+            request.set_list_type(LIST_FAVORITED);
+            let _: CPublishedFile_Subscribe_Response = connection
+                .service_method(request)
+                .await
+                .with_context(|| format!("failed favouriting Workshop item {id}"))?;
+        } else {
+            let mut request = CPublishedFile_Unsubscribe_Request::new();
+            request.set_publishedfileid(id);
+            request.set_appid(app_id as i32);
+            request.set_list_type(LIST_FAVORITED);
+            let _: CPublishedFile_Unsubscribe_Response =
+                connection
+                    .service_method(request)
+                    .await
+                    .with_context(|| format!("failed unfavouriting Workshop item {id}"))?;
+        }
+        Ok(())
+    }
+
+    /// Everything for an item's detail page. Extras are best effort.
+    pub async fn workshop_item_page(&self, id: u64) -> Result<WorkshopItemPage> {
+        let detail = self.fetch_full_detail(id).await?;
+        let mut item = detail_to_workshop_item(&detail, 0);
+        let media = detail_media(&detail);
+        let description = detail.file_description().to_string();
+        let comments_total = detail.num_comments_public();
+
+        // Item children = requirements, collection children = members
+        let children = if item.children.is_empty() {
+            Vec::new()
+        } else {
+            let mut fetched = Vec::with_capacity(item.children.len());
+            for chunk in item.children.chunks(100) {
+                match self.fetch_published_file_details(chunk).await {
+                    Ok(mut part) => fetched.append(&mut part),
+                    Err(e) => tracing::debug!("child details failed: {e}"),
+                }
+            }
+            fetched
+        };
+        let mut everyone = vec![item.clone()];
+        everyone.extend(children);
+        self.resolve_workshop_creators(&mut everyone).await;
+        item = everyone.remove(0);
+        let (required_items, collection_items) = if item.kind == WorkshopItemKind::Collection {
+            (Vec::new(), everyone)
+        } else {
+            (everyone, Vec::new())
+        };
+
+        let user_vote = self
+            .workshop_user_vote(id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::debug!("vote summary failed: {e}");
+                None
+            })
+            .map(|up| if up { "up" } else { "down" }.to_string());
+        let favorited = self
+            .is_workshop_favorite(id, item.app_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::debug!("favourite check failed: {e}");
+                false
+            });
+        let (changes, changes_total) = self
+            .workshop_change_history(id, 0, 20)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::debug!("change history failed: {e}");
+                (Vec::new(), 0)
+            });
+        let app_relationships = self
+            .workshop_app_relationships(id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::debug!("app relationships failed: {e}");
+                Vec::new()
+            });
+
+        Ok(WorkshopItemPage {
+            item,
+            description,
+            media,
+            required_items,
+            collection_items,
+            app_relationships,
+            user_vote,
+            favorited,
+            changes,
+            changes_total,
+            comments_total,
+        })
+    }
+
     /// Fetch metadata for a batch of Workshop published files in a single
     /// `PublishedFile.GetDetails` call. Ids that the service returns no data for
     /// (deleted/private/invalid) are skipped with a warning rather than failing
@@ -114,6 +489,12 @@ impl SteamClient {
         request.publishedfileids = ids.to_vec();
         // We need collection membership to classify/expand collections.
         request.set_includechildren(true);
+        // Art, tags and stats for front-ends.
+        request.set_includetags(true);
+        request.set_includeadditionalpreviews(true);
+        request.set_includevotes(true);
+        request.set_short_description(true);
+        request.set_strip_description_bbcode(true);
 
         let response: CPublishedFile_GetDetails_Response = connection
             .service_method(request)
@@ -172,6 +553,11 @@ impl SteamClient {
         // collection children so results map to complete `WorkshopItem`s.
         request.set_return_details(true);
         request.set_return_children(true);
+        request.set_return_previews(true);
+        request.set_return_tags(true);
+        request.set_return_vote_data(true);
+        request.set_return_short_description(true);
+        request.set_strip_description_bbcode(true);
 
         let response: CPublishedFile_QueryFiles_Response = connection
             .service_method(request)
@@ -181,7 +567,8 @@ impl SteamClient {
         let items: Vec<WorkshopItem> = response
             .publishedfiledetails
             .iter()
-            .filter(|d| d.publishedfileid() != 0)
+            // Hidden/deleted files come back non-OK
+            .filter(|d| listed_detail_ok(d))
             .map(|d| detail_to_workshop_item(d, app_id))
             .collect();
 
@@ -348,14 +735,13 @@ impl SteamClient {
     }
 
     /// Read a page of comments on a Workshop item's public comment thread
-    /// (`Community.GetCommentThread`). `start`/`count` page through the thread
-    /// (count is clamped to a sane range).
+    /// (`Community.GetCommentThread`), newest first, with author names.
     pub async fn workshop_comments(
         &self,
         id: u64,
         start: i32,
         count: i32,
-    ) -> Result<Vec<WorkshopComment>> {
+    ) -> Result<WorkshopCommentPage> {
         let connection = self.require_connection()?;
         let owner = self.workshop_item_creator(id).await?;
 
@@ -372,18 +758,42 @@ impl SteamClient {
             .await
             .with_context(|| format!("failed fetching comments for Workshop item {id}"))?;
 
-        let comments = response
+        let mut comments: Vec<WorkshopComment> = response
             .comments
             .iter()
+            .filter(|c| !c.deleted() && !c.hidden())
             .map(|c| WorkshopComment {
                 id: c.gidcomment(),
                 author: c.steamid(),
+                author_id: c.steamid().to_string(),
+                author_name: String::new(),
+                author_avatar: String::new(),
                 timestamp: i64::from(c.timestamp()),
                 text: c.text().to_string(),
                 upvotes: c.upvotes(),
             })
             .collect();
-        Ok(comments)
+
+        let mut ids: Vec<u64> = comments.iter().map(|c| c.author).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        match self.persona_summaries(&ids).await {
+            Ok(people) => {
+                for c in &mut comments {
+                    if let Some(p) = people.get(&c.author) {
+                        c.author_name = p.name.clone();
+                        c.author_avatar = p.avatar_url.clone().unwrap_or_default();
+                    }
+                }
+            }
+            Err(e) => tracing::debug!("resolving comment authors failed: {e}"),
+        }
+
+        Ok(WorkshopCommentPage {
+            comments,
+            total: response.total_count(),
+            can_post: response.can_post(),
+        })
     }
 
     /// Post a comment to a Workshop item's public comment thread

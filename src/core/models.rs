@@ -480,10 +480,34 @@ pub struct WorkshopItem {
     /// Legacy UGC download URL; empty when the item is SteamPipe-backed.
     pub file_url: String,
     pub file_size: u64,
+    pub time_created: i64,
     pub time_updated: i64,
     pub kind: WorkshopItemKind,
     /// Collection members or required items.
     pub children: Vec<u64>,
+    /// Main preview image URL; empty if none.
+    pub preview_url: String,
+    /// Additional preview image URLs (videos excluded).
+    pub previews: Vec<String>,
+    /// Plain-text summary (BBCode stripped).
+    pub short_description: String,
+    pub tags: Vec<String>,
+    /// `creator` as a string (JS-safe).
+    pub creator_id: String,
+    /// Creator's persona name; empty if unresolved.
+    pub creator_name: String,
+    /// Current subscriber count.
+    pub subscriptions: u32,
+    /// Every subscription ever: the download count.
+    pub lifetime_subscriptions: u32,
+    pub favorited: u32,
+    pub views: u32,
+    pub votes_up: u32,
+    pub votes_down: u32,
+    /// Steam's vote score, `0.0..=1.0`.
+    pub vote_score: f32,
+    /// Flagged as possibly sexual or violent.
+    pub mature: bool,
 }
 
 /// A Workshop item recorded as installed in `appworkshop_<appid>.acf` (local
@@ -505,9 +529,70 @@ pub struct WorkshopComment {
     pub id: u64,
     /// The author's SteamID64.
     pub author: u64,
+    /// `author` as a string (JS-safe).
+    pub author_id: String,
+    /// Persona name; empty if unresolved.
+    pub author_name: String,
+    pub author_avatar: String,
     pub timestamp: i64,
+    /// Raw BBCode.
     pub text: String,
     pub upvotes: i32,
+}
+
+/// One page of a Workshop item's comment thread.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopCommentPage {
+    pub comments: Vec<WorkshopComment>,
+    pub total: i32,
+    pub can_post: bool,
+}
+
+/// A preview image or video of a Workshop item.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct WorkshopMedia {
+    /// `image` or `video`.
+    pub kind: String,
+    /// Image URL; empty for videos.
+    pub url: String,
+    /// YouTube id; empty for images.
+    pub youtube_id: String,
+}
+
+/// One change-notes entry.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopChange {
+    pub timestamp: i64,
+    /// Raw BBCode.
+    pub description: String,
+}
+
+/// An app/DLC the item relates to.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopAppRelation {
+    pub app_id: u32,
+    /// Steam's relationship code, passed through.
+    pub relationship: u32,
+}
+
+/// Everything an item detail page shows.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopItemPage {
+    pub item: WorkshopItem,
+    /// Full description, raw BBCode.
+    pub description: String,
+    pub media: Vec<WorkshopMedia>,
+    /// Items this one depends on.
+    pub required_items: Vec<WorkshopItem>,
+    /// Members, when this is a collection.
+    pub collection_items: Vec<WorkshopItem>,
+    pub app_relationships: Vec<WorkshopAppRelation>,
+    /// `up`, `down`, or `None` if not voted.
+    pub user_vote: Option<String>,
+    pub favorited: bool,
+    pub changes: Vec<WorkshopChange>,
+    pub changes_total: u32,
+    pub comments_total: i32,
 }
 
 /// One page of `PublishedFile.QueryFiles` results (browse/search). `next_cursor`

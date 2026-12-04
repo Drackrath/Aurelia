@@ -28,7 +28,7 @@ pub(crate) async fn cmd_workshop_browse(
     json: bool,
 ) -> Result<()> {
     let client = authed_client().await?;
-    let page = client
+    let mut page = client
         .query_workshop_files(
             app_id,
             search.as_deref(),
@@ -38,6 +38,7 @@ pub(crate) async fn cmd_workshop_browse(
             &tags,
         )
         .await?;
+    client.resolve_workshop_creators(&mut page.items).await;
 
     if json {
         print_json(&serde_json::json!({
@@ -78,7 +79,8 @@ pub(crate) async fn cmd_workshop_browse(
 /// `workshop info`: show metadata for one or more published files.
 pub(crate) async fn cmd_workshop_info(ids: Vec<u64>, json: bool) -> Result<()> {
     let client = authed_client().await?;
-    let items = client.fetch_published_file_details(&ids).await?;
+    let mut items = client.fetch_published_file_details(&ids).await?;
+    client.resolve_workshop_creators(&mut items).await;
 
     if json {
         print_json(&items);
@@ -438,26 +440,189 @@ pub(crate) async fn cmd_workshop_comments_read(
     json: bool,
 ) -> Result<()> {
     let client = authed_client().await?;
-    let comments = client.workshop_comments(id, start, count).await?;
+    let page = client.workshop_comments(id, start, count).await?;
 
     if json {
-        print_json(&serde_json::json!({ "id": id, "comments": comments }));
+        print_json(&serde_json::json!({
+            "id": id,
+            "total": page.total,
+            "can_post": page.can_post,
+            "comments": page.comments,
+        }));
         return Ok(());
     }
-    if comments.is_empty() {
+    if page.comments.is_empty() {
         cli_println!("No comments on Workshop item {id}.");
         return Ok(());
     }
-    for c in &comments {
+    for c in &page.comments {
+        let who = if c.author_name.is_empty() {
+            c.author.to_string()
+        } else {
+            c.author_name.clone()
+        };
         cli_println!(
             "[{}] {} (+{})",
             format_unix_timestamp(c.timestamp.max(0) as u64),
-            c.author,
+            who,
             c.upvotes
         );
         cli_println!("  {}", c.text);
     }
-    cli_println!("\n{} comment(s).", comments.len());
+    cli_println!("\n{} of {} comment(s).", page.comments.len(), page.total);
+    Ok(())
+}
+
+/// `workshop show`: an item's full page.
+pub(crate) async fn cmd_workshop_show(id: u64, json: bool) -> Result<()> {
+    let client = authed_client().await?;
+    let page = client.workshop_item_page(id).await?;
+    if json {
+        print_json(&page);
+        return Ok(());
+    }
+    let item = &page.item;
+    cli_println!("{} ({})", item.title, item.id);
+    if !item.creator_name.is_empty() {
+        cli_println!("By      : {}", item.creator_name);
+    }
+    cli_println!(
+        "Updated : {}",
+        format_unix_timestamp(item.time_updated.max(0) as u64)
+    );
+    cli_println!(
+        "Rating  : +{} / -{}{}",
+        item.votes_up,
+        item.votes_down,
+        match page.user_vote.as_deref() {
+            Some(v) => format!(" (you voted {v})"),
+            None => String::new(),
+        }
+    );
+    cli_println!("Favorite: {}", if page.favorited { "yes" } else { "no" });
+    cli_println!("Media   : {}", page.media.len());
+    if !page.required_items.is_empty() {
+        cli_println!("Requires:");
+        for r in &page.required_items {
+            cli_println!("  {} {}", r.id, r.title);
+        }
+    }
+    cli_println!(
+        "Changes : {} · Comments: {}",
+        page.changes_total,
+        page.comments_total
+    );
+    cli_println!();
+    cli_println!("{}", page.description);
+    Ok(())
+}
+
+/// `workshop changes`: change notes.
+pub(crate) async fn cmd_workshop_changes(
+    id: u64,
+    start: u32,
+    count: u32,
+    json: bool,
+) -> Result<()> {
+    let client = authed_client().await?;
+    let (changes, total) = client.workshop_change_history(id, start, count).await?;
+    if json {
+        print_json(&serde_json::json!({
+            "id": id,
+            "total": total,
+            "changes": changes,
+        }));
+        return Ok(());
+    }
+    if changes.is_empty() {
+        cli_println!("No change notes for Workshop item {id}.");
+        return Ok(());
+    }
+    for c in &changes {
+        cli_println!("[{}]", format_unix_timestamp(c.timestamp.max(0) as u64));
+        cli_println!("  {}", c.description);
+    }
+    Ok(())
+}
+
+/// `workshop favorites`: list favourites.
+pub(crate) async fn cmd_workshop_favorites(app_id: u32, json: bool) -> Result<()> {
+    let client = authed_client().await?;
+    let mut items = client.favorite_workshop_items(app_id).await?;
+    client.resolve_workshop_creators(&mut items).await;
+    if json {
+        print_json(&items);
+        return Ok(());
+    }
+    if items.is_empty() {
+        cli_println!("No favourite Workshop items for app {app_id}.");
+        return Ok(());
+    }
+    for item in &items {
+        cli_println!("{} {}", item.id, item.title);
+    }
+    Ok(())
+}
+
+/// `workshop user-files`: one author's items.
+pub(crate) async fn cmd_workshop_user_files(
+    steam_id: u64,
+    app_id: u32,
+    page: u32,
+    count: u32,
+    json: bool,
+) -> Result<()> {
+    let client = authed_client().await?;
+    let (mut items, total) = client
+        .user_workshop_files(steam_id, app_id, page, count)
+        .await?;
+    client.resolve_workshop_creators(&mut items).await;
+    if json {
+        print_json(&serde_json::json!({ "total": total, "items": items }));
+        return Ok(());
+    }
+    if items.is_empty() {
+        cli_println!("No Workshop items by {steam_id} for app {app_id}.");
+        return Ok(());
+    }
+    for item in &items {
+        cli_println!("{} {}", item.id, item.title);
+    }
+    cli_println!("\nPage {page}, {total} item(s) in total.");
+    Ok(())
+}
+
+/// `workshop favorite` / `unfavorite`.
+pub(crate) async fn cmd_workshop_favorite(id: u64, favorite: bool, json: bool) -> Result<()> {
+    let client = authed_client().await?;
+    let app_id = client
+        .fetch_published_file_details(&[id])
+        .await?
+        .first()
+        .map(|i| i.app_id)
+        .with_context(|| format!("Workshop item {id} not found"))?;
+    client.set_workshop_favorite(id, app_id, favorite).await?;
+    let now = client.is_workshop_favorite(id, app_id).await.ok();
+    if json {
+        print_json(&serde_json::json!({
+            "id": id,
+            "favorited": now.unwrap_or(favorite),
+            "verified": now == Some(favorite),
+        }));
+    } else if now == Some(!favorite) {
+        bail!(
+            "Steam accepted the request, but Workshop item {id} is still {}",
+            if favorite {
+                "not a favourite"
+            } else {
+                "a favourite"
+            }
+        );
+    } else if favorite {
+        cli_println!("Added Workshop item {id} to favourites.");
+    } else {
+        cli_println!("Removed Workshop item {id} from favourites.");
+    }
     Ok(())
 }
 

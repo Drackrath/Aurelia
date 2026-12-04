@@ -670,6 +670,19 @@ async fn run(mut cli: Cli) -> Result<()> {
                 tags,
             } => cmd_workshop_browse(app_id, search, sort, count, cursor, tags, json).await,
             WorkshopCommand::Info { ids } => cmd_workshop_info(ids, json).await,
+            WorkshopCommand::Show { id } => cmd_workshop_show(id, json).await,
+            WorkshopCommand::Changes { id, count, start } => {
+                cmd_workshop_changes(id, start, count, json).await
+            }
+            WorkshopCommand::Favorites { app_id } => cmd_workshop_favorites(app_id, json).await,
+            WorkshopCommand::UserFiles {
+                steam_id,
+                app_id,
+                page,
+                count,
+            } => cmd_workshop_user_files(steam_id, app_id, page, count, json).await,
+            WorkshopCommand::Favorite { id } => cmd_workshop_favorite(id, true, json).await,
+            WorkshopCommand::Unfavorite { id } => cmd_workshop_favorite(id, false, json).await,
             WorkshopCommand::List { app_id } => cmd_workshop_list(app_id, json).await,
             WorkshopCommand::Install { ids, no_recurse } => {
                 cmd_workshop_install(ids, no_recurse, json).await

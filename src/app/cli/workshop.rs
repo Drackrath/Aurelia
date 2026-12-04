@@ -25,6 +25,47 @@ pub(crate) enum WorkshopCommand {
         #[arg(short = 't', long = "tag")]
         tags: Vec<String>,
     },
+    /// Everything for one item's page: description, media, requirements,
+    /// your vote, favourite state and recent change notes.
+    Show {
+        /// The Workshop published-file id.
+        id: u64,
+    },
+    /// Read an item's change notes, newest first.
+    Changes {
+        /// The Workshop published-file id.
+        id: u64,
+        /// How many entries to fetch (1–100).
+        #[arg(short = 'n', long, default_value_t = 20)]
+        count: u32,
+        /// Index of the first entry (for paging).
+        #[arg(short = 's', long, default_value_t = 0)]
+        start: u32,
+    },
+    /// List your favourite Workshop items for a game.
+    Favorites { app_id: u32 },
+    /// List a user's Workshop items for a game.
+    UserFiles {
+        /// The user's 64-bit SteamID.
+        steam_id: u64,
+        app_id: u32,
+        /// 1-based page number.
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        /// Items per page, at most 100.
+        #[arg(long, default_value_t = 30)]
+        count: u32,
+    },
+    /// Add an item to your favourites.
+    Favorite {
+        /// The Workshop published-file id.
+        id: u64,
+    },
+    /// Remove an item from your favourites.
+    Unfavorite {
+        /// The Workshop published-file id.
+        id: u64,
+    },
     /// Show metadata for one or more Workshop items (or collections).
     Info {
         /// One or more Workshop published-file ids.
