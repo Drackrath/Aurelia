@@ -609,6 +609,11 @@ pub(crate) async fn cmd_workshop_favorite(id: u64, favorite: bool, json: bool) -
             "favorited": now.unwrap_or(favorite),
             "verified": now == Some(favorite),
         }));
+    } else if now == Some(!favorite) {
+        bail!(
+            "Steam accepted the request, but Workshop item {id} is still {}",
+            if favorite { "not a favourite" } else { "a favourite" }
+        );
     } else if favorite {
         cli_println!("Added Workshop item {id} to favourites.");
     } else {

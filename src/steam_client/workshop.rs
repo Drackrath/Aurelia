@@ -71,6 +71,11 @@ fn expand_frontier(
     next
 }
 
+/// Unset result counts as OK.
+fn listed_detail_ok(detail: &PublishedFileDetails) -> bool {
+    detail.publishedfileid() != 0 && (!detail.has_result() || detail.result() == 1)
+}
+
 /// Map a `PublishedFileDetails` (from GetDetails or QueryFiles) into our
 /// [`WorkshopItem`]. `fallback_app_id` is used when the detail carries no
 /// `consumer_appid` (QueryFiles results sometimes omit it — we know the app we
@@ -344,7 +349,7 @@ impl SteamClient {
         let items = response
             .publishedfiledetails
             .iter()
-            .filter(|d| d.publishedfileid() != 0 && d.result() == 1)
+            .filter(|d| listed_detail_ok(d))
             .map(|d| detail_to_workshop_item(d, app_id))
             .collect();
         Ok((items, response.total()))
@@ -563,7 +568,7 @@ impl SteamClient {
             .publishedfiledetails
             .iter()
             // Hidden/deleted files come back non-OK
-            .filter(|d| d.publishedfileid() != 0 && d.result() == 1)
+            .filter(|d| listed_detail_ok(d))
             .map(|d| detail_to_workshop_item(d, app_id))
             .collect();
 
