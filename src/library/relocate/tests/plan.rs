@@ -333,7 +333,12 @@ fn duplicate_install_is_refused_unless_unifying() {
     let libs = Libs::new("src");
     add_duplicate(&libs, 7);
 
-    let err = libs.plan("src", None, &[]).unwrap_err().to_string();
+    let err = libs.plan("src", None, &[]).unwrap_err();
+    assert_eq!(
+        crate::core::error::classify(&err).kind,
+        crate::core::error::ErrorKind::AlreadyInstalled
+    );
+    let err = err.to_string();
     assert!(err.contains("already installed in"), "{err}");
     assert!(err.contains("--unify"), "{err}");
     assert!(libs.src.join("steamapps/common/Game/bin/game").exists());
