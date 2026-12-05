@@ -85,6 +85,7 @@ fn old_and_new_key_together_new_wins() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn stand_in_path_follows_the_moved_folder() {
     let base = tempfile::tempdir().unwrap();

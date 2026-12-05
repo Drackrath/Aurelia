@@ -138,6 +138,7 @@ fn stand_in_drops_every_valve_steam_start() {
     assert!(REPLACES_STEAM_NOTE.contains("stand-in"));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn guard_drops_the_stand_in_for_refused_games() {
     // Protected, not allowed: off.
@@ -159,6 +160,7 @@ fn guard_drops_the_stand_in_for_refused_games() {
 }
 
 /// T-183/T-185: Cloud follows the launch.
+#[cfg(target_os = "linux")]
 #[test]
 fn refused_auto_game_uses_the_compat_prefix() {
     let dir = tempfile::tempdir().unwrap();

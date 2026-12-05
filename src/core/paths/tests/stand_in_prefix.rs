@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::core::models::{StandInSteamInstall, SteamWinePolicy, UserAppConfig};
+#[cfg(target_os = "linux")]
 const STEAM: &str = "drive_c/Program Files (x86)/Steam";
 
 fn on(install: StandInSteamInstall) -> crate::core::config::LauncherConfig {
@@ -10,6 +11,7 @@ fn on(install: StandInSteamInstall) -> crate::core::config::LauncherConfig {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn in_wine_uses_the_master_prefix() {
     let dir = tempfile::tempdir().unwrap();
@@ -27,6 +29,7 @@ fn in_wine_uses_the_master_prefix() {
     assert_eq!(got, Some(master));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn host_uses_the_compatdata_prefix() {
     let dir = tempfile::tempdir().unwrap();
