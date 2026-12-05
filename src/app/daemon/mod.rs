@@ -15,6 +15,10 @@
 pub mod client;
 mod proto;
 mod server;
+mod steamworks;
+pub use steamworks::JoinTarget;
+mod steamworks_lobbies;
+mod steamworks_stats;
 mod transport;
 
 use std::sync::Arc;
@@ -241,6 +245,19 @@ pub(crate) fn is_daemon_argv(cmd: &[String]) -> bool {
     })
 }
 
+/// Pass a purchase decision on.
+pub fn decide_microtxn(
+    order_id: u64,
+    authorized: bool,
+) -> anyhow::Result<aurelia::steam_client::microtxn::MicroTxnRequest> {
+    steamworks::microtxn_decide(&server::steamworks_router(), order_id, authorized)
+}
+
+/// Tell running games to join.
+pub fn join_running_game(app_id: u32, friend: u64, target: &JoinTarget) -> usize {
+    steamworks::join_running(&server::steamworks_router(), app_id, friend, target)
+}
+
 /// Whether this process is the daemon (vs. a thin client / standalone run).
 pub fn in_daemon() -> bool {
     DAEMON.get().is_some()
@@ -302,6 +319,7 @@ impl DaemonState {
                     s.last_error = None;
                     // Rebind watcher to the new connection.
                     self.spawn_watcher(s.client.as_ref().unwrap());
+                    resend_games_played(s.client.as_ref().unwrap());
                 }
                 Ok(_) => {
                     tracing::warn!("daemon: session restore did not authenticate");
@@ -349,7 +367,35 @@ impl DaemonState {
         let client = client.clone();
         let roster = Arc::clone(&self.roster);
         let handle = tokio::spawn(async move {
-            match client.run_friends_watcher(roster).await {
+            let auth = client.run_auth_ticket_watcher();
+            let purchases = client.run_microtxn_watcher(|request| {
+                steamworks::microtxn_arrived(&server::steamworks_router(), &request);
+            });
+            let friends = async {
+                tokio::select! {
+                    res = client.run_friends_watcher(roster) => res,
+                    res = purchases => {
+                        if let Err(e) = res {
+                            tracing::warn!("daemon: purchase watcher exited: {e:#}");
+                        }
+                        // Friends watcher decides the end.
+                        std::future::pending().await
+                    }
+                }
+            };
+            tokio::pin!(auth, friends);
+            // Auth subscribes before friends drain.
+            let outcome = tokio::select! {
+                biased;
+                res = &mut auth => {
+                    if let Err(e) = res {
+                        tracing::warn!("daemon: auth ticket watcher exited: {e:#}");
+                    }
+                    friends.await
+                }
+                res = &mut friends => res,
+            };
+            match outcome {
                 Ok(aurelia::steam_client::WatcherEnd::LoggedOff(eresult)) => {
                     tracing::warn!(
                         eresult,
@@ -472,11 +518,36 @@ impl DaemonState {
     }
 }
 
+/// Re-report running games after reconnect.
+fn resend_games_played(client: &SteamClient) {
+    let client = client.clone();
+    tokio::spawn(async move {
+        let games = &aurelia::steam_client::playing::GAMES;
+        if let Err(e) = games.lock().await.resend(&client).await {
+            tracing::warn!("daemon: could not re-report games played: {e:#}");
+        }
+    });
+}
+
 /// Why the daemon's last restore failed.
 pub async fn last_restore_error() -> Option<(ErrorKind, Option<Duration>, String)> {
     let state = DAEMON.get()?;
     let failure = state.slot.read().await.last_error.clone()?;
     Some((failure.kind, failure.retry_after, failure.reason))
+}
+
+/// Tell stand-in launches our socket.
+pub fn publish_socket_path() {
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::path::PathBuf::from(transport::endpoint());
+        aurelia::launch::steamworks_overlay::set_daemon_socket(path);
+    }
+}
+
+/// Live client without a restore.
+async fn current_client() -> Option<SteamClient> {
+    DAEMON.get()?.slot.read().await.client.clone()
 }
 
 /// Daemon-side replacement for `restored_client()`: returns a client backed by the
@@ -492,6 +563,15 @@ pub async fn shared_restored_client() -> SteamClient {
     }
 }
 
+/// Every roster entry, own persona included.
+pub async fn shared_full_roster() -> Vec<Friend> {
+    let state = init_state();
+    state.ensure_session().await;
+    state.announce_and_await_names().await;
+    let roster = state.roster.read().unwrap();
+    roster.values().cloned().collect()
+}
+
 /// The daemon's shared friends list: every actual friend (`relationship == 3`) in the
 /// roster cache, sorted by persona name (those without a name last) then steam id.
 ///
@@ -501,18 +581,11 @@ pub async fn shared_restored_client() -> SteamClient {
 /// the daemon (re)establishes a session may therefore return an empty or partial list
 /// until those broadcasts arrive; a slightly later call returns the full roster.
 pub async fn shared_roster() -> Vec<Friend> {
-    let state = init_state();
-    state.ensure_session().await;
-    state.announce_and_await_names().await;
-    // Brief read lock: clone out the friends we care about, then release before sorting.
-    let mut friends: Vec<Friend> = {
-        let roster = state.roster.read().unwrap();
-        roster
-            .values()
-            .filter(|f| f.relationship == 3)
-            .cloned()
-            .collect()
-    };
+    let mut friends: Vec<Friend> = shared_full_roster()
+        .await
+        .into_iter()
+        .filter(|f| f.relationship == 3)
+        .collect();
     // Stable, predictable ordering for callers/CLI output: by name (unnamed entries —
     // personas not yet received — sort last), tie-broken by the always-present steam id.
     friends.sort_by(|a, b| match (&a.persona_name, &b.persona_name) {

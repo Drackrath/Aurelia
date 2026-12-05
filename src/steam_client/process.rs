@@ -660,7 +660,7 @@ NoSavePersonalInfo=1
         launcher_config: &crate::core::config::LauncherConfig,
         user_config: Option<&crate::core::models::UserAppConfig>,
         flags: super::LaunchFlags,
-    ) -> Result<std::process::Child> {
+    ) -> Result<(std::process::Child, Option<PathBuf>)> {
         let super::LaunchFlags {
             force_native_engine,
             force_umu,
@@ -702,8 +702,10 @@ NoSavePersonalInfo=1
         let pipeline = LaunchPipeline::with_default_stages();
         pipeline.run(&mut ctx).await.map_err(|e| anyhow!(e))?;
 
-        ctx.child
-            .ok_or_else(|| anyhow!("Pipeline finished without spawning a process"))
+        let child = ctx
+            .child
+            .ok_or_else(|| anyhow!("Pipeline finished without spawning a process"))?;
+        Ok((child, ctx.steamworks_log))
     }
 
     /// Internal legacy ad-hoc launch path.

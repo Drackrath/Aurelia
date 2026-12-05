@@ -32,7 +32,29 @@ pub(crate) async fn cmd_cloud_sync(
     let (_, install_path) = client.is_game_available(app_id).await;
     // A Windows game under Proton writes its saves inside the wine prefix, so the
     // `%Win*%` roots in its cloud filenames only resolve with the prefix in hand.
-    let launcher_config = aurelia::core::config::LauncherConfig::load().await?;
+    let mut launcher_config = aurelia::core::config::LauncherConfig::load().await?;
+    // Auto: same choice a launch makes.
+    aurelia::launch::stand_in_auto::apply(
+        &mut launcher_config,
+        aurelia::core::steam_host::is_steam_running,
+        aurelia::launch::stand_in_auto::installed,
+    );
+    // Guard too, like play_game.
+    if launcher_config.aureliaworks {
+        use aurelia::launch::stand_in_guard as guard;
+        let categories = client.fetch_category_ids(app_id).await.ok().flatten();
+        let anticheats = install_path
+            .as_deref()
+            .map(|p| aurelia::compat::anticheat::detect(std::path::Path::new(p)))
+            .unwrap_or_default();
+        let found = guard::protections(categories.as_deref(), &anticheats);
+        if guard::apply_to_config(&mut launcher_config, app_id, found) {
+            tracing::info!(
+                app_id,
+                "anti-cheat game: Cloud uses the non-stand-in prefix"
+            );
+        }
+    }
     let user_configs = aurelia::core::config::load_user_configs().await?;
     // Must be the prefix the game *runs* in, not the WINEPREFIX the launcher sets:
     // under Proton those differ, and syncing to the wrong one silently leaves the

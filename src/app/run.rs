@@ -47,6 +47,12 @@ pub(crate) fn main() {
 /// Whether this invocation must run in **this** process rather than being forwarded
 /// to the session daemon.
 ///
+/// Old `config steamworks-client` spelling used.
+pub(crate) fn deprecated_command_used(argv: &[String]) -> bool {
+    argv.windows(2)
+        .any(|w| w[0] == "config" && w[1] == "steamworks-client")
+}
+
 /// Interactive `login` (default credential prompts, `--qr`, or `--code`/`--pin`) needs
 /// the real terminal: it reads the username and **masks the password**. Forwarding it
 /// would run `rpassword` inside the daemon — a process with no access to the user's tty
@@ -152,6 +158,11 @@ async fn async_main() {
         aurelia::logging::init_cli_logging(cli.verbose);
     }
 
+    let argv: Vec<String> = std::env::args().collect();
+    if deprecated_command_used(&argv) {
+        tracing::warn!("`aurelia config steamworks-client` is now `aurelia config aureliaworks`");
+    }
+
     // Bare `aurelia daemon`: become the shared-session server. Never forwards.
     if let Command::Daemon {
         socket,
@@ -189,6 +200,8 @@ async fn async_main() {
         }
     }
 
+    // Local runs point at the daemon too.
+    daemon::publish_socket_path();
     let code = run_and_report(cli).await;
     // Spawned work dies with the process, before its lease can start Steam again.
     aurelia::steam_client::restart_stopped_steam();
@@ -321,6 +334,12 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
         Command::Config {
             command: ConfigCommand::SteamWineRunner { runner },
         } => proton(runner),
+        // "" clears; `~` expands later.
+        Command::Config {
+            command: ConfigCommand::Aureliaworks { path: Some(p), .. },
+        } if !p.trim().is_empty() && !p.trim_start().starts_with('~') => {
+            *p = user_path_str(std::mem::take(p).trim().to_string());
+        }
         _ => {}
     }
 }
@@ -379,6 +398,31 @@ async fn run(mut cli: Cli) -> Result<()> {
         },
         Command::Inventory { app_id, context } => cmd_inventory(app_id, context, json).await,
         Command::Wallet => cmd_wallet(json).await,
+        Command::Join {
+            friend,
+            connect,
+            lobby,
+            app,
+            no_launch,
+        } => {
+            let args = crate::app::commands::join::JoinArgs {
+                friend,
+                connect,
+                lobby,
+                app,
+                no_launch,
+            };
+            crate::app::commands::join::cmd_join(args, json).await
+        }
+        Command::Microtxn { command } => match command {
+            MicrotxnCommand::List => crate::app::commands::microtxn::cmd_list(json).await,
+            MicrotxnCommand::Approve { order } => {
+                crate::app::commands::microtxn::cmd_decide(order, true, json).await
+            }
+            MicrotxnCommand::Deny { order } => {
+                crate::app::commands::microtxn::cmd_decide(order, false, json).await
+            }
+        },
         Command::Market { command } => match command {
             MarketCommand::Price {
                 app_id,
@@ -480,6 +524,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             steam,
             platform,
             steam_mode,
+            steam_install,
+            no_ticket_check,
             launch_option,
             no_update,
             skip_shaders,
@@ -488,7 +534,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             let target = PlayTarget {
                 platform,
                 steam_mode,
+                steam_install,
+                no_ticket_check,
                 launch_option,
+                extra_args: Vec::new(),
             };
             let wait = PlayWait {
                 skip_shaders,
@@ -637,6 +686,35 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await
             }
             ConfigCommand::CloudSync { mode } => cmd_config_cloud_sync(mode, json).await,
+            ConfigCommand::Aureliaworks {
+                mode,
+                path,
+                stats_writes,
+                allow,
+                disallow,
+                cloud_write,
+                workshop_publish,
+                steam_install,
+                ticket_check,
+                yes,
+            } => {
+                cmd_config_aureliaworks(
+                    AureliaworksArgs {
+                        mode,
+                        path,
+                        steam_install,
+                        ticket_check,
+                        stats_writes,
+                        allow,
+                        disallow,
+                        cloud_write,
+                        workshop_publish,
+                        yes,
+                    },
+                    json,
+                )
+                .await
+            }
             ConfigCommand::AnticheatAutoInstall { mode } => {
                 cmd_config_anticheat_auto_install(mode, json).await
             }

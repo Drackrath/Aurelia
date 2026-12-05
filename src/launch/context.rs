@@ -117,6 +117,10 @@ pub struct PipelineContext {
     pub runner: Option<Box<dyn Runner>>,
     pub command_spec: Option<CommandSpec>,
     pub child: Option<std::process::Child>,
+    /// Stand-in log for this launch.
+    pub steamworks_log: Option<std::path::PathBuf>,
+    /// Command wrapped in the stand-in overlay.
+    pub stand_in: bool,
 
     pub session: Option<LaunchSession>,
     pub logger: Option<EventLogger>,
@@ -237,6 +241,8 @@ impl PipelineContext {
             runner: None,
             command_spec: None,
             child: None,
+            steamworks_log: None,
+            stand_in: false,
             session: None,
             logger: None,
             warnings: Vec::new(),

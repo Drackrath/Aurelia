@@ -57,6 +57,38 @@ pub(crate) enum OnOffArg {
     Off,
 }
 
+/// Steam install for stand-in launches.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum StandInInstallArg {
+    /// Host Steam compatdata and root.
+    Host,
+    /// Aurelia's in-Wine Steam prefix.
+    InWine,
+    /// In-Wine if installed, else host.
+    Auto,
+}
+
+impl From<StandInInstallArg> for aurelia::core::models::StandInSteamInstall {
+    fn from(value: StandInInstallArg) -> Self {
+        match value {
+            StandInInstallArg::Host => Self::Host,
+            StandInInstallArg::InWine => Self::InWine,
+            StandInInstallArg::Auto => Self::Auto,
+        }
+    }
+}
+
+/// `aureliaworks` modes.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum StandInModeArg {
+    /// Always use the stand-in.
+    On,
+    /// Never use the stand-in.
+    Off,
+    /// Stand-in only while Steam is down.
+    Auto,
+}
+
 /// `config shader-precache` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum ShaderPrecacheArg {

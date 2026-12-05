@@ -9,7 +9,10 @@ mod env;
 mod prefix;
 pub mod steam_mode;
 
-use steam_mode::{SteamMode, resolve_steam_mode};
+use steam_mode::resolve_steam_mode;
+pub use steam_mode::{
+    STAND_IN_SOURCE, SteamMode, keeps_lsteamclient, resolve_steam_mode_for, stand_in_client_active,
+};
 
 pub struct WineTkgRunner;
 
@@ -49,11 +52,19 @@ struct SteamLayout {
     steam_prefix_mode: crate::core::models::SteamPrefixMode,
     compat_data_path: PathBuf,
     game_prefix: PathBuf,
+    /// Stand-in install, when one applies.
+    stand_in: Option<StandIn>,
 }
+
+/// Chosen stand-in install and its layout.
+type StandIn = (
+    crate::launch::stand_in_install::Install,
+    crate::launch::stand_in_install::Layout,
+);
 
 impl SteamLayout {
     /// Derive the layout from `ctx`.
-    fn derive(ctx: &LaunchContext) -> Self {
+    fn derive(ctx: &LaunchContext) -> std::result::Result<Self, LaunchError> {
         let library_root = PathBuf::from(&ctx.launcher_config.steam_library_path);
         let (steam_mode, steam_mode_source) = resolve_steam_mode(ctx);
         let custom_prefix = ctx.launcher_config.prefix_dir(ctx.app.app_id);
@@ -78,7 +89,7 @@ impl SteamLayout {
             ctx.app.app_id,
             ctx.app.install_path.as_deref().map(std::path::Path::new),
         );
-        let compat_data_path = match custom_prefix {
+        let mut compat_data_path = match custom_prefix {
             Some(dir) => dir.to_path_buf(),
             None => game_compat_data_path(
                 &game_library,
@@ -88,16 +99,48 @@ impl SteamLayout {
                 &master_wine_prefix,
             ),
         };
-        let game_prefix = effective_game_prefix(ctx);
-        Self {
+        let mut game_prefix = effective_game_prefix(ctx);
+        let stand_in = stand_in_install(ctx, steam_mode, &compat_data_path)?;
+        if let Some((_, layout)) = &stand_in {
+            // One prefix for Proton and Wine.
+            compat_data_path = layout.compat_data.clone();
+            game_prefix = layout.prefix.clone();
+        }
+        Ok(Self {
             library_root,
             steam_mode,
             steam_mode_source,
             steam_prefix_mode,
             compat_data_path,
             game_prefix,
-        }
+            stand_in,
+        })
     }
+}
+
+/// Stand-in Standalone launches only.
+fn stand_in_install(
+    ctx: &LaunchContext,
+    steam_mode: SteamMode,
+    host_compat_data: &Path,
+) -> std::result::Result<Option<StandIn>, LaunchError> {
+    use crate::launch::stand_in_install as si;
+    if steam_mode != SteamMode::Standalone || !stand_in_client_active(&ctx.launcher_config) {
+        return Ok(None);
+    }
+    let master = crate::core::steam_host::get_master_steam_config().wine_prefix;
+    let install = si::choose(
+        ctx.launcher_config.aureliaworks_steam_install,
+        ctx.user_config
+            .as_ref()
+            .and_then(|c| c.stand_in_steam_install),
+        crate::core::steam_host::host_steam_client_path(),
+        &master,
+        crate::core::steam_host::is_steam_running,
+    )
+    .map_err(|msg| LaunchError::new(LaunchErrorKind::Dependency, msg))?;
+    let layout = si::layout(&install, host_compat_data);
+    Ok(Some((install, layout)))
 }
 
 #[async_trait::async_trait]

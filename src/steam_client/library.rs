@@ -256,6 +256,23 @@ impl SteamClient {
         Ok(out)
     }
 
+    /// Store category ids from PICS.
+    pub async fn fetch_category_ids(&self, appid: u32) -> Result<Option<Vec<u32>>> {
+        let buffer = self
+            .pics_buffer(appid, "failed requesting appinfo for store categories")
+            .await?;
+        Ok(category_ids_from_pics(&buffer))
+    }
+
+    /// The app's Cloud quota, if set.
+    pub async fn fetch_cloud_quota(&self, appid: u32) -> Result<Option<CloudQuota>> {
+        let buffer = self
+            .pics_buffer(appid, "failed requesting appinfo for the Cloud quota")
+            .await?;
+        let vdf = find_vdf_in_pics(&buffer).context("failed to parse product info VDF")?;
+        Ok(cloud_quota_from_section(pics_app_section(vdf.value())))
+    }
+
     /// Fetch the app's PICS UFS config.
     pub async fn fetch_ufs_config(&self, appid: u32) -> Result<UfsConfig> {
         let buffer = self
@@ -420,6 +437,15 @@ impl SteamClient {
         &mut self,
         app: &LibraryGame,
     ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>)> {
+        let (options, installed, _) = self.get_product_info_and_categories(app).await?;
+        Ok((options, installed))
+    }
+
+    /// Launch entries plus store category ids.
+    pub async fn get_product_info_and_categories(
+        &mut self,
+        app: &LibraryGame,
+    ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>, Option<Vec<u32>>)> {
         let appid = app.app_id;
         let buffer = match self
             .pics_buffer(
@@ -450,7 +476,9 @@ impl SteamClient {
             }
             Err(err) => return Err(err),
         };
-        self.product_info_from_buffer(app, &buffer, DepotPlatform::host())
+        let (options, installed) =
+            self.product_info_from_buffer(app, &buffer, DepotPlatform::host())?;
+        Ok((options, installed, category_ids_from_pics(&buffer)))
     }
 
     pub(super) fn product_info_from_buffer(
@@ -476,6 +504,14 @@ impl SteamClient {
         let rows = pics_depots_value(&vdf)?.as_obj()?;
         pics::installed_depot_platform(rows, app.app_id, &installed)
     }
+}
+
+/// Category ids; `None` when unparseable.
+pub(crate) fn category_ids_from_pics(buffer: &[u8]) -> Option<Vec<u32>> {
+    let vdf = find_vdf_in_pics(buffer).ok()?;
+    let section = pics_app_section(vdf.value());
+    section.get_obj(&["common"])?;
+    Some(store_meta_from_section(section).category_ids)
 }
 
 /// Storefront-ish fields PICS carries.

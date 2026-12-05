@@ -87,6 +87,7 @@ use pics::*;
 use registry::*;
 pub use store_mapping::*;
 pub use types::*;
+pub use ufs::CloudQuota;
 use ufs::*;
 
 #[derive(Clone)]
@@ -107,7 +108,28 @@ pub struct SteamClient {
 
 // SteamClient methods are implemented across these submodules.
 mod anticheat;
+pub mod auth_ticket;
+pub mod avatars;
+pub use auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
+pub mod binary_kv;
+pub mod family_lock;
+pub mod global_stats;
 mod linux_runtime;
+pub mod lobbies;
+pub mod microtxn;
+pub mod networking_cert;
+pub mod p2p_signaling;
+pub mod persona_events;
+pub mod playing;
+pub mod remote_storage;
+pub mod rich_presence;
+pub mod sdr_config;
+pub mod server_time;
+pub mod steamworks_info;
+pub mod ticket_cache;
+pub mod ticket_check;
+pub mod user_stats;
+pub mod workshop_ugc;
 
 mod chat;
 
@@ -141,6 +163,8 @@ mod stage;
 mod launch;
 
 mod library;
+#[cfg(test)]
+pub(crate) use library::category_ids_from_pics;
 
 mod manage;
 

@@ -186,12 +186,47 @@ impl SteamClient {
         app_ticket(self.require_connection()?, appid).await
     }
 
+    /// Ownership ticket; cache when offline.
+    pub async fn ownership_ticket(&self, appid: u32) -> Result<Vec<u8>> {
+        use super::ticket_cache::{TicketCache, TicketSource, now_rtime};
+        let source = if let Some(steam_id) = self.steam_id() {
+            TicketSource::Online {
+                steam_id,
+                fetched: self.get_app_ticket(appid).await,
+            }
+        } else if self.is_offline() {
+            TicketSource::Offline {
+                steam_id: load_session().await?.steam_id,
+            }
+        } else {
+            bail!("not logged in; no ownership ticket for app {appid}");
+        };
+        tokio::task::spawn_blocking(move || {
+            TicketCache::open()?.resolve(source, appid, now_rtime())
+        })
+        .await
+        .context("ticket cache task failed")?
+    }
+
     /// Request an encrypted app ticket.
     pub async fn request_encrypted_app_ticket(&self, appid: u32) -> Result<EncryptedTicketOutcome> {
+        self.request_encrypted_app_ticket_with_data(appid, &[])
+            .await
+    }
+
+    /// Encrypted ticket carrying game data.
+    pub async fn request_encrypted_app_ticket_with_data(
+        &self,
+        appid: u32,
+        userdata: &[u8],
+    ) -> Result<EncryptedTicketOutcome> {
         let connection = self.require_connection()?;
 
         let mut request = CMsgClientRequestEncryptedAppTicket::new();
         request.set_app_id(appid);
+        if !userdata.is_empty() {
+            request.set_userdata(userdata.to_vec());
+        }
 
         let response: steam_vent_proto::steammessages_clientserver::CMsgClientRequestEncryptedAppTicketResponse =
             connection

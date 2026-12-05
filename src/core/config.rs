@@ -228,6 +228,36 @@ pub struct LauncherConfig {
     /// Global download limit in kbit/s; 0 is unlimited.
     #[serde(default)]
     pub download_limit_kbit: u64,
+    /// Launch games with stand-in steamclient.so.
+    #[serde(default, alias = "steamworks_client")]
+    pub aureliaworks: bool,
+    /// Stand-in only while Steam is down.
+    #[serde(default, alias = "steamworks_client_auto")]
+    pub aureliaworks_auto: bool,
+    /// Steam install stand-in launches use.
+    #[serde(default, alias = "steamworks_steam_install")]
+    pub aureliaworks_steam_install: crate::core::models::StandInSteamInstall,
+    /// Refuse stand-in launches without a ticket.
+    #[serde(
+        default = "crate::core::models::default_true",
+        alias = "steamworks_ticket_check"
+    )]
+    pub aureliaworks_ticket_check: bool,
+    /// Stand-in library file or directory.
+    #[serde(default, alias = "steamworks_client_path")]
+    pub aureliaworks_path: Option<String>,
+    /// Anti-cheat games allowed with stand-in.
+    #[serde(default, alias = "steamworks_allowed_protected")]
+    pub aureliaworks_allowed_protected: Vec<u32>,
+    /// Stand-in games may write Cloud files.
+    #[serde(default, alias = "steamworks_cloud_write")]
+    pub aureliaworks_cloud_write: bool,
+    /// Games may store stats, achievements.
+    #[serde(default, alias = "steamworks_stats_writes")]
+    pub aureliaworks_stats_writes: bool,
+    /// Games may create, edit Workshop items.
+    #[serde(default, alias = "steamworks_workshop_publish")]
+    pub aureliaworks_workshop_publish: bool,
     /// Seconds a DLC list stays cached.
     #[serde(default = "default_dlc_list_cache_secs")]
     pub dlc_list_cache_secs: u64,
@@ -331,6 +361,15 @@ impl Default for LauncherConfig {
             encrypt_session: false,
             persona_wait_secs: DEFAULT_PERSONA_WAIT_SECS,
             download_limit_kbit: 0,
+            aureliaworks: false,
+            aureliaworks_auto: false,
+            aureliaworks_steam_install: Default::default(),
+            aureliaworks_ticket_check: true,
+            aureliaworks_path: None,
+            aureliaworks_allowed_protected: Vec::new(),
+            aureliaworks_cloud_write: false,
+            aureliaworks_stats_writes: false,
+            aureliaworks_workshop_publish: false,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,
             dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,
             extra: ExtraKeys::new(),
@@ -590,7 +629,8 @@ pub async fn delete_session() -> Result<()> {
 /// the user has, and any caller that then saves would write those defaults straight
 /// over the file it failed to read.
 pub async fn load_launcher_config() -> Result<LauncherConfig> {
-    let path = config_dir()?.join("config.json");
+    let dir = config_dir()?;
+    let path = dir.join("config.json");
     if !path.exists() {
         let mut config = LauncherConfig::default();
         if let Some(detected) = detect_steam_path() {
@@ -598,12 +638,69 @@ pub async fn load_launcher_config() -> Result<LauncherConfig> {
         }
         return Ok(config);
     }
-    read_json(&path).await.with_context(|| {
+    let context = || {
         format!(
             "invalid launcher config — fix the JSON in {}, or delete it to regenerate defaults",
             path.display()
         )
-    })
+    };
+    let raw = fs::read_to_string(&path)
+        .await
+        .with_context(|| format!("failed reading {}", path.display()))
+        .with_context(context)?;
+    let mut config = parse_launcher_config(&raw)
+        .with_context(|| format!("failed parsing {}", path.display()))
+        .with_context(context)?;
+    remap_stand_in_path(&mut config, &dir);
+    Ok(config)
+}
+
+/// Renamed keys: (new, old).
+const RENAMED_KEYS: &[(&str, &str)] = &[
+    ("aureliaworks", "steamworks_client"),
+    ("aureliaworks_auto", "steamworks_client_auto"),
+    ("aureliaworks_steam_install", "steamworks_steam_install"),
+    ("aureliaworks_ticket_check", "steamworks_ticket_check"),
+    ("aureliaworks_path", "steamworks_client_path"),
+    (
+        "aureliaworks_allowed_protected",
+        "steamworks_allowed_protected",
+    ),
+    ("aureliaworks_cloud_write", "steamworks_cloud_write"),
+    ("aureliaworks_stats_writes", "steamworks_stats_writes"),
+    (
+        "aureliaworks_workshop_publish",
+        "steamworks_workshop_publish",
+    ),
+];
+
+/// Parses config JSON; new keys win.
+pub fn parse_launcher_config(raw: &str) -> serde_json::Result<LauncherConfig> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(obj) = value.as_object_mut() {
+        for (new, old) in RENAMED_KEYS {
+            // Both present: alias would clash.
+            if obj.contains_key(*new) {
+                obj.remove(*old);
+            }
+        }
+    }
+    serde_json::from_value(value)
+}
+
+/// Old install path, after the move.
+pub fn remap_stand_in_path(config: &mut LauncherConfig, base: &Path) {
+    let Some(path) = config.aureliaworks_path.as_deref().map(PathBuf::from) else {
+        return;
+    };
+    let old = base.join("steamworks");
+    let new = base.join("aureliaworks");
+    if let Ok(rest) = path.strip_prefix(&old)
+        && (!old.exists() || new.exists())
+    {
+        let moved = new.join(rest);
+        config.aureliaworks_path = Some(moved.to_string_lossy().into_owned());
+    }
 }
 
 pub async fn save_launcher_config(config: &LauncherConfig) -> Result<()> {
@@ -623,7 +720,7 @@ pub fn load_proxy_config_blocking() -> ProxyConfig {
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return ProxyConfig::default();
     };
-    serde_json::from_str::<LauncherConfig>(&raw)
+    parse_launcher_config(&raw)
         .map(|config| config.proxy)
         .unwrap_or_default()
 }

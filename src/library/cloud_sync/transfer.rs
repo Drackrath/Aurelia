@@ -126,7 +126,10 @@ impl CloudClient {
         // surface that aren't in the cloud yet (so first-time uploads are included).
         let mut names: BTreeSet<String> = remote_map.keys().cloned().collect();
         let mut local_only: HashMap<String, PathBuf> = HashMap::new();
-        for (cloud_name, local_path) in discover_local_saves(specs, resolver) {
+        let found = discover_local_saves(specs, resolver)
+            .into_iter()
+            .chain(resolver.remote_files());
+        for (cloud_name, local_path) in found {
             if !remote_map.contains_key(&cloud_name) {
                 names.insert(cloud_name.clone());
                 local_only.insert(cloud_name, local_path);
@@ -171,7 +174,11 @@ impl CloudClient {
                         continue; // a pending down-change we're not applying now
                     }
                     let Some(c) = cloud else { continue };
-                    self.apply_download(appid, &name, &local_path, c, &mut baseline, &mut outcome)
+                    let target = LocalTarget {
+                        path: &local_path,
+                        strict: resolver.strict_root(&local_path),
+                    };
+                    self.apply_download(appid, &name, target, c, &mut baseline, &mut outcome)
                         .await;
                 }
                 PlannedAction::Upload => {
@@ -200,10 +207,14 @@ impl CloudClient {
                             });
                         }
                         ConflictPolicy::TakeCloud => {
+                            let target = LocalTarget {
+                                path: &local_path,
+                                strict: resolver.strict_root(&local_path),
+                            };
                             self.apply_download(
                                 appid,
                                 &name,
-                                &local_path,
+                                target,
                                 c,
                                 &mut baseline,
                                 &mut outcome,
@@ -237,12 +248,16 @@ impl CloudClient {
         &self,
         appid: u32,
         name: &str,
-        local_path: &Path,
+        target: LocalTarget<'_>,
         cloud: &CloudFileEntry,
         baseline: &mut SyncBaseline,
         outcome: &mut SyncOutcome,
     ) {
-        match self.download_to(appid, name, local_path, cloud).await {
+        let local_path = target.path;
+        match self
+            .download_to(appid, name, local_path, target.strict.as_deref(), cloud)
+            .await
+        {
             Ok(()) => {
                 baseline
                     .files
@@ -280,9 +295,11 @@ impl CloudClient {
         appid: u32,
         filename: &str,
         local_path: &Path,
+        strict: Option<&Path>,
         cloud: &CloudFileEntry,
     ) -> Result<()> {
-        if let Some(parent) = local_path.parent() {
+        // Strict writes make their own dirs.
+        if let (None, Some(parent)) = (strict, local_path.parent()) {
             tokio::fs::create_dir_all(parent).await.with_context(|| {
                 format!("failed to create parent directory {}", parent.display())
             })?;
@@ -295,9 +312,12 @@ impl CloudClient {
         })
         .await
         .with_context(|| format!("failed downloading cloud file '{filename}' for app {appid}"))?;
-        tokio::fs::write(local_path, &body)
-            .await
-            .with_context(|| format!("failed writing {}", local_path.display()))?;
+        let written = match strict {
+            // Dir fds: no link window.
+            Some(root) => write_under(root, local_path, &body),
+            None => tokio::fs::write(local_path, &body).await,
+        };
+        written.with_context(|| format!("failed writing {}", local_path.display()))?;
         set_file_mtime_secs(local_path, cloud.timestamp);
         Ok(())
     }

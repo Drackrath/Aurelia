@@ -32,6 +32,8 @@ serde_json = "1"
 steam-vdf-parser = "0.1.1" # Needed for raw binary PICS VDF parsing (not supported by keyvalues-serde or steam-vent yet)
 steam-vent = { package = "aurelia-steam-vent", version = "0.8.0" } # Fork with per-session logon IDs
 steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "0.6.1" } # proto is no longer re-exported as steam_vent::proto since 0.5; depend on it directly
+bytes = "1" # Raw message bodies for steam-vent decoders
+steam-vent-core = { package = "aurelia-steam-vent-core", version = "0.2" } # Name EncodableMessage for app-routed sends
 steam-vent-proto-common = { package = "aurelia-steam-vent-proto-common", version = "0.6.1" } # RpcMethod/RpcMessage traits, to hand-wire the CloudConfigStore RPC (library collections) not shipped in steam-vent-proto
 steam-vent-chat = { package = "aurelia-steam-vent-chat", version = "0.9.0" } # Fork on aurelia-steam-vent 0.8
 steamid-ng = "3" # Construct SteamIDs (from u64 / string) to pass to steam-vent-chat; matches steam-vent's steamid-ng
@@ -41,9 +43,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 walkdir = "2"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Deflate only: Steam zips nothing else.
+zune-jpeg = "0.5" # Decode friend avatars for stand-in games
 tar = "0.4" # Extract downloaded Proton/Wine-GE runtime tarballs (.tar.gz/.tar.xz)
 hex = "0.4"
-sha1 = "0.11"
+crc32fast = "1" # Auth ticket CRCs for ClientAuthList
+sha1 = { version = "0.11", features = ["oid"] } # oid for RSA PKCS#1 verify
+sha2 = "0.11" # Stand-in library hashes
+rsa = "0.10" # Verify ownership ticket signatures; matches steam-vent
 flate2 = "1"
 xz2 = "0.1"
 cbc = "0.2"
@@ -56,6 +62,7 @@ qrcode = { version = "0.15", default-features = false } # Terminal QR rendering 
 chacha20poly1305 = "0.11"
 argon2 = "0.6"
 zeroize = "1" # Wipe secrets on drop
+ring = "0.17" # Ed25519 networking keys; already via rustls
 keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust", "windows-native", "apple-native"] }
 unicode-width = "0.2" # Display width for CLI table columns
 

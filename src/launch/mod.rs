@@ -10,6 +10,12 @@ pub mod pipeline;
 pub mod runners;
 pub mod shaders;
 pub mod stages;
+pub mod stand_in_auto;
+pub mod stand_in_guard;
+pub mod stand_in_install;
+pub mod stand_in_lib;
+#[cfg(target_os = "linux")]
+pub mod steamworks_overlay;
 pub mod summary;
 pub mod validators;
 

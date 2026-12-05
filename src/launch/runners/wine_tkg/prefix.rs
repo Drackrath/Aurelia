@@ -18,7 +18,8 @@ pub(super) async fn prepare_prefix(ctx: &LaunchContext) -> std::result::Result<(
         steam_prefix_mode,
         compat_data_path,
         game_prefix: effective_game_prefix,
-    } = SteamLayout::derive(ctx);
+        ..
+    } = SteamLayout::derive(ctx)?;
     let use_steam_wine = steam_mode == SteamMode::InWineSteam;
     std::fs::create_dir_all(&effective_game_prefix).map_err(|e| {
         LaunchError::new(

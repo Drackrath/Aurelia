@@ -5,7 +5,7 @@ use aurelia::compat::proc_admin;
 
 use crate::app::commands::common::*;
 
-use crate::app::cli::{PlatformArg, SteamModeArg};
+use crate::app::cli::{PlatformArg, StandInInstallArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::load_user_configs;
@@ -19,7 +19,13 @@ use std::sync::{Arc, RwLock};
 pub(crate) struct PlayTarget {
     pub(crate) platform: Option<PlatformArg>,
     pub(crate) steam_mode: Option<SteamModeArg>,
+    /// Stand-in Steam install override.
+    pub(crate) steam_install: Option<StandInInstallArg>,
+    /// Skip the ticket check once.
+    pub(crate) no_ticket_check: bool,
     pub(crate) launch_option: Option<String>,
+    /// Appended to the game's arguments.
+    pub(crate) extra_args: Vec<String>,
 }
 
 /// `play` options for start-up waits.
@@ -214,6 +220,13 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
         cli_println!("Nothing to do for {}: {reason}.", game.name);
     }
     Ok(())
+}
+
+/// Launch options plus extra args.
+pub(crate) fn append_args(options: &str, extra: &[String]) -> String {
+    let mut parts: Vec<&str> = options.split_whitespace().collect();
+    parts.extend(extra.iter().map(String::as_str));
+    parts.join(" ")
 }
 
 /// Force a Steam mode via policy.
@@ -782,7 +795,7 @@ pub(crate) async fn cmd_play(
     if !steam && game.is_owned && !game.is_family_shared && !client.is_offline() {
         let probe = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            client.get_app_ticket(app_id),
+            client.ownership_ticket(app_id),
         )
         .await;
         match probe {
@@ -833,6 +846,20 @@ pub(crate) async fn cmd_play(
     let mut user_config = user_configs.get(&app_id).cloned();
     if let Some(mode) = target.steam_mode {
         apply_steam_mode(user_config.get_or_insert_with(Default::default), mode);
+    }
+    if target.no_ticket_check {
+        user_config
+            .get_or_insert_with(Default::default)
+            .skip_ticket_check = true;
+    }
+    if let Some(install) = target.steam_install {
+        user_config
+            .get_or_insert_with(Default::default)
+            .stand_in_steam_install = Some(install.into());
+    }
+    if !target.extra_args.is_empty() {
+        let cfg = user_config.get_or_insert_with(Default::default);
+        cfg.launch_options = append_args(&cfg.launch_options, &target.extra_args);
     }
     let user_config = user_config.as_ref();
 
@@ -1044,23 +1071,27 @@ pub(crate) fn cmd_daemon_list(json: bool) -> Result<()> {
         .filter(|p| p.is_daemon)
         .collect();
 
+    let log = aurelia::logging::daemon_file::daemon_log_path();
     if json {
         let arr: Vec<_> = daemons
             .iter()
             .map(|d| serde_json::json!({ "pid": d.pid, "command": d.command }))
             .collect();
-        print_json(&serde_json::json!({ "daemons": arr }));
+        print_json(&serde_json::json!({ "daemons": arr, "log": log }));
         return Ok(());
     }
 
     if daemons.is_empty() {
         cli_println!("No aurelia daemon is running.");
-        return Ok(());
+    } else {
+        let mut table = Table::new().right("Pid").left("Command");
+        for d in &daemons {
+            table.row([d.pid.to_string(), d.command.clone()]);
+        }
+        table.print();
     }
-    let mut table = Table::new().right("Pid").left("Command");
-    for d in &daemons {
-        table.row([d.pid.to_string(), d.command.clone()]);
+    if let Some(log) = log {
+        cli_println!("Daemon log: {}", log.display());
     }
-    table.print();
     Ok(())
 }

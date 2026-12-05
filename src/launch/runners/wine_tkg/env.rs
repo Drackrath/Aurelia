@@ -27,7 +27,7 @@ pub(super) async fn build_env(
     let mut env = HashMap::new();
     let app_id_str = ctx.app.app_id.to_string();
 
-    let layout = SteamLayout::derive(ctx);
+    let layout = SteamLayout::derive(ctx)?;
     let SteamLayout {
         ref library_root,
         steam_mode,
@@ -75,7 +75,7 @@ pub(super) async fn build_env(
     // `lsteamclient` bridges to the host client). The Steam-Wine client and
     // standalone modes both want the native/neutralised set (`steamclient=n`, …)
     // so the game loads the in-Wine `steamclient.dll` (or none at all).
-    let host_bridge = steam_mode == SteamMode::HostBridge;
+    let host_bridge = super::keeps_lsteamclient(steam_mode, &ctx.launcher_config);
 
     let use_symlinks = glc.use_symlinks_in_prefix;
     let dll_overrides = wine_dll_overrides(
@@ -457,6 +457,14 @@ fn expose_steam_client(
 
             match steam_client_path {
                 Some(path) => expose(env, path, "real"),
+                None => fake_trap(env)?,
+            }
+        }
+        SteamMode::Standalone if layout.stand_in.is_some() => {
+            let (install, si) = layout.stand_in.as_ref().unwrap();
+            tracing::warn!("{}", crate::launch::stand_in_install::describe(install, si));
+            match &si.client_install {
+                Some(root) => expose(env, root.clone(), "stand_in_host"),
                 None => fake_trap(env)?,
             }
         }

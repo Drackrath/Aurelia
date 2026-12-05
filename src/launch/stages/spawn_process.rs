@@ -27,6 +27,9 @@ impl PipelineStage for SpawnProcessStage {
             );
         }
 
+        #[cfg(target_os = "linux")]
+        apply_steamworks_overlay(ctx).await?;
+
         if let Some(runner) = &ctx.runner {
             if let Some(spec) = &ctx.command_spec {
                 // Stringify env only when logging.
@@ -62,15 +65,11 @@ impl PipelineStage for SpawnProcessStage {
                         None => e,
                     }
                 })?;
-                // Record immediately; play_game refines it later.
-                let _ = crate::compat::running::record_launch(
-                    &crate::compat::running::RunningGame::new(
-                        ctx.app_id,
-                        ctx.app.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
-                        child.id(),
-                        None,
-                    ),
-                );
+                // Before the game can connect.
+                let _ = crate::compat::running::record_launch(&spawn_record(ctx, child.id()));
+                if ctx.stand_in {
+                    crate::compat::running::capture_launch_namespace(ctx.app_id, child.id());
+                }
                 ctx.child = Some(child);
             }
         } else {
@@ -117,3 +116,57 @@ impl PipelineStage for SpawnProcessStage {
         Ok(())
     }
 }
+
+/// Spawn-time record, stand-in flag included.
+pub fn spawn_record(ctx: &PipelineContext, pid: u32) -> crate::compat::running::RunningGame {
+    crate::compat::running::RunningGame::new(
+        ctx.app_id,
+        ctx.app.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+        pid,
+        None,
+    )
+    .with_stand_in(ctx.stand_in)
+}
+
+/// Wrap the command in the overlay.
+#[cfg(target_os = "linux")]
+async fn apply_steamworks_overlay(ctx: &mut PipelineContext) -> Result<(), LaunchError> {
+    use crate::launch::steamworks_overlay as overlay;
+    let Some(config) = ctx.launcher_config.as_ref() else {
+        return Ok(());
+    };
+    if !config.aureliaworks {
+        return Ok(());
+    }
+    let runner = ctx.runner.as_ref().map(|r| r.name().to_string());
+    let (Some(runner), Some(spec)) = (runner, ctx.command_spec.as_ref()) else {
+        tracing::warn!("aureliaworks is on, but this launch path has no overlay");
+        return Ok(());
+    };
+    if !overlay::runner_supported(&runner) {
+        tracing::warn!("aureliaworks is on, but runner {runner} has no overlay");
+        return Ok(());
+    }
+    let account_id = crate::core::config::load_session()
+        .await
+        .ok()
+        .and_then(|s| s.steam_id)
+        .map(|id| (id & 0xffff_ffff) as u32);
+    let mut plan = overlay::plan_for(config, spec, ctx.app_id, account_id)?;
+    plan.log_path = ctx.session.as_ref().and_then(|session| {
+        let log = session.log_dir.join("steamworks.log");
+        std::fs::create_dir_all(&session.log_dir).ok()?;
+        Some(log)
+    });
+    ctx.steamworks_log = plan.log_path.clone();
+    tracing::info!(
+        sdk64 = %plan.libs.sdk64.display(),
+        "launching with the stand-in steamclient.so"
+    );
+    ctx.command_spec = Some(overlay::wrap_command(spec, &plan));
+    ctx.stand_in = true;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

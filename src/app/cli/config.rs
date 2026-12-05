@@ -120,6 +120,96 @@ pub(crate) enum ConfigCommand {
         /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
     },
+    /// View or set the stand-in steamclient.so.
+    #[command(long_about = "View or set the stand-in steamclient.so.\n\n\
+        When on (Linux, off by default), `play` runs native and Proton games in a \
+        private mount namespace (bubblewrap) where `~/.steam/sdk64/steamclient.so` \
+        is Aurelia's stand-in, which answers Steamworks calls through the daemon. \
+        The real `~/.steam` is never written. Experimental.")]
+    // Old name kept hidden.
+    #[command(alias = "steamworks-client")]
+    Aureliaworks {
+        /// on, off or auto; omit prints.
+        mode: Option<StandInModeArg>,
+        /// Install a built stand-in library.
+        #[arg(
+            long,
+            value_name = "PATH",
+            long_help = "Install a built stand-in into Aurelia's own directory. \
+                PATH is a libsteamclient.so of any name (its ELF header picks \
+                sdk64 or sdk32), a directory with sdk64/steamclient.so and \
+                sdk32/steamclient.so, or an aureliaworks checkout or its \
+                target directory (both architectures are taken when built). \
+                The file must export CreateInterface. It is copied, so later \
+                rebuilds need --path again. Does not turn the stand-in on. \
+                Pass \"\" to drop a custom directory from older versions."
+        )]
+        path: Option<String>,
+        /// Steam install stand-in launches use.
+        #[arg(
+            long,
+            value_name = "host|in-wine|auto",
+            long_help = "Which Steam install stand-in launches pair with. `in-wine`: \
+                Aurelia's in-Wine Steam prefix (its steamclient DLLs are shadowed with \
+                Proton-ready ones for the launch). `host`: the host Steam's compatdata \
+                prefix, with Proton installing Valve's steamclient files from the host \
+                Steam. `auto` (default): in-wine if installed, else host."
+        )]
+        steam_install: Option<StandInInstallArg>,
+        /// Refuse launches without a ticket.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Before a stand-in launch, report the game as playing and ask \
+                Steam for its app ownership ticket; refuse the launch when Steam issues \
+                none (default on). Turn off for games that run without Steam auth, or \
+                use `play --no-ticket-check` once."
+        )]
+        ticket_check: Option<OnOffArg>,
+        /// Let games write stats and achievements.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Let games store stats and unlock achievements on the \
+                account through the stand-in (StoreStats, SetAchievement, \
+                ResetAllStats). Off by default: games read stats but writes fail."
+        )]
+        stats_writes: Option<OnOffArg>,
+        /// Allow one anti-cheat game anyway.
+        #[arg(
+            long,
+            value_name = "APPID",
+            long_help = "Allow the stand-in for one VAC, EasyAntiCheat or BattlEye \
+                game. Anti-cheat may ban the real account; asks for confirmation."
+        )]
+        allow: Option<u32>,
+        /// Remove a game from the allow-list.
+        #[arg(long, value_name = "APPID")]
+        disallow: Option<u32>,
+        /// Let games write Steam Cloud files.
+        #[arg(
+            long,
+            value_name = "MODE",
+            long_help = "Let stand-in games write and delete Steam Cloud files \
+                (ISteamRemoteStorage). Off by default: games can only read their \
+                Cloud files. Written files reach Steam with the after-exit Cloud \
+                sync. Turning it on asks for confirmation."
+        )]
+        cloud_write: Option<OnOffArg>,
+        /// Let games publish Workshop items.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Let stand-in games create Workshop items and change their \
+                title, description, visibility and tags (ISteamUGC CreateItem, \
+                SubmitItemUpdate). Off by default. Content and preview uploads are \
+                not supported either way."
+        )]
+        workshop_publish: Option<OnOffArg>,
+        /// Skip the confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Steam Cloud sync around `play`.
     CloudSync {
         /// `on` or `off`; omit to print.
@@ -263,4 +353,7 @@ pub(crate) struct GameConfigArgs {
     /// only `none` changes anything; Proton picks its own runtime.
     #[arg(long, value_name = "RUNTIME")]
     pub(crate) linux_runtime: Option<LinuxRuntimeArg>,
+    /// Stand-in Steam install for this game.
+    #[arg(long, value_name = "host|in-wine|auto")]
+    pub(crate) steam_install: Option<StandInInstallArg>,
 }

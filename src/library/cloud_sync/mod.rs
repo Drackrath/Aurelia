@@ -16,12 +16,14 @@ use steam_vent_proto::steammessages_cloud_steamclient::{
 
 mod paths;
 mod plan;
+mod safe_write;
 mod transfer;
 mod transport;
 mod types;
 
 pub use paths::*;
 use plan::*;
+pub use safe_write::*;
 pub use transfer::*;
 use transport::*;
 pub use types::*;
