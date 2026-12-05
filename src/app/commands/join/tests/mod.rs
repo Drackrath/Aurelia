@@ -83,6 +83,16 @@ fn launch_args_per_target() {
 }
 
 #[test]
+fn command_line_keeps_connect_text() {
+    assert_eq!(command_line(&JoinTarget::Lobby(5)), "+connect_lobby 5");
+    let connect = JoinTarget::Connect(" +connect 1.2.3.4:27015  +password x ".into());
+    assert_eq!(
+        command_line(&connect),
+        "+connect 1.2.3.4:27015  +password x"
+    );
+}
+
+#[test]
 fn extra_args_append_to_options() {
     use crate::app::commands::launch::append_args;
     let extra = launch_args(&JoinTarget::Lobby(5));

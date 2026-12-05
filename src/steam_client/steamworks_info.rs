@@ -28,6 +28,18 @@ pub struct AppInstallInfo {
     pub language: Option<String>,
     /// Beta branch; None for public.
     pub beta: Option<String>,
+    /// `InstalledDepots` ids, ascending.
+    pub depots: Vec<u32>,
+}
+
+/// One selectable beta branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BetaBranch {
+    pub name: String,
+    pub build_id: u32,
+    /// Unix time of the last build.
+    pub time_updated: u32,
+    pub description: String,
 }
 
 /// DLC facts kept for offline use.
@@ -110,6 +122,49 @@ pub(crate) fn supported_languages(section: &steam_vdf_parser::Value) -> Vec<Stri
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Installed depot ids, ascending.
+pub(crate) fn installed_depot_ids(raw: &str) -> Vec<u32> {
+    let mut ids: Vec<u32> = crate::core::acf::installed_depots(raw)
+        .keys()
+        .filter_map(|&id| u32::try_from(id).ok())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Branches without a password, public first.
+pub(crate) fn beta_branches(section: &steam_vdf_parser::Value) -> Vec<BetaBranch> {
+    let text = |node: &steam_vdf_parser::Value, key: &str| {
+        node.get(key)
+            .and_then(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    if let Some(branches) = section.get_obj(&["depots", "branches"]) {
+        for (name, node) in branches.iter() {
+            if !matches!(text(node, "pwdrequired").as_str(), "" | "0") {
+                continue;
+            }
+            out.push(BetaBranch {
+                name: name.to_string(),
+                build_id: text(node, "buildid").parse().unwrap_or(0),
+                time_updated: text(node, "timeupdated").parse().unwrap_or(0),
+                description: text(node, "description"),
+            });
+        }
+    }
+    if !out.iter().any(|b| b.name == "public") {
+        out.push(BetaBranch {
+            name: "public".into(),
+            ..BetaBranch::default()
+        });
+    }
+    out.sort_by(|a, b| (a.name != "public", &a.name).cmp(&(b.name != "public", &b.name)));
+    out.dedup_by(|a, b| a.name == b.name);
+    out
 }
 
 /// Comma list; `current` when unknown.
@@ -222,6 +277,32 @@ impl SteamClient {
         }
     }
 
+    /// Selectable branches from PICS.
+    pub async fn beta_branches(&self, appid: u32) -> Result<Vec<BetaBranch>> {
+        let buffer = self
+            .pics_buffer(appid, "failed requesting appinfo for branches")
+            .await?;
+        let vdf = find_vdf_in_pics(&buffer).context("failed to parse product info VDF")?;
+        Ok(beta_branches(pics_app_section(vdf.value())))
+    }
+
+    /// Earliest own purchase; None unknown.
+    pub async fn earliest_purchase(&self, appid: u32) -> Result<Option<u32>> {
+        let connection = self.require_connection()?;
+        let owned = super::licence_list::owned_apps(connection).await?;
+        Ok(owned.and_then(|apps| apps.purchased.get(&appid).copied()))
+    }
+
+    /// Toggles a DLC of `base` only.
+    pub async fn set_game_dlc(&self, base: u32, dlc: u32, enable: bool) -> Result<()> {
+        let (parent, manifest) = self.dlc_base_manifest(dlc).await?;
+        if parent != base {
+            bail!("app {dlc} is a DLC of {parent}, not {base}");
+        }
+        let lease = self.lease_steam_files(&[manifest.as_path()]).await?;
+        Self::set_dlc_enabled(&lease, &manifest, dlc, enable)
+    }
+
     /// Build, folder and language.
     pub async fn app_install_info(&self, appid: u32) -> Result<AppInstallInfo> {
         let path = self.appmanifest_path(appid).await?;
@@ -238,6 +319,7 @@ impl SteamClient {
             language: manifest.language,
             beta: (!manifest.active_branch.eq_ignore_ascii_case("public"))
                 .then_some(manifest.active_branch),
+            depots: installed_depot_ids(&raw),
         })
     }
 
