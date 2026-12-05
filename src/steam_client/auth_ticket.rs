@@ -279,6 +279,39 @@ impl AuthTickets {
         Some(ticket)
     }
 
+    /// Register a peer's ticket.
+    pub fn begin_peer(
+        &mut self,
+        app_id: u32,
+        pipe: u32,
+        steam_id: u64,
+        auth_part: Vec<u8>,
+    ) -> ActiveTicket {
+        let handle = self.next_handle;
+        self.next_handle = self.next_handle.wrapping_add(1).max(1);
+        let ticket = ActiveTicket {
+            handle,
+            app_id,
+            steam_id,
+            pipe,
+            crc: ticket_crc(&auth_part),
+            auth_part,
+            estate: 0,
+            server_secret: None,
+        };
+        self.tickets.push(ticket.clone());
+        ticket
+    }
+
+    /// Drop peer ticket; returns app.
+    pub fn end_peer(&mut self, handle: u32) -> Option<u32> {
+        let at = self
+            .tickets
+            .iter()
+            .position(|t| t.steam_id != 0 && t.handle == handle)?;
+        Some(self.tickets.remove(at).app_id)
+    }
+
     /// Drop a ticket; returns its app.
     pub fn cancel(&mut self, handle: u32) -> Option<u32> {
         let at = self
@@ -407,6 +440,15 @@ pub struct AuthSessionTicket {
     pub acknowledged: bool,
 }
 
+/// A peer ticket registered with Steam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerSession {
+    /// Routes Steam's verdict back.
+    pub handle: u32,
+    /// Steam acked the AuthList.
+    pub acknowledged: bool,
+}
+
 impl SteamClient {
     /// Track tokens, verdicts and acks.
     pub async fn run_auth_ticket_watcher(&self) -> Result<()> {
@@ -496,6 +538,56 @@ impl SteamClient {
         let Some((list, crc)) = with_store(session, |s| {
             let crc = s.tickets().iter().find(|t| t.handle == handle)?.crc;
             let app = s.cancel(handle)?;
+            Some((s.auth_list(Some(app)), crc))
+        }) else {
+            return Ok(false);
+        };
+        send_auth_list(&connection, session, list, move |ack| {
+            !ack.ticket_crc.contains(&crc)
+        })
+        .await?;
+        Ok(true)
+    }
+
+    /// Register a checked peer ticket.
+    pub async fn begin_auth_session(
+        &self,
+        app_id: u32,
+        pipe: u32,
+        steam_id: u64,
+        auth_part: Vec<u8>,
+    ) -> Result<PeerSession> {
+        let connection = self.require_connection_owned()?;
+        let session = connection.session_id();
+        let (ticket, list) = with_store(session, |s| {
+            let ticket = s.begin_peer(app_id, pipe, steam_id, auth_part);
+            (ticket, s.auth_list(None))
+        });
+        let crc = ticket.crc;
+        let acknowledged = send_auth_list(&connection, session, list, move |ack| {
+            ack.ticket_crc.contains(&crc)
+        })
+        .await;
+        let acknowledged = match acknowledged {
+            Ok(acked) => acked,
+            Err(e) => {
+                with_store(session, |s| s.end_peer(ticket.handle));
+                return Err(e);
+            }
+        };
+        Ok(PeerSession {
+            handle: ticket.handle,
+            acknowledged,
+        })
+    }
+
+    /// End peer session; false if unknown.
+    pub async fn end_auth_session(&self, handle: u32) -> Result<bool> {
+        let connection = self.require_connection_owned()?;
+        let session = connection.session_id();
+        let Some((list, crc)) = with_store(session, |s| {
+            let crc = s.tickets().iter().find(|t| t.handle == handle)?.crc;
+            let app = s.end_peer(handle)?;
             Some((s.auth_list(Some(app)), crc))
         }) else {
             return Ok(false);

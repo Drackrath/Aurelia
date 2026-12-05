@@ -13,21 +13,26 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use aurelia::core::models::DownloadState;
-use aurelia::steam_client::auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
+use aurelia::steam_client::auth_ticket::{
+    AuthSessionTicket, PeerSession, TicketAuthEvent, TicketKind,
+};
 use aurelia::steam_client::avatars::{Avatar, AvatarSize, download_jpeg, fetch_avatar};
 use aurelia::steam_client::microtxn::{self, MicroTxnRequest};
 use aurelia::steam_client::networking_cert::{CertCache, CertGrant, KeyFormat};
 use aurelia::steam_client::p2p_signaling::SignalEvent;
+use aurelia::steam_client::peer_ticket::{self, begin_result};
 use aurelia::steam_client::persona_events::{PersonaEvent, change};
 use aurelia::steam_client::playing::{self, GAMES, Launch};
 use aurelia::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
 use aurelia::steam_client::steamworks_info::{AppInstallInfo, DlcInfo};
+use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
 use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
 use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage, UgcUpdate};
 use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
 
 use super::proto::{self, SharedWriter};
 use super::steamworks_lobbies as lobby;
+use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
 use aurelia::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
@@ -887,6 +892,20 @@ pub trait Backend: Send + Sync + 'static {
         kind: TicketKind,
     ) -> impl Future<Output = Result<AuthSessionTicket>> + Send;
     fn cancel_auth_ticket(&self, handle: u32) -> impl Future<Output = Result<bool>> + Send;
+    /// Key that signs ownership tickets.
+    fn ticket_key(&self) -> rsa::PublicKey {
+        steam_system_key()
+    }
+    /// Lists a checked peer ticket.
+    fn begin_auth_session(
+        &self,
+        app_id: u32,
+        pipe: u32,
+        steam_id: u64,
+        auth_part: Vec<u8>,
+    ) -> impl Future<Output = Result<PeerSession>> + Send;
+    /// Unlists a peer ticket.
+    fn end_auth_session(&self, handle: u32) -> impl Future<Output = Result<bool>> + Send;
     /// Drains Steam's ticket verdicts.
     fn ticket_events(&self) -> impl Future<Output = Vec<TicketAuthEvent>> + Send;
     fn encrypted_app_ticket(
@@ -1276,6 +1295,8 @@ struct Conn<B> {
     owned: Mutex<HashSet<u32>>,
     /// Lobbies to leave on disconnect.
     lobbies: Mutex<HashSet<u64>>,
+    /// Peer SteamID to AuthList handle.
+    peers: Mutex<HashMap<u64, u32>>,
     push_tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
@@ -1400,6 +1421,7 @@ where
         offline,
         owned: Mutex::new(HashSet::new()),
         lobbies: Mutex::new(HashSet::new()),
+        peers: Mutex::new(HashMap::new()),
         push_tx,
     });
     let lobby_pump = match offline {
@@ -1499,6 +1521,10 @@ where
         }
     }
     conn.router.unregister_game(conn_id);
+    let peers: Vec<u64> = conn.peers.lock().unwrap().keys().copied().collect();
+    for peer in peers {
+        end_peer(&conn, peer).await;
+    }
     let owned: Vec<u32> = conn.owned.lock().unwrap().drain().collect();
     for handle in owned {
         conn.router.unregister(handle);
@@ -1574,6 +1600,12 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             return (status::NO_SESSION, b"not logged in".to_vec());
         }
         return answer_lobby(conn, app_id, req.command, &req.body).await;
+    }
+    if sessions::cmd::is_session(req.command) {
+        if conn.offline.is_none() && steam_id.is_none() {
+            return (status::NO_SESSION, b"not logged in".to_vec());
+        }
+        return answer_session(conn, app_id, req).await;
     }
     if global::cmd::is_global(req.command) {
         if conn.offline.is_some() || steam_id.is_none() {
@@ -1917,6 +1949,80 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
     }
 }
 
+/// Begin or end a peer session.
+async fn answer_session<B: Backend>(conn: &Conn<B>, app_id: u32, req: &Request) -> (u8, Vec<u8>) {
+    if req.command == sessions::cmd::END_AUTH_SESSION {
+        let Some(peer) = sessions::parse_end(&req.body) else {
+            return (status::MALFORMED, b"no SteamID".to_vec());
+        };
+        return (status::OK, vec![u8::from(end_peer(conn, peer).await)]);
+    }
+    let Some((peer, ticket)) = sessions::parse_begin(&req.body) else {
+        return (status::MALFORMED, b"no ticket".to_vec());
+    };
+    let key = conn.backend.ticket_key();
+    let checked = match peer_ticket::check(ticket, peer, app_id, now_rtime(), &key) {
+        Ok(checked) => checked,
+        Err(result) => {
+            tracing::info!(app_id, peer, result, "steamworks: peer ticket refused");
+            return (status::OK, sessions::begin_body(result, 0, false, &[]));
+        }
+    };
+    let dlcs = checked.dlcs;
+    {
+        let mut peers = conn.peers.lock().unwrap();
+        if peers.contains_key(&peer) {
+            let body = sessions::begin_body(begin_result::DUPLICATE_REQUEST, 0, false, &[]);
+            return (status::OK, body);
+        }
+        // Placeholder until Steam lists it.
+        peers.insert(peer, 0);
+    }
+    // Offline: local check only.
+    if conn.offline.is_some() {
+        return (
+            status::OK,
+            sessions::begin_body(begin_result::OK, 0, false, &dlcs),
+        );
+    }
+    let pipe = u32::try_from(req.pipe).unwrap_or(0);
+    let listed = conn
+        .backend
+        .begin_auth_session(app_id, pipe, peer, checked.auth_part)
+        .await;
+    let (handle, acknowledged) = match listed {
+        Ok(session) => (session.handle, session.acknowledged),
+        Err(e) => {
+            tracing::warn!(app_id, peer, "steamworks: peer ticket not listed: {e:#}");
+            (0, false)
+        }
+    };
+    let mut peers = conn.peers.lock().unwrap();
+    if let Some(slot) = peers.get_mut(&peer)
+        && handle != 0
+    {
+        *slot = handle;
+        conn.router.register(handle, conn.push_tx.clone());
+    }
+    drop(peers);
+    let body = sessions::begin_body(begin_result::OK, handle, acknowledged, &dlcs);
+    (status::OK, body)
+}
+
+/// Forget a peer; unlist at Steam.
+async fn end_peer<B: Backend>(conn: &Conn<B>, peer: u64) -> bool {
+    let Some(handle) = conn.peers.lock().unwrap().remove(&peer) else {
+        return false;
+    };
+    if handle != 0 {
+        conn.router.unregister(handle);
+        if let Err(e) = conn.backend.end_auth_session(handle).await {
+            tracing::warn!(peer, "steamworks: peer session end failed: {e:#}");
+        }
+    }
+    true
+}
+
 /// Global stats and leaderboard answers.
 async fn answer_global<B: Backend>(
     conn: &Conn<B>,
@@ -2200,6 +2306,24 @@ impl Backend for DaemonBackend {
     async fn cancel_auth_ticket(&self, handle: u32) -> Result<bool> {
         let client = authed_client().await.ok_or_else(not_logged_in)?;
         client.cancel_auth_ticket(handle).await
+    }
+
+    async fn begin_auth_session(
+        &self,
+        app_id: u32,
+        pipe: u32,
+        steam_id: u64,
+        auth_part: Vec<u8>,
+    ) -> Result<PeerSession> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client
+            .begin_auth_session(app_id, pipe, steam_id, auth_part)
+            .await
+    }
+
+    async fn end_auth_session(&self, handle: u32) -> Result<bool> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.end_auth_session(handle).await
     }
 
     async fn ticket_events(&self) -> Vec<TicketAuthEvent> {

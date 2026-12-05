@@ -295,3 +295,42 @@ fn store_resets_on_new_session() {
     assert_eq!(with_store(-77, |s| s.tokens_left()), 2);
     assert_eq!(with_store(-78, |s| s.tokens_left()), 0);
 }
+
+#[test]
+fn peer_tickets_list_and_end() {
+    const PEER: u64 = 76_561_197_960_287_931;
+    let mut state = AuthTickets::new(Instant::now());
+    state.absorb_tokens(&tokens_msg(1, None));
+    let own = state
+        .issue(
+            480,
+            1,
+            &TicketKind::Session,
+            Ipv4Addr::LOCALHOST,
+            Instant::now(),
+        )
+        .unwrap();
+    let part = build_auth_part(&token(), &known_header());
+    let peer = state.begin_peer(480, 1, PEER, part.clone());
+    assert_ne!(peer.handle, own.handle);
+    assert_eq!(peer.crc, KNOWN_CRC);
+    let list = state.auth_list(None);
+    assert_eq!(list.tickets.len(), 2);
+    let listed = &list.tickets[1];
+    assert_eq!(listed.steamid(), PEER);
+    assert_eq!(listed.ticket(), part.as_slice());
+    assert_eq!(listed.ticket_crc(), KNOWN_CRC);
+    assert_eq!(listed.gameid(), 480);
+
+    // Each kind ends only itself.
+    assert_eq!(state.cancel(peer.handle), None);
+    assert_eq!(state.end_peer(own.handle), None);
+    assert_eq!(state.end_peer(peer.handle), Some(480));
+    assert_eq!(state.tickets().len(), 1);
+
+    // Steam's verdict finds the peer.
+    let again = state.begin_peer(480, 1, PEER, part);
+    let event = state.on_complete(&complete(again.crc, 8, 1));
+    assert_eq!(event.handle, Some(again.handle));
+    assert_eq!(state.tickets().len(), 1);
+}
