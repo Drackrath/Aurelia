@@ -119,6 +119,7 @@ pub mod lobbies;
 pub mod microtxn;
 pub mod networking_cert;
 pub mod p2p_signaling;
+pub mod peer_ticket;
 pub mod persona_events;
 pub mod playing;
 pub mod remote_storage;

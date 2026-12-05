@@ -3,6 +3,8 @@ use anyhow::bail;
 use aurelia::steam_client::workshop_ugc::UgcPreview;
 use tokio::io::DuplexStream;
 
+mod auth_sessions;
+
 /// Rich presence pairs.
 type Pairs = Vec<(String, String)>;
 
@@ -21,6 +23,9 @@ struct Fake {
     started: Mutex<Vec<(u32, Option<u32>)>>,
     stopped: Mutex<Vec<u64>>,
     cancelled: Mutex<Vec<u32>>,
+    /// Listed peer tickets.
+    begun: Mutex<Vec<(u64, Vec<u8>)>>,
+    ended: Mutex<Vec<u32>>,
     events: Mutex<Vec<TicketAuthEvent>>,
     offline_id: Option<u64>,
     cached: HashMap<u32, Vec<u8>>,
@@ -127,6 +132,33 @@ impl Backend for Fake {
 
     async fn ticket_events(&self) -> Vec<TicketAuthEvent> {
         std::mem::take(&mut *self.events.lock().unwrap())
+    }
+
+    fn ticket_key(&self) -> rsa::PublicKey {
+        auth_sessions::test_key()
+    }
+
+    async fn begin_auth_session(
+        &self,
+        app_id: u32,
+        _pipe: u32,
+        steam_id: u64,
+        auth_part: Vec<u8>,
+    ) -> Result<PeerSession> {
+        if app_id == 481 {
+            bail!("Steam did not list the ticket");
+        }
+        let mut begun = self.begun.lock().unwrap();
+        begun.push((steam_id, auth_part));
+        Ok(PeerSession {
+            handle: 500 + u32::try_from(begun.len()).unwrap(),
+            acknowledged: true,
+        })
+    }
+
+    async fn end_auth_session(&self, handle: u32) -> Result<bool> {
+        self.ended.lock().unwrap().push(handle);
+        Ok(true)
     }
 
     async fn offline_steam_id(&self) -> Option<u64> {
@@ -2770,6 +2802,7 @@ fn bare_conn(backend: Arc<Fake>) -> Conn<Fake> {
         offline: None,
         owned: Mutex::default(),
         lobbies: Mutex::default(),
+        peers: Mutex::default(),
         push_tx,
     }
 }
