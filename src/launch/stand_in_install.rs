@@ -43,7 +43,7 @@ pub fn choose(
     match per_game.unwrap_or(global) {
         StandInSteamInstall::InWine => in_wine.ok_or_else(|| {
             format!(
-                "--steam-install in-wine: no in-Wine Steam in {}; run `aurelia steam-runtime install` \
+                "--steam-install in-wine: no in-Wine Steam in {}; run `aurelia steam-wine install` \
                  or use --steam-install host",
                 master_prefix.display()
             )
@@ -68,7 +68,7 @@ pub fn choose(
             let Some(root) = host_root else {
                 return Err(
                     "the stand-in needs a Steam install for Proton's steamclient files: run \
-                     `aurelia steam-runtime install` (in-Wine Steam) or install Valve's Steam \
+                     `aurelia steam-wine install` (in-Wine Steam) or install Valve's Steam \
                      client"
                         .to_string(),
                 );
@@ -77,7 +77,7 @@ pub fn choose(
                 return Err(
                     "the stand-in has no in-Wine Steam and Valve's Steam client is running, \
                      so the host install cannot be used: quit Steam, or run `aurelia \
-                     steam-runtime install` for an in-Wine Steam"
+                     steam-wine install` for an in-Wine Steam"
                         .to_string(),
                 );
             }
