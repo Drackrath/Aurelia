@@ -71,6 +71,9 @@ pub struct BacklogEntry {
     pub language: Option<String>,
     #[serde(default)]
     pub steam_deck: bool,
+    /// DLCs chosen at install.
+    #[serde(default)]
+    pub dlcs: crate::steam_client::DlcSelection,
     #[serde(default)]
     pub downloaded_bytes: u64,
     #[serde(default)]

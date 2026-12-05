@@ -701,15 +701,53 @@ impl SteamClient {
     /// without fetching any manifests. Reads each depot's `manifests.public.size`
     /// (disk) and `manifests.public.download` (compressed) from PICS appinfo and
     /// sums the depots that match the target platform — mirroring the install
-    /// pipeline's [`should_keep_depot`] selection. Depots of other DLC are
-    /// excluded; a DLC's estimate covers the depots it installs.
+    /// pipeline's [`should_keep_depot`] selection. Owned DLC depots count when
+    /// `dlcs` keeps them; a DLC's estimate covers the depots it installs.
     pub async fn estimate_install_size(
         &self,
         app_id: u32,
         platform: DepotPlatform,
+        dlcs: &DlcSelection,
     ) -> Result<InstallSizeEstimate> {
         let resolved = self.estimate_rows(app_id).await?;
-        Ok(estimate_from_rows(&resolved.rows, app_id, platform))
+        let (estimate, _, _) = self
+            .dlc_estimate(&resolved.rows, app_id, platform, dlcs)
+            .await;
+        Ok(estimate)
+    }
+
+    /// Total, base and per-DLC sizes.
+    async fn dlc_estimate(
+        &self,
+        rows: &Obj<'_>,
+        app_id: u32,
+        platform: DepotPlatform,
+        dlcs: &DlcSelection,
+    ) -> (InstallSizeEstimate, InstallSizeEstimate, Vec<DlcPreview>) {
+        let base = estimate_from_rows(rows, app_id, platform);
+        let per_dlc = dlc_estimates_from_rows(rows, app_id, platform);
+        let ids: Vec<u32> = per_dlc.keys().copied().collect();
+        let owned = match self.owned_among(app_id, &ids).await {
+            Ok(owned) => Some(owned),
+            Err(e) => {
+                tracing::warn!("could not check DLC ownership of app {app_id}: {e:#}");
+                None
+            }
+        };
+        let previews: Vec<DlcPreview> = per_dlc
+            .into_iter()
+            .map(|(id, est)| {
+                let owned = owned.as_ref().map(|o| o.contains(&id));
+                DlcPreview {
+                    app_id: id,
+                    download_size: est.download_size,
+                    disk_size: est.disk_size,
+                    owned,
+                    selected: dlcs.keeps(id) && owned != Some(false),
+                }
+            })
+            .collect();
+        (selected_total(&base, &previews), base, previews)
     }
 
     /// Size estimate plus language choices.
@@ -719,8 +757,12 @@ impl SteamClient {
         &self,
         app_id: u32,
         platform: DepotPlatform,
+        dlcs: &DlcSelection,
     ) -> Result<InstallPreview> {
         let resolved = self.estimate_rows(app_id).await?;
+        let (estimate, base, dlc_previews) = self
+            .dlc_estimate(&resolved.rows, app_id, platform, dlcs)
+            .await;
         let manifest = self
             .appmanifest_path(app_id)
             .await
@@ -738,7 +780,9 @@ impl SteamClient {
             cfg_language.as_deref(),
         );
         Ok(InstallPreview {
-            estimate: estimate_from_rows(&resolved.rows, app_id, platform),
+            estimate,
+            base,
+            dlcs: dlc_previews,
             languages: super::language::language_choices(&resolved.rows, app_id, platform),
             default_language: Some(super::language::default_language(
                 &resolved.rows,
@@ -801,30 +845,65 @@ pub(crate) fn estimate_from_rows(
 ) -> InstallSizeEstimate {
     let mut est = InstallSizeEstimate::default();
     for (_depot_id, obj, public) in platform_depot_rows(rows, app_id, platform) {
-        let disk = public
-            .and_then(|p| p.get("size"))
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse::<u64>().ok())
-            .or_else(|| {
-                obj.get("maxsize")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<u64>().ok())
-            })
-            .unwrap_or(0);
-        // Steam's `download` is the compressed transfer size; fall back to the
-        // uncompressed size when a depot doesn't advertise it.
-        let download = public
-            .and_then(|p| p.get("download"))
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(disk);
-        if disk > 0 || download > 0 {
-            est.disk_size += disk;
-            est.download_size += download;
-            est.depot_count += 1;
-        }
+        add_depot_size(&mut est, obj, public);
     }
     est
+}
+
+/// Sizes of each DLC's platform depots.
+pub(crate) fn dlc_estimates_from_rows(
+    rows: &Obj<'_>,
+    app_id: u32,
+    platform: DepotPlatform,
+) -> std::collections::BTreeMap<u32, InstallSizeEstimate> {
+    let mut per_dlc = std::collections::BTreeMap::new();
+    for row in super::pics::tagged_depot_rows(rows, app_id, platform) {
+        if let Some(dlc) = row.dlc {
+            let est = per_dlc
+                .entry(dlc)
+                .or_insert_with(InstallSizeEstimate::default);
+            add_depot_size(est, row.obj, row.public);
+        }
+    }
+    per_dlc
+}
+
+/// Base plus selected DLCs.
+pub(crate) fn selected_total(
+    base: &InstallSizeEstimate,
+    dlcs: &[DlcPreview],
+) -> InstallSizeEstimate {
+    let mut total = base.clone();
+    for dlc in dlcs.iter().filter(|d| d.selected) {
+        total.download_size += dlc.download_size;
+        total.disk_size += dlc.disk_size;
+    }
+    total
+}
+
+/// Add one depot's sizes.
+fn add_depot_size(est: &mut InstallSizeEstimate, obj: &Obj<'_>, public: Option<&Obj<'_>>) {
+    let disk = public
+        .and_then(|p| p.get("size"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| {
+            obj.get("maxsize")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    // Compressed size, else uncompressed.
+    let download = public
+        .and_then(|p| p.get("download"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(disk);
+    if disk > 0 || download > 0 {
+        est.disk_size += disk;
+        est.download_size += download;
+        est.depot_count += 1;
+    }
 }
 
 #[cfg(test)]

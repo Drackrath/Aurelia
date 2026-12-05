@@ -12,6 +12,28 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
     &'a steam_vdf_parser::Obj<'text>,
     Option<&'a steam_vdf_parser::Obj<'text>>,
 )> {
+    tagged_depot_rows(depots, app_id, platform)
+        .into_iter()
+        .filter(|row| row.dlc.is_none())
+        .map(|row| (row.depot_id, row.obj, row.public))
+        .collect()
+}
+
+/// A platform-matched depot row.
+pub(crate) struct DepotRow<'a, 'text> {
+    pub depot_id: u32,
+    /// Owning DLC, if not the app's.
+    pub dlc: Option<u32>,
+    pub obj: &'a steam_vdf_parser::Obj<'text>,
+    pub public: Option<&'a steam_vdf_parser::Obj<'text>>,
+}
+
+/// Platform-matched rows, DLC depots tagged.
+pub(crate) fn tagged_depot_rows<'a, 'text>(
+    depots: &'a steam_vdf_parser::Obj<'text>,
+    app_id: u32,
+    platform: DepotPlatform,
+) -> Vec<DepotRow<'a, 'text>> {
     let mut rows = Vec::new();
     let superseded = depots::superseded_32bit(depots, platform);
     for (key, value) in depots.iter() {
@@ -23,10 +45,6 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
             continue;
         }
         let Some(obj) = value.as_obj() else { continue };
-        // Exclude other DLC's content depots.
-        if !depots::required_depot(value, app_id) {
-            continue;
-        }
         if !should_keep_depot(depots::depot_oslist(value), platform) || depots::deck_only(value) {
             continue;
         }
@@ -35,7 +53,12 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
             .and_then(|v| v.as_obj())
             .and_then(|m| m.get("public"))
             .and_then(|v| v.as_obj());
-        rows.push((depot_id, obj, public));
+        rows.push(DepotRow {
+            depot_id,
+            dlc: depots::dlc_app(value, app_id),
+            obj,
+            public,
+        });
     }
     rows
 }

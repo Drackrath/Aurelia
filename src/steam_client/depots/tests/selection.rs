@@ -604,3 +604,38 @@ async fn update_keeps_appinfo_depot_order() {
         .collect();
     assert_eq!(order, vec![252373, 252374, 252371]);
 }
+
+#[test]
+fn dlc_depots_sized_per_dlc() {
+    let vdf = appinfo(
+        r#""depots" {
+            "1001" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "100" "download" "50" } } }
+            "2001" { "config" { "oslist" "windows" } "dlcappid" "2000" "manifests" { "public" { "gid" "2" "size" "30" "download" "20" } } }
+            "2002" { "config" { "oslist" "linux" } "dlcappid" "2000" "manifests" { "public" { "gid" "3" "size" "7" } } }
+            "3001" { "dlcappid" "3000" "manifests" { "public" { "gid" "4" "size" "9" } } }
+        }"#,
+    );
+    let rows = vdf.value().get_obj(&["depots"]).unwrap();
+    let per_dlc = dlc_estimates_from_rows(rows, 1000, DepotPlatform::Windows);
+    assert_eq!(
+        per_dlc.keys().copied().collect::<Vec<_>>(),
+        vec![2000, 3000]
+    );
+    assert_eq!(per_dlc[&2000].disk_size, 30);
+    assert_eq!(per_dlc[&2000].download_size, 20);
+
+    let base = InstallSizeEstimate {
+        download_size: 50,
+        disk_size: 100,
+        depot_count: 1,
+    };
+    let dlc = |app_id, selected| DlcPreview {
+        app_id,
+        download_size: 20,
+        disk_size: 30,
+        owned: Some(true),
+        selected,
+    };
+    let total = selected_total(&base, &[dlc(2000, true), dlc(3000, false)]);
+    assert_eq!((total.download_size, total.disk_size), (70, 130));
+}

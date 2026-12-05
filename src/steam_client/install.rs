@@ -101,6 +101,8 @@ pub struct InstallOptions {
     pub steam_deck: bool,
     /// Manifest platform override handling.
     pub platform_override: crate::steam_client::PlatformOverride,
+    /// DLCs a base install downloads.
+    pub dlcs: DlcSelection,
 }
 
 /// Where an install downloads, and when it leases its appmanifest.
@@ -239,6 +241,7 @@ impl SteamClient {
             language: chosen_language,
             platform_override,
             steam_deck,
+            dlcs,
         } = opts;
         let connection = self.require_connection_owned()?;
 
@@ -386,6 +389,9 @@ impl SteamClient {
             let mut dlc_tags = HashMap::new();
             // UserConfig language, if chosen.
             let mut recorded_language = None;
+            // Content DLCs left out, kept.
+            let mut skipped_dlcs = std::collections::BTreeSet::new();
+            let mut kept_dlcs = std::collections::BTreeSet::new();
 
             let mut has_windows = false;
             let mut switch = None;
@@ -467,8 +473,21 @@ impl SteamClient {
                                     let is_allowed = filter_depots
                                         .as_ref()
                                         .is_none_or(|list| list.contains(&depot_id_u64));
+                                    // Base install: honour `dlcs`.
+                                    let dlc_kept = match depots::dlc_app(value, appid) {
+                                        Some(dlc) if dlc_parent.is_none() => {
+                                            let kept = dlcs.keeps(dlc);
+                                            if kept {
+                                                kept_dlcs.insert(dlc);
+                                            } else {
+                                                skipped_dlcs.insert(dlc);
+                                            }
+                                            kept
+                                        }
+                                        _ => true,
+                                    };
 
-                                    if match_os && is_allowed {
+                                    if match_os && is_allowed && dlc_kept {
                                         has_matching = true;
                                         extract_manifest_id_robust(value, "public")
                                     } else {
@@ -793,11 +812,14 @@ impl SteamClient {
                 };
                 lease.rewrite(&manifest_path, |old| {
                     let rendered = super::manifests::render_appmanifest(old, spec);
-                    Ok(super::manifests::tag_dlc_depots(
-                        &rendered,
-                        &successful_depots,
-                        &dlc_tags,
-                    ))
+                    let tagged =
+                        super::manifests::tag_dlc_depots(&rendered, &successful_depots, &dlc_tags);
+                    // A chosen set: Steam honours it.
+                    Ok(if dlcs.is_all() {
+                        tagged
+                    } else {
+                        super::dlc::record_dlc_choice(&tagged, &skipped_dlcs, &kept_dlcs)
+                    })
                 })
             };
             let manifest_result = manifest_result.and_then(|()| match &switch {
