@@ -747,11 +747,17 @@ fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolv
 }
 
 /// `on` needs an installed 64-bit library.
+#[cfg(not(target_os = "linux"))]
+async fn ensure_stand_in_installed(_default_dir: bool) -> Result<()> {
+    anyhow::bail!("the stand-in steamclient.so is Linux only")
+}
+
+/// `on` needs an installed 64-bit library.
+#[cfg(target_os = "linux")]
 async fn ensure_stand_in_installed(default_dir: bool) -> Result<()> {
     let config = load_launcher_config().await?;
     let dir = match default_dir {
         false => aurelia::launch::steamworks_overlay::configured_client_dir(&config)
-            .filter(|_| cfg!(target_os = "linux"))
             .map(|d| d.to_string_lossy().into_owned()),
         true => steamworks_default_dir(),
     }

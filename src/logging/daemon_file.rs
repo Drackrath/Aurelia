@@ -4,6 +4,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,7 @@ const QUIET: &str =
     "steam_vent=warn,steam_vent_proto=warn,steam_vent_core=warn,aurelia_steam_vent_chat=warn";
 
 /// Owner-only: SteamIDs and game activity.
+#[cfg(unix)]
 const MODE: u32 = 0o600;
 
 /// File filter for the daemon's verbosity.
@@ -41,9 +43,14 @@ where
 }
 
 /// Tightens older files to owner-only.
+#[cfg(unix)]
 fn restrict(path: &Path) {
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(MODE));
 }
+
+/// No Unix modes elsewhere.
+#[cfg(not(unix))]
+fn restrict(_path: &Path) {}
 
 /// Where the daemon log lives.
 pub fn daemon_log_path() -> Option<PathBuf> {
@@ -90,18 +97,19 @@ impl Inner {
     fn open(&mut self) -> Option<&mut File> {
         if self.file.is_none() {
             if let Some(dir) = self.path.parent() {
-                let _ = std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(dir);
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true);
+                #[cfg(unix)]
+                builder.mode(0o700);
+                let _ = builder.create(dir);
             }
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(MODE)
-                .open(&self.path)
-                .ok()?;
+            let mut options = OpenOptions::new();
+            options.create(true).append(true);
+            #[cfg(unix)]
+            options.mode(MODE);
+            let file = options.open(&self.path).ok()?;
             // Files from older versions too.
+            #[cfg(unix)]
             let _ = file.set_permissions(std::fs::Permissions::from_mode(MODE));
             self.size = file.metadata().map_or(0, |m| m.len());
             self.file = Some(file);

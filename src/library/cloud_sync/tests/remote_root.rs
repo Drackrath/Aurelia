@@ -21,6 +21,7 @@ fn remote_files_only_when_enabled() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn remote_files_skip_symlinks() {
     use std::os::unix::fs::symlink;
@@ -40,6 +41,7 @@ fn remote_files_skip_symlinks() {
 }
 
 /// Downloads stay inside.
+#[cfg(unix)]
 #[test]
 fn remote_root_paths_refuse_links() {
     use std::os::unix::fs::symlink;
@@ -65,6 +67,7 @@ fn remote_root_paths_refuse_links() {
     assert_eq!(first_link_below(&root, &root.join("new.sav")), None);
 }
 
+#[cfg(unix)]
 #[test]
 fn fresh_writes_never_follow_links() {
     use std::os::unix::fs::symlink;
@@ -92,6 +95,7 @@ fn fresh_writes_never_follow_links() {
 
 /// Swap after resolve.
 #[cfg(unix)]
+#[cfg(unix)]
 #[test]
 fn link_swapped_in_after_resolve_is_not_followed() {
     use std::os::unix::fs::symlink;
@@ -111,6 +115,7 @@ fn link_swapped_in_after_resolve_is_not_followed() {
     assert!(!outside.join("s.sav.aurelia-tmp").exists());
 }
 
+#[cfg(unix)]
 #[cfg(unix)]
 #[test]
 fn write_under_creates_dirs_and_replaces_links() {

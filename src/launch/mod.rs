@@ -16,6 +16,9 @@ pub mod stand_in_install;
 pub mod stand_in_lib;
 #[cfg(target_os = "linux")]
 pub mod steamworks_overlay;
+
+/// `GetLaunchCommandLine` answer for joins.
+pub const LAUNCH_COMMAND_LINE_ENV: &str = "AURELIA_LAUNCH_COMMAND_LINE";
 pub mod summary;
 pub mod validators;
 

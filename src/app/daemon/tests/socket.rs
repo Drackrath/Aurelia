@@ -1,6 +1,7 @@
+#![cfg(target_os = "linux")]
+
 use super::super::*;
 
-#[cfg(target_os = "linux")]
 #[test]
 fn launches_learn_the_daemon_socket() {
     publish_socket_path();

@@ -864,7 +864,7 @@ pub(crate) async fn cmd_play(
         cfg.launch_options = append_args(&cfg.launch_options, &target.extra_args);
     }
     if let Some(line) = target.launch_command_line.filter(|l| !l.is_empty()) {
-        let env = aurelia::launch::steamworks_overlay::LAUNCH_COMMAND_LINE_ENV;
+        let env = aurelia::launch::LAUNCH_COMMAND_LINE_ENV;
         let cfg = user_config.get_or_insert_with(Default::default);
         cfg.env_variables.insert(env.into(), line);
     }
