@@ -1,0 +1,3 @@
+# Clap tree overflows Windows 1 MiB stacks.
+[env]
+RUST_MIN_STACK = "16777216"
