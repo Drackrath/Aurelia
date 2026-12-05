@@ -1,6 +1,6 @@
 [package]
 name = "aurelia-steam"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2024"
 rust-version = "1.100"
 description = "Aurelia CLI Steam launcher"
