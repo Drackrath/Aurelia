@@ -31,6 +31,7 @@ use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage, UgcUp
 use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
 
 use super::proto::{self, SharedWriter};
+use super::steamworks_http as http;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
@@ -1297,6 +1298,8 @@ struct Conn<B> {
     lobbies: Mutex<HashSet<u64>>,
     /// Peer SteamID to AuthList handle.
     peers: Mutex<HashMap<u64, u32>>,
+    /// Game HTTP transfers in flight.
+    http: http::Transfers,
     push_tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
@@ -1422,6 +1425,7 @@ where
         owned: Mutex::new(HashSet::new()),
         lobbies: Mutex::new(HashSet::new()),
         peers: Mutex::new(HashMap::new()),
+        http: http::Transfers::default(),
         push_tx,
     });
     let lobby_pump = match offline {
@@ -1594,6 +1598,10 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         let mut body = vec![u8::from(steam_id.is_some())];
         body.extend_from_slice(&steam_id.unwrap_or(0).to_le_bytes());
         return (status::OK, body);
+    }
+    // No Steam session needed.
+    if http::cmd::is_http(req.command) {
+        return conn.http.answer(req.command, &req.body).await;
     }
     if lobby::cmd::is_lobby(req.command) {
         if conn.offline.is_some() || steam_id.is_none() {

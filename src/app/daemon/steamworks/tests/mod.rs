@@ -4,6 +4,7 @@ use aurelia::steam_client::workshop_ugc::UgcPreview;
 use tokio::io::DuplexStream;
 
 mod auth_sessions;
+mod http;
 
 /// Rich presence pairs.
 type Pairs = Vec<(String, String)>;
@@ -2803,6 +2804,7 @@ fn bare_conn(backend: Arc<Fake>) -> Conn<Fake> {
         owned: Mutex::default(),
         lobbies: Mutex::default(),
         peers: Mutex::default(),
+        http: Default::default(),
         push_tx,
     }
 }

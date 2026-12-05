@@ -17,6 +17,7 @@ mod proto;
 mod server;
 mod steamworks;
 pub use steamworks::JoinTarget;
+mod steamworks_http;
 mod steamworks_lobbies;
 mod steamworks_sessions;
 mod steamworks_stats;
