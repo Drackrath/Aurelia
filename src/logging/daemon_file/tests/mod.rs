@@ -57,12 +57,16 @@ fn steam_crates_capped_at_every_verbosity() {
     assert!(directives(0).starts_with("info"));
 }
 
+#[cfg(unix)]
 fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
+#[cfg(unix)]
 #[test]
 fn log_and_rotated_files_are_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("logs/daemon.log");
     // Old 0644 file is tightened.

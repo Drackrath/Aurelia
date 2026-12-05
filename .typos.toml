@@ -13,6 +13,9 @@ unparseable = "unparseable"
 # deliberate test data: invalid JSON, base64 input
 tru = "tru"
 fo = "fo"
+# sic, Valve proto setters
+comparision = "comparision"
+settor = "settor"
 
 [files]
 extend-exclude = [
