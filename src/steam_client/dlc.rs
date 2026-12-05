@@ -68,6 +68,29 @@ pub(super) fn apply_dlc_disabled(content: &str, dlc_appid: u32, disabled: bool) 
     content.to_string()
 }
 
+/// Disable `skipped`, enable `kept` DLCs.
+pub(super) fn record_dlc_choice(
+    content: &str,
+    skipped: &std::collections::BTreeSet<u32>,
+    kept: &std::collections::BTreeSet<u32>,
+) -> String {
+    let mut out = content.to_string();
+    // DisabledDLC needs a UserConfig block.
+    if !skipped.is_empty()
+        && !out.contains("\"UserConfig\"")
+        && let Some(end) = out.rfind('}')
+    {
+        out.insert_str(end, "\t\"UserConfig\"\n\t{\n\t}\n");
+    }
+    for &dlc in kept {
+        out = apply_dlc_disabled(&out, dlc, false);
+    }
+    for &dlc in skipped {
+        out = apply_dlc_disabled(&out, dlc, true);
+    }
+    out
+}
+
 /// DLC app ids declared by an app's PICS section, read from the canonical
 /// `extended/listofdlc` field (a comma-separated string of app ids). Order is
 /// preserved and duplicates dropped.

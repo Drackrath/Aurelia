@@ -418,6 +418,11 @@ async fn run(mut cli: Cli) -> Result<()> {
                         library: args.library,
                         language: args.language,
                         steam_deck: args.steam_deck,
+                        dlcs: match (args.dlcs, args.skip_dlcs) {
+                            (_, true) => aurelia::steam_client::DlcSelection::None,
+                            (Some(ids), false) => aurelia::steam_client::DlcSelection::Only(ids),
+                            (None, false) => aurelia::steam_client::DlcSelection::All,
+                        },
                     },
                     json,
                 )

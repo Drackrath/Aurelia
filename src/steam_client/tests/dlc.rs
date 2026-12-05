@@ -186,3 +186,45 @@ fn base_install_tags_dlc_depots() {
     );
     assert!(raw.contains("\"SizeOnDisk\"\t\t\"30\""));
 }
+
+#[test]
+fn dlc_choice_adds_user_config_when_missing() {
+    let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1000\"\n}\n";
+    let raw = dlc::record_dlc_choice(
+        manifest,
+        &std::collections::BTreeSet::from([2001, 2002]),
+        &std::collections::BTreeSet::new(),
+    );
+    assert_eq!(parse_disabled_dlc_appids(&raw), HashSet::from([2001, 2002]));
+    assert!(raw.trim_end().ends_with('}'));
+}
+
+#[test]
+fn dlc_choice_reenables_kept_dlcs() {
+    let manifest = r#""AppState"
+{
+	"UserConfig"
+	{
+		"DisabledDLC"		"2001,2003"
+	}
+}
+"#;
+    let raw = dlc::record_dlc_choice(
+        manifest,
+        &std::collections::BTreeSet::from([2002]),
+        &std::collections::BTreeSet::from([2001]),
+    );
+    assert_eq!(parse_disabled_dlc_appids(&raw), HashSet::from([2002, 2003]));
+}
+
+#[test]
+fn dlc_selection_keeps_and_serializes() {
+    assert!(DlcSelection::All.keeps(5));
+    assert!(!DlcSelection::None.keeps(5));
+    let only = DlcSelection::Only(vec![5]);
+    assert!(only.keeps(5) && !only.keeps(6));
+    let json = serde_json::to_value(&only).unwrap();
+    assert_eq!(json, serde_json::json!({ "only": [5] }));
+    let back: DlcSelection = serde_json::from_value(json).unwrap();
+    assert_eq!(back, only);
+}

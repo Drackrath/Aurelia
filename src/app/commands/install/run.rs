@@ -1,7 +1,7 @@
 //! Install, dry run, resume and backlog.
 
 use super::*;
-use aurelia::steam_client::PlatformOverride;
+use aurelia::steam_client::{DlcSelection, PlatformOverride};
 
 /// Prefer the Windows depot off a Mac; Proton runs it on Linux.
 ///
@@ -40,6 +40,7 @@ pub(crate) struct InstallCommand {
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
     pub(crate) steam_deck: bool,
+    pub(crate) dlcs: DlcSelection,
 }
 
 pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<()> {
@@ -51,13 +52,14 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         library,
         language,
         steam_deck,
+        dlcs,
     } = command;
     let platform = platform.map(Into::into);
     // `--dry-run` reports the size estimate and stops — it never touches Steam or
     // downloads anything.
     if dry_run {
         let mut client = authed_client().await?;
-        return cmd_install_dry_run(&mut client, app_id, platform, json).await;
+        return cmd_install_dry_run(&mut client, app_id, platform, &dlcs, json).await;
     }
     let request = InstallRequest {
         app_id,
@@ -68,6 +70,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         auto_attempts: 0,
         language,
         steam_deck,
+        dlcs,
     };
     run_install(request, json).await
 }
@@ -84,6 +87,7 @@ pub(crate) struct InstallRequest {
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
     pub(crate) steam_deck: bool,
+    pub(crate) dlcs: DlcSelection,
 }
 
 /// `app_id`'s appmanifest in `library`.
@@ -132,10 +136,12 @@ pub(crate) async fn install_with(
         auto_attempts,
         language,
         steam_deck,
+        dlcs,
     } = request;
 
     let dlc_parent = client.resolve_dlc_parent(app_id).await;
     let is_dlc = dlc_parent.is_some();
+    check_dlc_selection(client, app_id, is_dlc, &dlcs).await?;
 
     let (platform, mut cached_vdf, mut platforms) = match platform {
         Some(p) => (p, None, None),
@@ -247,7 +253,7 @@ pub(crate) async fn install_with(
     // An installed DLC's files already count.
     if let Some(space_root) = space_root.filter(|_| !dlc_installed) {
         let est = client
-            .estimate_install_size(app_id, platform)
+            .estimate_install_size(app_id, platform, &dlcs)
             .await
             .with_context(|| format!("failed to estimate install size for app {app_id}"))?;
         if let Some(free) = available_space_for(&space_root) {
@@ -318,6 +324,7 @@ pub(crate) async fn install_with(
         restart_steam,
         language: language.clone(),
         steam_deck,
+        dlcs: dlcs.clone(),
         downloaded_bytes: on_disk,
         total_bytes: 0,
         reason: Some("install did not finish".into()),
@@ -338,6 +345,7 @@ pub(crate) async fn install_with(
                 language,
                 platform_override,
                 steam_deck,
+                dlcs,
                 ..Default::default()
             },
             Arc::clone(&state),
@@ -409,6 +417,49 @@ pub(crate) async fn install_with(
         "compat_tool": applied.added,
         "compat_tool_removed": applied.removed,
     }))
+}
+
+/// Validate `--dlcs` against the app.
+async fn check_dlc_selection(
+    client: &SteamClient,
+    app_id: u32,
+    is_dlc: bool,
+    dlcs: &DlcSelection,
+) -> Result<()> {
+    if dlcs.is_all() {
+        return Ok(());
+    }
+    if is_dlc {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            format!("--dlcs and --skip-dlcs apply to a base game; app {app_id} is a DLC"),
+        )
+        .into());
+    }
+    let DlcSelection::Only(ids) = dlcs else {
+        return Ok(());
+    };
+    let known = client
+        .get_extended_app_info(app_id)
+        .await
+        .with_context(|| format!("failed to read the DLC list of app {app_id}"))?
+        .dlcs;
+    let foreign: Vec<String> = ids
+        .iter()
+        .filter(|id| !known.contains(id))
+        .map(u32::to_string)
+        .collect();
+    if !foreign.is_empty() {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "not a DLC of app {app_id}: {} (see `aurelia dlc {app_id}`)",
+                foreign.join(", ")
+            ),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Put back the backlog entry an install replaced before Steam refused it.
@@ -494,8 +545,11 @@ pub(crate) async fn cmd_install_dry_run(
     client: &mut SteamClient,
     app_id: u32,
     platform: Option<DepotPlatform>,
+    dlcs: &DlcSelection,
     json: bool,
 ) -> Result<()> {
+    let is_dlc = client.resolve_dlc_parent(app_id).await.is_some();
+    check_dlc_selection(client, app_id, is_dlc, dlcs).await?;
     let platform = match platform {
         Some(p) => p,
         None => {
@@ -508,14 +562,15 @@ pub(crate) async fn cmd_install_dry_run(
     };
 
     let preview = client
-        .install_preview(app_id, platform)
+        .install_preview(app_id, platform, dlcs)
         .await
         .with_context(|| format!("failed to estimate install size for app {app_id}"))?;
     let est = &preview.estimate;
+    let names = dlc_names(client, &preview.dlcs).await;
 
     let platform_str = platform.as_str();
     if json {
-        print_json(&dry_run_json(app_id, platform_str, &preview));
+        print_json(&dry_run_json(app_id, platform_str, &preview, &names));
     } else {
         cli_println!("Install estimate for app {app_id} ({platform_str}):");
         cli_println!("  Download size: {}", human_bytes(est.download_size));
@@ -528,8 +583,51 @@ pub(crate) async fn cmd_install_dry_run(
         if let Some(lang) = &preview.installed_language {
             cli_println!("  Installed    : {lang}");
         }
+        if !preview.dlcs.is_empty() {
+            cli_println!("  DLCs         :");
+            for dlc in &preview.dlcs {
+                let mark = if dlc.selected { "x" } else { " " };
+                let owned = match dlc.owned {
+                    Some(true) => "",
+                    Some(false) => " (not owned)",
+                    None => " (ownership unknown)",
+                };
+                let name = names.get(&dlc.app_id).map_or("", String::as_str);
+                cli_println!(
+                    "    [{mark}] {:>8}  {:>10}  {name}{owned}",
+                    dlc.app_id,
+                    human_bytes(dlc.download_size)
+                );
+            }
+        }
     }
     Ok(())
+}
+
+/// Store names of content DLCs, best-effort.
+async fn dlc_names(
+    client: &SteamClient,
+    dlcs: &[aurelia::steam_client::DlcPreview],
+) -> std::collections::HashMap<u32, String> {
+    if dlcs.is_empty() {
+        return Default::default();
+    }
+    let ids: Vec<u32> = dlcs.iter().map(|d| d.app_id).collect();
+    let lang = resolve_steam_language(None).await;
+    let Ok(country) = resolve_steam_country(None).await else {
+        return Default::default();
+    };
+    match client.fetch_store_apps(&ids, &lang, &country).await {
+        Ok(apps) => apps
+            .into_iter()
+            .filter(|a| !a.name.is_empty())
+            .map(|a| (a.app_id, a.name))
+            .collect(),
+        Err(e) => {
+            tracing::warn!("could not fetch DLC names: {e:#}");
+            Default::default()
+        }
+    }
 }
 
 /// The `install --dry-run --json` object.
@@ -537,6 +635,7 @@ pub(crate) fn dry_run_json(
     app_id: u32,
     platform: &str,
     preview: &aurelia::steam_client::InstallPreview,
+    names: &std::collections::HashMap<u32, String>,
 ) -> serde_json::Value {
     let est = &preview.estimate;
     serde_json::json!({
@@ -545,6 +644,18 @@ pub(crate) fn dry_run_json(
         "download_size": est.download_size,
         "disk_size": est.disk_size,
         "depot_count": est.depot_count,
+        "base": {
+            "download_size": preview.base.download_size,
+            "disk_size": preview.base.disk_size,
+        },
+        "dlcs": preview.dlcs.iter().map(|d| serde_json::json!({
+            "app_id": d.app_id,
+            "name": names.get(&d.app_id),
+            "download_size": d.download_size,
+            "disk_size": d.disk_size,
+            "owned": d.owned,
+            "selected": d.selected,
+        })).collect::<Vec<_>>(),
         "languages": preview.languages,
         "default_language": preview.default_language,
         "installed_language": preview.installed_language,
@@ -634,6 +745,7 @@ pub(crate) async fn resume_entries(
             // Else the appmanifest keeps the earlier choice.
             language: entry.language.clone(),
             steam_deck: entry.steam_deck,
+            dlcs: entry.dlcs.clone(),
         };
         let result = run_install(request, json).await;
         if auto

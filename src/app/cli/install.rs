@@ -39,6 +39,17 @@ pub(crate) struct InstallArgs {
     /// Also install the depots Steam installs only on a Steam Deck.
     #[arg(long)]
     pub(crate) steam_deck: bool,
+    /// Only these DLCs (comma-separated app ids).
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "APP_ID",
+        conflicts_with = "skip_dlcs"
+    )]
+    pub(crate) dlcs: Option<Vec<u32>>,
+    /// Install the base game without DLCs.
+    #[arg(long)]
+    pub(crate) skip_dlcs: bool,
 }
 
 #[derive(clap::Subcommand)]

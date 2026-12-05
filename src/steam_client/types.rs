@@ -165,10 +165,55 @@ pub struct InstallSizeEstimate {
     pub depot_count: u64,
 }
 
+/// Which DLCs a base install downloads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DlcSelection {
+    /// Every owned DLC.
+    #[default]
+    All,
+    /// Base game only.
+    None,
+    /// Only these DLC app ids.
+    Only(Vec<u32>),
+}
+
+impl DlcSelection {
+    /// Whether DLC `app_id` is downloaded.
+    pub fn keeps(&self, app_id: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Only(ids) => ids.contains(&app_id),
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+}
+
+/// One DLC in a preview.
+#[derive(Debug, Clone, Default)]
+pub struct DlcPreview {
+    pub app_id: u32,
+    pub download_size: u64,
+    pub disk_size: u64,
+    /// `None` when ownership is unknown.
+    pub owned: Option<bool>,
+    /// Counted in the total.
+    pub selected: bool,
+}
+
 /// What `install --dry-run` reports.
 #[derive(Debug, Clone, Default)]
 pub struct InstallPreview {
+    /// Base game plus selected DLCs.
     pub estimate: InstallSizeEstimate,
+    /// Base game only.
+    pub base: InstallSizeEstimate,
+    /// DLCs with their own depots.
+    pub dlcs: Vec<DlcPreview>,
     /// Valid `--language` values, sorted.
     pub languages: Vec<String>,
     /// What a plain install picks.
