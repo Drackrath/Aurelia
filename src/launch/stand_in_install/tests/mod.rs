@@ -58,6 +58,7 @@ fn explicit_choices_and_per_game_override() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn host_layout_points_proton_at_host_steam() {
     let compat = PathBuf::from("/lib/steamapps/compatdata/438100");
