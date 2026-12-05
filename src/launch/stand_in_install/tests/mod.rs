@@ -27,7 +27,7 @@ fn auto_prefers_in_wine_then_host() {
         Ok(Install::Host(root))
     );
     let err = choose(Auto, None, None, &bare, || false).unwrap_err();
-    assert!(err.contains("steam-runtime install"), "{err}");
+    assert!(err.contains("steam-wine install"), "{err}");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn host_refuses_while_valve_steam_runs() {
     assert!(err.contains("running") && err.contains("in-wine"), "{err}");
     let err = choose(Auto, None, host.clone(), &bare, || true).unwrap_err();
     assert!(
-        err.contains("running") && err.contains("steam-runtime install"),
+        err.contains("running") && err.contains("steam-wine install"),
         "{err}"
     );
     // In-Wine needs no check.
