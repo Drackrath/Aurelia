@@ -279,9 +279,15 @@ async fn cancel_and_refusals() {
         status::MALFORMED
     );
     // Unreachable port: transport failure.
+    // Windows retries refused connects: may time out.
     let dead = send(6, 1, "http://127.0.0.1:1/", &[], b"");
     let (code, reply) = game.ask(6, h::cmd::HTTP_SEND, &dead).await;
-    assert_eq!((code, reply[0]), (status::OK, outcome::FAILED));
+    assert_eq!(code, status::OK);
+    assert!(
+        [outcome::FAILED, outcome::TIMED_OUT].contains(&reply[0]),
+        "outcome {}",
+        reply[0]
+    );
     game.hang_up().await;
 }
 
