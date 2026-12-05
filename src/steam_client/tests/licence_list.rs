@@ -141,6 +141,7 @@ fn owned(own: &[u32], borrowed: &[(u32, &[u32])]) -> OwnedApps {
             .iter()
             .map(|(lender, apps)| (*lender, apps.iter().copied().collect()))
             .collect(),
+        purchased: Default::default(),
     }
 }
 
@@ -173,7 +174,39 @@ fn packages_group_by_licence_source() {
     let packages =
         std::collections::HashMap::from([(644402, vec![1794680]), (1662278, vec![4781330])]);
     let apps = OwnedApps::from_packages(&licences, &packages);
-    assert_eq!(apps, owned(&[1794680], &[(126021521, &[4781330])]));
+    assert_eq!(apps.own, owned(&[1794680], &[]).own);
+    assert_eq!(
+        apps.borrowed,
+        owned(&[], &[(126021521, &[4781330])]).borrowed
+    );
+}
+
+#[test]
+fn earliest_own_purchase_per_app() {
+    let bought = |package, time| {
+        let mut l = licence(package, 0, 1);
+        l.set_time_created(time);
+        l
+    };
+    let mut lent = bought(3, 100);
+    lent.set_flags(0x4200);
+    let licences = active_licences(&list(vec![
+        bought(1, 1_700_000_000),
+        bought(2, 1_600_000_000),
+        bought(4, 0),
+        lent,
+    ]));
+    let packages = std::collections::HashMap::from([
+        (1, vec![10, 11]),
+        (2, vec![10]),
+        (3, vec![12]),
+        (4, vec![13]),
+    ]);
+    let apps = OwnedApps::from_packages(&licences, &packages);
+    assert_eq!(apps.purchased.get(&10), Some(&1_600_000_000));
+    assert_eq!(apps.purchased.get(&11), Some(&1_700_000_000));
+    assert_eq!(apps.purchased.get(&12), None, "borrowed is not bought");
+    assert_eq!(apps.purchased.get(&13), None, "time unknown");
 }
 
 #[test]

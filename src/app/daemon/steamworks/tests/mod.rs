@@ -50,6 +50,8 @@ struct Fake {
     foreign_peer: bool,
     /// Launch app, else the hello's.
     launched_app: Option<u32>,
+    branch_sets: Mutex<Vec<(u32, String)>>,
+    dlc_sets: Mutex<Vec<(u32, u32, bool)>>,
 }
 
 const SID: u64 = 76_561_197_960_287_930;
@@ -91,7 +93,7 @@ impl Backend for Fake {
     }
 
     async fn ownership_ticket(&self, app_id: u32) -> Result<Vec<u8>> {
-        if app_id == 480 {
+        if matches!(app_id, 480 | isteamapps::OWNED_DLC) {
             Ok(vec![0xAA, 0xBB])
         } else {
             bail!("app {app_id} not owned")
@@ -212,6 +214,7 @@ impl Backend for Fake {
                 install_dir: Some("/games/Spacewar".into()),
                 language: Some("german".into()),
                 beta: Some("experimental".into()),
+                depots: vec![481, 482],
             },
             _ => AppInstallInfo {
                 language: Some("english".into()),
@@ -620,7 +623,29 @@ impl Backend for Fake {
             install_dir: Some("/games/offline".into()),
             language: Some("french".into()),
             beta: None,
+            depots: Vec::new(),
         })
+    }
+
+    async fn purchase_time(&self, app_id: u32) -> Result<Option<u32>> {
+        Ok((app_id == 480).then_some(isteamapps::BOUGHT))
+    }
+
+    async fn betas(&self, _app_id: u32) -> Result<Vec<BetaBranch>> {
+        Ok(isteamapps::branches())
+    }
+
+    async fn set_beta(&self, app_id: u32, name: String) -> Result<()> {
+        if !isteamapps::branches().iter().any(|b| b.name == name) {
+            bail!("no branch {name}");
+        }
+        self.branch_sets.lock().unwrap().push((app_id, name));
+        Ok(())
+    }
+
+    async fn set_dlc(&self, app_id: u32, dlc: u32, enable: bool) -> Result<()> {
+        self.dlc_sets.lock().unwrap().push((app_id, dlc, enable));
+        Ok(())
     }
 
     async fn networking_cert(&self, app_id: u32) -> Result<CertGrant> {
@@ -1150,18 +1175,20 @@ fn wire_golden_bytes() {
         install_dir: Some("/g".into()),
         language: Some("de".into()),
         beta: None,
+        depots: vec![7],
     };
     assert_eq!(
         app_info_body(&info),
         [
-            5, 0, 0, 0, 2, 0, 0, 0, b'/', b'g', 2, 0, 0, 0, b'd', b'e', 0, 0, 0, 0
+            5, 0, 0, 0, 2, 0, 0, 0, b'/', b'g', 2, 0, 0, 0, b'd', b'e', 0, 0, 0, 0, 1, 0, 0, 0, 7,
+            0, 0, 0
         ]
     );
     let beta = AppInstallInfo {
         beta: Some("b".into()),
         ..info
     };
-    assert_eq!(app_info_body(&beta)[16..], [1, 0, 0, 0, b'b']);
+    assert_eq!(app_info_body(&beta)[16..21], [1, 0, 0, 0, b'b']);
     assert_eq!(
         session_info_body(0x0102_0304, "US"),
         [4, 3, 2, 1, 2, 0, 0, 0, b'U', b'S']
@@ -1851,6 +1878,7 @@ async fn offline_serves_local_app_info_and_saved_dlc() {
         install_dir: Some("/games/offline".into()),
         language: Some("french".into()),
         beta: None,
+        depots: Vec::new(),
     };
     assert_eq!(
         game.ask(1, cmd::APP_INFO, &[]).await,
@@ -2865,3 +2893,5 @@ async fn cloud_quota_from_pics() {
     );
     game.hang_up().await;
 }
+
+mod isteamapps;

@@ -26,6 +26,8 @@ pub(crate) struct PlayTarget {
     pub(crate) launch_option: Option<String>,
     /// Appended to the game's arguments.
     pub(crate) extra_args: Vec<String>,
+    /// Stand-in `GetLaunchCommandLine` text.
+    pub(crate) launch_command_line: Option<String>,
 }
 
 /// `play` options for start-up waits.
@@ -860,6 +862,11 @@ pub(crate) async fn cmd_play(
     if !target.extra_args.is_empty() {
         let cfg = user_config.get_or_insert_with(Default::default);
         cfg.launch_options = append_args(&cfg.launch_options, &target.extra_args);
+    }
+    if let Some(line) = target.launch_command_line.filter(|l| !l.is_empty()) {
+        let env = aurelia::launch::steamworks_overlay::LAUNCH_COMMAND_LINE_ENV;
+        let cfg = user_config.get_or_insert_with(Default::default);
+        cfg.env_variables.insert(env.into(), line);
     }
     let user_config = user_config.as_ref();
 

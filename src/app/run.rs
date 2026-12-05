@@ -538,6 +538,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 no_ticket_check,
                 launch_option,
                 extra_args: Vec::new(),
+                launch_command_line: None,
             };
             let wait = PlayWait {
                 skip_shaders,

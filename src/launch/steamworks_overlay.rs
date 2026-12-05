@@ -12,6 +12,8 @@ pub const DAEMON_SOCKET_ENV: &str = "AURELIA_DAEMON_SOCKET";
 
 /// Env var naming the stand-in log.
 pub const LOG_ENV: &str = "AURELIAWORKS_LOG";
+/// `GetLaunchCommandLine` answer for joins.
+pub const LAUNCH_COMMAND_LINE_ENV: &str = "AURELIA_LAUNCH_COMMAND_LINE";
 /// Name older stand-ins read.
 pub const OLD_LOG_ENV: &str = "AURELIA_STEAMWORKS_LOG";
 

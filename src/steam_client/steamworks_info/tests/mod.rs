@@ -137,3 +137,54 @@ fn supported_languages_come_from_appinfo() {
     assert!(supported_languages(pics_app_section(none.value())).is_empty());
     assert_eq!(languages_list(&[], "german"), "german");
 }
+
+const BRANCHES: &str = r#""appinfo"
+{
+    "depots"
+    {
+        "branches"
+        {
+            "public" { "buildid" "9" "timeupdated" "1700000000" }
+            "beta" { "buildid" "12" "description" " Next patch " }
+            "qa" { "buildid" "13" "pwdrequired" "1" }
+            "old" { "buildid" "3" "pwdrequired" "0" }
+        }
+    }
+}"#;
+
+#[test]
+fn branches_skip_passwords_public_first() {
+    let vdf = steam_vdf_parser::parse_text(BRANCHES).unwrap();
+    let list = beta_branches(pics_app_section(vdf.value()));
+    let names: Vec<&str> = list.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["public", "beta", "old"]);
+    assert_eq!((list[0].build_id, list[0].time_updated), (9, 1_700_000_000));
+    assert_eq!(list[1].description, "Next patch");
+}
+
+#[test]
+fn branches_always_list_public() {
+    let vdf = steam_vdf_parser::parse_text(r#""appinfo" { "common" { } }"#).unwrap();
+    let list = beta_branches(pics_app_section(vdf.value()));
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "public");
+}
+
+#[test]
+fn installed_depots_sorted() {
+    let raw = r#""AppState"
+{
+    "InstalledDepots"
+    {
+        "482"
+        {
+            "manifest"		"2"
+        }
+        "481"
+        {
+            "manifest"		"1"
+        }
+    }
+}"#;
+    assert_eq!(installed_depot_ids(raw), [481, 482]);
+}

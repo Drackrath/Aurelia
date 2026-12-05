@@ -26,6 +26,8 @@ pub(crate) struct Licence {
     pub change_number: i32,
     /// Lender's account id, if borrowed.
     pub lender: Option<u32>,
+    /// Purchase time; 0 when unknown.
+    pub time_created: u32,
 }
 
 /// Owned apps, own and borrowed.
@@ -34,6 +36,8 @@ pub struct OwnedApps {
     pub own: HashSet<u32>,
     /// Borrowed apps per lender.
     pub borrowed: HashMap<u32, HashSet<u32>>,
+    /// Earliest own purchase per app.
+    pub purchased: HashMap<u32, u32>,
 }
 
 impl OwnedApps {
@@ -50,6 +54,17 @@ impl OwnedApps {
                 .any(|apps| apps.contains(&base) && apps.contains(&dlc))
     }
 
+    /// Keeps the earliest nonzero time.
+    fn note_purchase(&mut self, apps: &[u32], time: u32) {
+        if time == 0 {
+            return;
+        }
+        for &app in apps {
+            let at = self.purchased.entry(app).or_insert(time);
+            *at = (*at).min(time);
+        }
+    }
+
     /// Group package apps by licence source.
     pub(crate) fn from_packages(
         licences: &[Licence],
@@ -61,7 +76,10 @@ impl OwnedApps {
                 continue;
             };
             match l.lender {
-                None => owned.own.extend(apps),
+                None => {
+                    owned.own.extend(apps);
+                    owned.note_purchase(apps, l.time_created);
+                }
                 Some(lender) => owned.borrowed.entry(lender).or_default().extend(apps),
             }
         }
@@ -96,6 +114,7 @@ pub(crate) fn active_licences(msg: &CMsgClientLicenseList) -> Vec<Licence> {
             access_token: l.access_token(),
             change_number: l.change_number(),
             lender: (l.flags() & BORROWED_LICENCE_FLAG != 0).then(|| l.owner_id()),
+            time_created: l.time_created(),
         })
         .collect()
 }

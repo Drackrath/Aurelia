@@ -54,6 +54,14 @@ pub(crate) fn launch_args(target: &JoinTarget) -> Vec<String> {
     }
 }
 
+/// Steam URL command line form.
+pub(crate) fn command_line(target: &JoinTarget) -> String {
+    match target {
+        JoinTarget::Connect(connect) => connect.trim().to_string(),
+        lobby => launch_args(lobby).join(" "),
+    }
+}
+
 fn describe(target: &JoinTarget) -> String {
     match target {
         JoinTarget::Lobby(lobby) => format!("lobby {lobby}"),
@@ -124,6 +132,7 @@ pub(crate) async fn cmd_join(args: JoinArgs, json: bool) -> Result<()> {
         no_ticket_check: false,
         launch_option: None,
         extra_args: launch_args(&target),
+        launch_command_line: Some(command_line(&target)),
     };
     let wait = PlayWait {
         skip_shaders: false,

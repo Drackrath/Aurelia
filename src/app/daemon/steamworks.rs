@@ -24,13 +24,14 @@ use aurelia::steam_client::peer_ticket::{self, begin_result};
 use aurelia::steam_client::persona_events::{PersonaEvent, change};
 use aurelia::steam_client::playing::{self, GAMES, Launch};
 use aurelia::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
-use aurelia::steam_client::steamworks_info::{AppInstallInfo, DlcInfo};
+use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
 use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
 use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
 use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage, UgcUpdate};
 use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
 
 use super::proto::{self, SharedWriter};
+use super::steamworks_apps as apps;
 use super::steamworks_http as http;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_sessions as sessions;
@@ -412,6 +413,12 @@ pub fn app_info_body(info: &AppInstallInfo) -> Vec<u8> {
         &mut out,
         info.beta.as_deref().unwrap_or_default().as_bytes(),
     );
+    // Older stand-ins stop reading here.
+    let count = u32::try_from(info.depots.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
+    for depot in info.depots.iter().take(count as usize) {
+        out.extend_from_slice(&depot.to_le_bytes());
+    }
     out
 }
 
@@ -1013,6 +1020,19 @@ pub trait Backend: Send + Sync + 'static {
         reset: bool,
         changes: Vec<(u32, u32)>,
     ) -> impl Future<Output = Result<StoreOutcome>> + Send;
+    /// Earliest own purchase, if known.
+    fn purchase_time(&self, app_id: u32) -> impl Future<Output = Result<Option<u32>>> + Send;
+    /// Selectable beta branches.
+    fn betas(&self, app_id: u32) -> impl Future<Output = Result<Vec<BetaBranch>>> + Send;
+    /// Switches the manifest's branch.
+    fn set_beta(&self, app_id: u32, name: String) -> impl Future<Output = Result<()>> + Send;
+    /// Enables or disables a game's DLC.
+    fn set_dlc(
+        &self,
+        app_id: u32,
+        dlc: u32,
+        enable: bool,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Install facts from local data.
     fn offline_app_info(&self, app_id: u32) -> impl Future<Output = Result<AppInstallInfo>> + Send;
     /// Saved DLC catalog, if any.
@@ -1621,6 +1641,12 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         }
         return answer_global(conn, app_id, req.command, &req.body).await;
     }
+    if apps::cmd::is_apps(req.command) {
+        if conn.offline.is_some() || steam_id.is_none() {
+            return (status::NO_SESSION, b"not logged in".to_vec());
+        }
+        return answer_apps(conn, app_id, req.command, &req.body).await;
+    }
     if !matches!(
         req.command,
         cmd::OWNERSHIP_TICKET
@@ -2104,6 +2130,51 @@ async fn answer_global<B: Backend>(
     }
 }
 
+/// ISteamApps extras answers.
+async fn answer_apps<B: Backend>(
+    conn: &Conn<B>,
+    app_id: u32,
+    command: u8,
+    body: &[u8],
+) -> (u8, Vec<u8>) {
+    let malformed = || (status::MALFORMED, b"malformed apps request".to_vec());
+    let b = &conn.backend;
+    // Changes only touch the game itself.
+    let own = conn.app_id;
+    let result = match command {
+        apps::cmd::PURCHASE_TIME => b
+            .purchase_time(app_id)
+            .await
+            .map(|t| t.unwrap_or(0).to_le_bytes().to_vec()),
+        apps::cmd::BETAS => {
+            let both = async { anyhow::Ok((b.betas(own).await?, b.app_info(own).await?)) };
+            both.await
+                .map(|(list, info)| apps::betas_body(&list, &info))
+        }
+        apps::cmd::SET_BETA => {
+            let Some(name) = apps::parse_set_beta(body) else {
+                return malformed();
+            };
+            b.set_beta(own, name).await.map(|()| Vec::new())
+        }
+        apps::cmd::SET_DLC => {
+            let Some((dlc, enable)) = apps::parse_set_dlc(body) else {
+                return malformed();
+            };
+            // Enabling needs a Steam licence.
+            if enable && let Err(e) = b.ownership_ticket(dlc).await {
+                return failed(&e.context(format!("DLC {dlc} not owned")));
+            }
+            b.set_dlc(own, dlc, enable).await.map(|()| Vec::new())
+        }
+        _ => return (status::UNSUPPORTED, b"unknown command".to_vec()),
+    };
+    match result {
+        Ok(body) => (status::OK, body),
+        Err(e) => failed(&e),
+    }
+}
+
 /// Lobby command answers.
 async fn answer_lobby<B: Backend>(
     conn: &Conn<B>,
@@ -2366,6 +2437,32 @@ impl Backend for DaemonBackend {
 
     async fn offline_app_info(&self, app_id: u32) -> Result<AppInstallInfo> {
         local_app_info(&SteamClient::new()?, app_id).await
+    }
+
+    async fn purchase_time(&self, app_id: u32) -> Result<Option<u32>> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.earliest_purchase(app_id).await
+    }
+
+    async fn betas(&self, app_id: u32) -> Result<Vec<BetaBranch>> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.beta_branches(app_id).await
+    }
+
+    async fn set_beta(&self, app_id: u32, name: String) -> Result<()> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        let listed = client.beta_branches(app_id).await?;
+        if !listed.iter().any(|b| b.name == name) {
+            anyhow::bail!("app {app_id} has no selectable branch {name:?}");
+        }
+        client.update_app_branch(app_id, &name).await?;
+        tracing::info!(app_id, branch = %name, "steamworks: game switched its branch");
+        Ok(())
+    }
+
+    async fn set_dlc(&self, app_id: u32, dlc: u32, enable: bool) -> Result<()> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.set_game_dlc(app_id, dlc, enable).await
     }
 
     async fn offline_dlcs(&self, app_id: u32) -> Result<Option<Vec<DlcInfo>>> {
