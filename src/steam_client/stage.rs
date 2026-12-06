@@ -247,6 +247,8 @@ impl Stage {
     ) -> Result<Lease> {
         let download = format!("{what} is downloaded and staged");
         let lease = lease_to_apply(client, &self.manifest_path, &download).await?;
+        // Shutdown waits for the swap.
+        let _critical = crate::core::shutdown::Critical::enter();
         // Many renames, while Steam stays closed.
         tokio::task::block_in_place(|| self.commit(&lease, downloaded))?;
         Ok(lease)

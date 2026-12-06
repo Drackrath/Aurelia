@@ -51,7 +51,10 @@ async fn connect_or_spawn() -> Option<impl AsyncRead + AsyncWrite + Unpin + Send
         tracing::info!(
             "restarting aurelia daemon: it is running v{reported} but this binary is v{current}"
         );
-        restart_daemon(info.as_ref().map(|i| i.pid));
+        // Old daemons lack drain: kill those.
+        if request_drain().await.is_none() {
+            restart_daemon(info.as_ref().map(|i| i.pid));
+        }
 
         // Wait (bounded) for the stopped daemon to release the socket, so the replacement
         // we spawn below doesn't bow out to it and we don't reconnect to the very daemon
@@ -81,6 +84,38 @@ async fn connect_or_spawn() -> Option<impl AsyncRead + AsyncWrite + Unpin + Send
         }
     }
     None
+}
+
+/// Ask our daemon to drain.
+///
+/// Returns its pid once it accepted.
+pub(crate) async fn request_drain() -> Option<u32> {
+    let pid = super::read_daemon_info()?.pid;
+    let stream = transport::connect().await.ok()?;
+    let (mut reader, writer) = proto::split_shared(stream);
+    let header = serde_json::to_vec(&Header {
+        argv: ["aurelia", "daemon", "drain"].map(String::from).to_vec(),
+        config_dir: super::own_config_dir(),
+        cwd: None,
+    })
+    .ok()?;
+    proto::send_frame(&writer, proto::C_HEADER, &header)
+        .await
+        .ok()?;
+    loop {
+        match proto::read_frame(&mut reader).await {
+            Ok(Some((proto::C_EXIT, data))) => {
+                let code = data
+                    .get(..4)
+                    .and_then(|b| b.try_into().ok())
+                    .map_or(1, i32::from_be_bytes);
+                return (code == 0).then_some(pid);
+            }
+            Ok(Some(_)) => {}
+            // Exited before replying: also fine.
+            Ok(None) | Err(_) => return Some(pid),
+        }
+    }
 }
 
 /// Whether an existing daemon described by `info` must be restarted before use.
