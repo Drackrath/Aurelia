@@ -233,6 +233,20 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --clobber
 
+  aur:
+    name: Update AUR
+    # Stable tags only, after checksums exist.
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    needs: checksums
+    permissions:
+      contents: read
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ github.ref_name }}
+      packages: '["aurelia","aurelia-bin"]'
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+
   crates-io:
     name: Publish to crates.io
     # Stable tags only; prereleases skip crates.io.
