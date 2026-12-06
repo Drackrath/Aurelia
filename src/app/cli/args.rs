@@ -89,6 +89,20 @@ pub(crate) fn parse_download_limit(raw: &str) -> Result<u64, String> {
         .map_err(|_| format!("`{raw}` is not a number of kbit/s or `off`"))
 }
 
+/// Minutes or `off`/`never`.
+pub(crate) fn parse_idle_minutes(raw: &str) -> Result<u64, String> {
+    let value = raw.trim();
+    if ["off", "none", "never"]
+        .iter()
+        .any(|w| value.eq_ignore_ascii_case(w))
+    {
+        return Ok(0);
+    }
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("`{raw}` is not a number of minutes or `off`"))
+}
+
 /// `config platform-switch-install` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum PlatformSwitchInstallArg {

@@ -105,6 +105,17 @@ pub(crate) enum ConfigCommand {
         #[arg(value_parser = parse_download_limit)]
         kbit: Option<u64>,
     },
+    /// View or set the daemon idle timeout.
+    ///
+    /// The session daemon exits after this many idle minutes; the next command
+    /// starts a fresh one. `0` or `off` (default) keeps it running. A running
+    /// daemon picks up a change within a minute.
+    /// `AURELIA_DAEMON_IDLE_TIMEOUT` overrides it.
+    DaemonIdleTimeout {
+        /// Minutes, or `off`. Omit to print.
+        #[arg(value_parser = parse_idle_minutes)]
+        minutes: Option<u64>,
+    },
     /// View or set Vulkan shader pre-caching before `play` (Linux). `auto` (default)
     /// replays the game's Steam pipeline cache with `fossilize_replay` and points the
     /// driver caches at `steamapps/shadercache/<appid>`, like Steam; `off` leaves
