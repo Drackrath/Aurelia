@@ -791,12 +791,22 @@ impl Game {
         hello: Vec<u8>,
         peer_pid: Option<u32>,
     ) -> (Self, Vec<u8>) {
+        Self::connect_as(backend, router, hello, Admit::Peer(peer_pid)).await
+    }
+
+    /// Connects with any admission.
+    async fn connect_as(
+        backend: Arc<Fake>,
+        router: Arc<Router>,
+        hello: Vec<u8>,
+        admit: Admit,
+    ) -> (Self, Vec<u8>) {
         let (mut stream, daemon) = tokio::io::duplex(64 * 1024);
         let server = tokio::spawn(async move {
             let (mut reader, writer) = proto::split_shared(daemon);
             let (kind, payload) = proto::read_frame(&mut reader).await?.unwrap();
             assert_eq!(kind, proto::C_SW_HELLO);
-            serve(reader, writer, &payload, peer_pid, backend, router).await
+            serve(reader, writer, &payload, admit, backend, router).await
         });
         proto::write_frame(&mut stream, proto::C_SW_HELLO, &hello)
             .await
@@ -852,6 +862,29 @@ async fn hello_pid_used_without_credentials() {
     let (game, _) = Game::connect(fake.clone(), router, hello(480), None).await;
     assert_eq!(*fake.started.lock().unwrap(), vec![(480, Some(4242))]);
     game.hang_up().await;
+}
+
+#[tokio::test]
+async fn token_admits_its_app_without_pid() {
+    let fake = Fake::logged_in();
+    let router = Arc::new(Router::default());
+    let (game, welcome) =
+        Game::connect_as(fake.clone(), router, hello(480), Admit::Token(480)).await;
+    assert_eq!(welcome, welcome_payload(welcome::OK, SID, ""));
+    // Wine pid never reaches Steam.
+    assert_eq!(*fake.started.lock().unwrap(), vec![(480, None)]);
+    game.hang_up().await;
+}
+
+#[tokio::test]
+async fn token_for_other_app_is_refused() {
+    let fake = Fake::logged_in();
+    let router = Arc::new(Router::default());
+    let (game, welcome) =
+        Game::connect_as(fake.clone(), router, hello(480), Admit::Token(570)).await;
+    assert_eq!(welcome[0], welcome::REFUSED);
+    assert!(fake.started.lock().unwrap().is_empty());
+    game.server.await.unwrap().unwrap();
 }
 
 #[tokio::test]

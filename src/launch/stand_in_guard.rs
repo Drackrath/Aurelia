@@ -88,9 +88,14 @@ pub fn apply_to_config(config: &mut LauncherConfig, app_id: u32, found: Vec<Prot
     refused
 }
 
+/// Linux, or macOS via Wine.
+pub fn os_supported() -> bool {
+    cfg!(any(target_os = "linux", target_os = "macos"))
+}
+
 /// Whether this launch uses the stand-in.
 pub fn stand_in_applies(config: &LauncherConfig, app_id: u32, force_native_engine: bool) -> bool {
-    if !cfg!(target_os = "linux") || !config.aureliaworks || force_native_engine {
+    if !os_supported() || !config.aureliaworks || force_native_engine {
         return false;
     }
     let luxtorpeda = config.luxtorpeda_enabled

@@ -1,5 +1,7 @@
 use super::*;
 
+mod pe;
+
 /// Minimal ELF with a `.dynsym`.
 fn fixture(wide: bool, machine: u16, symbols: &[(&str, bool)]) -> Vec<u8> {
     let mut strtab = vec![0u8];
@@ -194,7 +196,8 @@ fn layout_dir_and_empty_dirs() {
     )
     .unwrap_err();
     assert!(
-        err.to_string().contains("no stand-in steamclient.so found"),
+        err.to_string()
+            .contains("no stand-in steamclient.so or steamclient DLL found"),
         "{err}"
     );
 }

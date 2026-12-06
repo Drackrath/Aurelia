@@ -260,13 +260,19 @@ pub fn game_save_prefix(
     install_path: Option<&Path>,
 ) -> std::path::PathBuf {
     let proton_prefix = proton_compat_prefix(config, app_id, install_path);
-    if let Some(prefix) = stand_in_save_prefix(
-        config,
-        user_configs.get(&app_id),
-        &proton_prefix,
-        crate::core::steam_host::host_steam_client_path(),
-        &crate::core::steam_host::get_master_steam_config().wine_prefix,
-    ) {
+    // The DLL keeps the normal prefix.
+    let dll = config.aureliaworks
+        && crate::launch::stand_in_dll::configured_flavour(config, app_id)
+            == crate::launch::stand_in_dll::Flavour::Dll;
+    if !dll
+        && let Some(prefix) = stand_in_save_prefix(
+            config,
+            user_configs.get(&app_id),
+            &proton_prefix,
+            crate::core::steam_host::host_steam_client_path(),
+            &crate::core::steam_host::get_master_steam_config().wine_prefix,
+        )
+    {
         return prefix;
     }
     if proton_prefix.join("drive_c").is_dir() {

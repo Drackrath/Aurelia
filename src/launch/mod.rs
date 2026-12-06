@@ -11,14 +11,20 @@ pub mod runners;
 pub mod shaders;
 pub mod stages;
 pub mod stand_in_auto;
+pub mod stand_in_dll;
 pub mod stand_in_guard;
 pub mod stand_in_install;
 pub mod stand_in_lib;
+pub mod stand_in_pe;
 #[cfg(target_os = "linux")]
 pub mod steamworks_overlay;
 
 /// `GetLaunchCommandLine` answer for joins.
 pub const LAUNCH_COMMAND_LINE_ENV: &str = "AURELIA_LAUNCH_COMMAND_LINE";
+/// Daemon `127.0.0.1:<port>` for the DLL.
+pub const DAEMON_TCP_ENV: &str = "AURELIAWORKS_DAEMON_TCP";
+/// Hex token the DLL sends first.
+pub const TOKEN_ENV: &str = "AURELIAWORKS_TOKEN";
 pub mod summary;
 pub mod validators;
 

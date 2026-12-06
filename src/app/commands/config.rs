@@ -676,8 +676,13 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         };
         cli_println!("Installed 64-bit: {}", show(&i.sdk64));
         cli_println!("Installed 32-bit: {}", show(&i.sdk32));
+        if i.win64.is_some() || i.win32.is_some() || i.host.is_some() {
+            cli_println!("Installed Wine 64-bit DLL: {}", show(&i.win64));
+            cli_println!("Installed Wine 32-bit DLL: {}", show(&i.win32));
+            cli_println!("Installed Wine helper: {}", show(&i.host));
+        }
         cli_println!(
-            "Checked: ELF architecture and {} export OK",
+            "Checked: ELF/PE architecture and {} export OK",
             aurelia::launch::stand_in_lib::ENTRY_SYMBOL
         );
         if stand_in_mode_name(&config) == "off" {
@@ -737,52 +742,60 @@ pub(crate) fn stand_in_mode_name(config: &aurelia::core::config::LauncherConfig)
 /// Resolves, checks, copies `input`.
 fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolved> {
     use aurelia::launch::stand_in_lib;
-    let dir = steamworks_default_dir()
-        .ok_or_else(|| anyhow::anyhow!("the stand-in steamclient.so is Linux only"))?;
+    let dir = steamworks_default_dir().ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
     // Client cwd, not the daemon's.
     let cwd = crate::app::output::user_path(std::path::Path::new("."));
     let home = aurelia::core::config::home_dir()?;
-    let found = stand_in_lib::resolve(input, &cwd, &home)?;
+    let mut found = stand_in_lib::resolve(input, &cwd, &home)?;
+    if !cfg!(target_os = "linux") {
+        // macOS runs only Wine games.
+        found.sdk64 = None;
+        found.sdk32 = None;
+        if found.win64.is_none() && found.win32.is_none() {
+            anyhow::bail!(
+                "no Windows steamclient DLL in {input}; on this OS the stand-in is the DLL \
+                 (build aureliaworks for x86_64-pc-windows-gnu)"
+            );
+        }
+    }
     stand_in_lib::install(&found, std::path::Path::new(&dir))
 }
 
-/// `on` needs an installed 64-bit library.
-#[cfg(not(target_os = "linux"))]
-async fn ensure_stand_in_installed(_default_dir: bool) -> Result<()> {
-    anyhow::bail!("the stand-in steamclient.so is Linux only")
-}
+/// Error off Linux and macOS.
+const STAND_IN_UNSUPPORTED: &str =
+    "the aureliaworks stand-in runs on Linux, and on macOS for Wine games";
 
-/// `on` needs an installed 64-bit library.
-#[cfg(target_os = "linux")]
+/// `on` needs an installed library.
 async fn ensure_stand_in_installed(default_dir: bool) -> Result<()> {
     let config = load_launcher_config().await?;
     let dir = match default_dir {
-        false => aurelia::launch::steamworks_overlay::configured_client_dir(&config)
+        false => aurelia::launch::stand_in_lib::configured_client_dir(&config)
             .map(|d| d.to_string_lossy().into_owned()),
         true => steamworks_default_dir(),
     }
-    .ok_or_else(|| anyhow::anyhow!("the stand-in steamclient.so is Linux only"))?;
-    if aurelia::launch::steamworks_overlay::resolve_client_libs(std::path::Path::new(&dir)).is_err()
-    {
+    .ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
+    let dir_path = std::path::Path::new(&dir);
+    let dll = aurelia::launch::stand_in_dll::resolve_wine_libs(dir_path).is_ok();
+    #[cfg(target_os = "linux")]
+    let so = aurelia::launch::steamworks_overlay::resolve_client_libs(dir_path).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let so = false;
+    if !so && !dll {
         anyhow::bail!(
-            "no stand-in steamclient.so is installed in {dir}; build aureliaworks and \
-             run `aurelia config aureliaworks --path <libsteamclient.so or checkout>` first"
+            "no stand-in is installed in {dir}; build aureliaworks and run `aurelia config \
+             aureliaworks --path <libsteamclient.so, steamclient.dll or checkout>` first \
+             (the Windows DLL comes from the x86_64-pc-windows-gnu target)"
         );
     }
     Ok(())
 }
 
-/// Default stand-in directory, Linux only.
+/// Default stand-in directory, Linux and macOS.
 fn steamworks_default_dir() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        aurelia::launch::steamworks_overlay::default_client_dir()
-            .map(|d| d.to_string_lossy().into_owned())
+    if !aurelia::launch::stand_in_guard::os_supported() {
+        return None;
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
+    aurelia::launch::stand_in_lib::default_client_dir().map(|d| d.to_string_lossy().into_owned())
 }
 
 /// Human form of a kbit/s limit.

@@ -13,6 +13,8 @@
 //!   each request a cheap clone-backed [`SteamClient`] over the one live connection.
 
 pub mod client;
+mod game_tcp;
+pub use game_tcp::issue_game_token;
 mod proto;
 mod server;
 mod steamworks;
