@@ -547,6 +547,30 @@ pub(crate) async fn cmd_config_download_limit(kbit: Option<u64>, json: bool) -> 
     Ok(())
 }
 
+/// Idle timeout as text.
+pub(crate) fn describe_idle_timeout(minutes: u64) -> String {
+    match minutes {
+        0 => "off (the daemon runs until `aurelia daemon stop`)".to_string(),
+        1 => "1 minute".to_string(),
+        n => format!("{n} minutes"),
+    }
+}
+
+/// `config daemon-idle-timeout [<minutes>|off]`.
+pub(crate) async fn cmd_config_daemon_idle_timeout(minutes: Option<u64>, json: bool) -> Result<()> {
+    let (config, changed) = view_or_set(minutes, |c, m| c.daemon_idle_timeout_mins = m).await?;
+    let current = config.daemon_idle_timeout_mins;
+    if json {
+        print_json(&serde_json::json!({ "daemon_idle_timeout_mins": current }));
+        return Ok(());
+    }
+    cli_println!("Daemon idle timeout: {}", describe_idle_timeout(current));
+    if changed {
+        cli_println!("Saved. A running daemon follows within a minute.");
+    }
+    Ok(())
+}
+
 /// `config platform-switch-install [play|switch]`.
 pub(crate) async fn cmd_config_platform_switch_install(
     mode: Option<PlatformSwitchInstallArg>,

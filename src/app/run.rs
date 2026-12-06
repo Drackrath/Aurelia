@@ -632,6 +632,9 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_config_platform_switch_install(mode, json).await
             }
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DaemonIdleTimeout { minutes } => {
+                cmd_config_daemon_idle_timeout(minutes, json).await
+            }
             ConfigCommand::ShaderPrecache { mode } => cmd_config_shader_precache(mode, json).await,
             ConfigCommand::HideUninstalledLaunchOptions { mode } => {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await

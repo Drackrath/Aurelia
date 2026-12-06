@@ -86,13 +86,21 @@ fn shut_down() -> ! {
     std::process::exit(0);
 }
 
-/// `AURELIA_DAEMON_IDLE_TIMEOUT` minutes, 0 off.
-fn idle_timeout() -> Option<Duration> {
-    std::env::var("AURELIA_DAEMON_IDLE_TIMEOUT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&minutes| minutes > 0)
-        .map(|minutes| Duration::from_secs(minutes.saturating_mul(60)))
+/// Idle timeout: env, else config.
+async fn idle_timeout() -> Option<Duration> {
+    let minutes = match std::env::var("AURELIA_DAEMON_IDLE_TIMEOUT") {
+        Ok(v) => v.trim().parse::<u64>().ok(),
+        Err(_) => aurelia::core::config::load_launcher_config()
+            .await
+            .ok()
+            .map(|c| c.daemon_idle_timeout_mins),
+    };
+    minutes_to_timeout(minutes?)
+}
+
+/// Minutes to duration; 0 is off.
+fn minutes_to_timeout(minutes: u64) -> Option<Duration> {
+    (minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60)))
 }
 
 /// Whether an idle daemon should exit.
@@ -173,9 +181,20 @@ pub(crate) fn begin_drain() -> DrainStatus {
 const DRAIN_POLL: Duration = Duration::from_millis(200);
 
 /// Exit after the configured idle time.
-async fn watch_for_idle(timeout: Duration) {
+async fn watch_for_idle() {
+    let mut logged = None;
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
+        // Re-read: config changes apply live.
+        let timeout = idle_timeout().await;
+        if timeout != logged {
+            match timeout {
+                Some(t) => tracing::info!("daemon: exits after {}s idle", t.as_secs()),
+                None => tracing::info!("daemon: idle timeout off"),
+            }
+            logged = timeout;
+        }
+        let Some(timeout) = timeout else { continue };
         let busy = busy();
         if busy {
             touch_activity();
@@ -247,10 +266,7 @@ pub async fn run_server() -> Result<()> {
     // Self-restart on binary upgrade so the daemon never serves stale code.
     tokio::spawn(watch_for_upgrade(exe_signature()));
     touch_activity();
-    if let Some(timeout) = idle_timeout() {
-        tracing::info!("daemon: exits after {}s idle", timeout.as_secs());
-        tokio::spawn(watch_for_idle(timeout));
-    }
+    tokio::spawn(watch_for_idle());
 
     loop {
         match listener.next().await {
@@ -547,6 +563,23 @@ mod idle_tests {
         ])));
         assert!(!is_drain_argv(&argv(&["aurelia", "daemon", "list"])));
         assert!(!is_drain_argv(&argv(&["aurelia", "list"])));
+    }
+
+    #[test]
+    fn zero_minutes_disables_timeout() {
+        assert_eq!(minutes_to_timeout(0), None);
+        assert_eq!(minutes_to_timeout(5), Some(Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn config_without_idle_key_is_off() {
+        let mut old =
+            serde_json::to_value(aurelia::core::config::LauncherConfig::default()).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("daemon_idle_timeout_mins");
+        let cfg: aurelia::core::config::LauncherConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(cfg.daemon_idle_timeout_mins, 0);
     }
 
     #[test]
