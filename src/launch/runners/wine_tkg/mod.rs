@@ -118,6 +118,23 @@ impl SteamLayout {
     }
 }
 
+/// Stand-in flavour of the game runner.
+fn runner_flavour(ctx: &LaunchContext) -> crate::launch::stand_in_dll::Flavour {
+    use crate::launch::stand_in_dll::{Flavour, wine_flavour};
+    let macos = cfg!(target_os = "macos");
+    if ctx.use_umu && !macos {
+        return Flavour::So;
+    }
+    let library_root = PathBuf::from(&ctx.launcher_config.steam_library_path);
+    let program = resolve_proton_required(ctx)
+        .ok()
+        .map(|p| crate::core::runner::resolve_runner(p, &library_root))
+        .and_then(|r| crate::core::runner::build_runner_command(&r).ok())
+        .map(|c| PathBuf::from(c.get_program()))
+        .unwrap_or_default();
+    wine_flavour(macos, &program)
+}
+
 /// Stand-in Standalone launches only.
 fn stand_in_install(
     ctx: &LaunchContext,
@@ -126,6 +143,10 @@ fn stand_in_install(
 ) -> std::result::Result<Option<StandIn>, LaunchError> {
     use crate::launch::stand_in_install as si;
     if steam_mode != SteamMode::Standalone || !stand_in_client_active(&ctx.launcher_config) {
+        return Ok(None);
+    }
+    // The DLL needs no Steam files.
+    if runner_flavour(ctx) == crate::launch::stand_in_dll::Flavour::Dll {
         return Ok(None);
     }
     let master = crate::core::steam_host::get_master_steam_config().wine_prefix;

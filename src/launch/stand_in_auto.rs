@@ -108,7 +108,28 @@ pub fn installed(config: &LauncherConfig) -> Library {
     Library::Ready
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows DLL present and verified.
+#[cfg(target_os = "macos")]
+pub fn installed(config: &LauncherConfig) -> Library {
+    let Some(dir) = crate::launch::stand_in_lib::configured_client_dir(config) else {
+        return Library::Missing;
+    };
+    let any = ["win64/steamclient64.dll", "win32/steamclient.dll"]
+        .iter()
+        .any(|rel| dir.join(rel).is_file());
+    if !any {
+        return Library::Missing;
+    }
+    match crate::launch::stand_in_dll::resolve_wine_libs(&dir) {
+        Ok(_) => Library::Ready,
+        Err(e) => {
+            tracing::warn!("{e:#}");
+            Library::Unverified
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn installed(_config: &LauncherConfig) -> Library {
     Library::Missing
 }

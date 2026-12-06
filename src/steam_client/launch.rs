@@ -446,11 +446,12 @@ impl SteamClient {
             force_native_engine,
         )?;
         // Stand-in replaces every Steam client.
-        let stand_in = crate::launch::stand_in_guard::stand_in_applies(
+        let mut stand_in = crate::launch::stand_in_guard::stand_in_applies(
             &launcher_config,
             app.app_id,
             force_native_engine,
         );
+        let steam_flag = steam_enabled;
         if stand_in && steam_enabled {
             tracing::warn!("{}", crate::launch::stand_in_guard::REPLACES_STEAM_NOTE);
         }
@@ -513,6 +514,19 @@ impl SteamClient {
         // run its executable directly instead of routing through the Proton pipeline.
         let native_windows = force_windows
             || (cfg!(target_os = "windows") && launch_info.target == LaunchTarget::WindowsProton);
+        // macOS: Wine launches only.
+        let windows_build = launch_info.target == LaunchTarget::WindowsProton && !native_windows;
+        if stand_in
+            && !crate::launch::stand_in_dll::target_supported(
+                cfg!(target_os = "macos"),
+                windows_build,
+            )
+        {
+            tracing::warn!("stand-in: native macOS games run without it");
+            stand_in = false;
+            launcher_config.aureliaworks = false;
+            steam_enabled = steam_flag;
+        }
 
         match launch_info.target {
             _ if native_windows => {
@@ -681,14 +695,15 @@ impl SteamClient {
         }
 
         let steam_exit_sync = crate::core::steam_host::SteamExitSync::before_launch(app.app_id);
-        let (mut child, stand_in_log) = if native_windows {
+        let (mut child, stand_in_log, stand_in_dll) = if native_windows {
             (
                 self.spawn_windows_native(app, &launch_info, user_config)
                     .await?,
                 None,
+                None,
             )
         } else {
-            let (child, log) = self
+            let spawned = self
                 .spawn_game_process(
                     app,
                     &launch_info,
@@ -709,7 +724,7 @@ impl SteamClient {
                     },
                 )
                 .await?;
-            (child.into(), log)
+            (spawned.child.into(), spawned.log, spawned.dll)
         };
 
         // Record the launch so a separate `aurelia stop <app_id>` invocation can
@@ -762,6 +777,9 @@ impl SteamClient {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         crate::compat::running::clear(app.app_id);
+        if let Some(dll) = stand_in_dll {
+            dll.finish().await;
+        }
         report_stand_in_log(
             stand_in_log.as_deref(),
             app.is_family_shared || !app.is_owned,
@@ -1134,5 +1152,9 @@ fn report_stand_in_log(log: Option<&Path>, borrowed: bool) {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (log, borrowed);
+    if let Some(log) = log {
+        tracing::info!("stand-in log: {}", log.display());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = borrowed;
 }

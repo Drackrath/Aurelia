@@ -155,6 +155,12 @@ pub async fn run_server() -> Result<()> {
     };
     tracing::info!("aurelia daemon listening on {}", transport::endpoint());
     super::publish_socket_path();
+    // Windows DLLs connect here.
+    match super::game_tcp::start().await {
+        Ok(addr) => tracing::info!("stand-in DLL listener on {addr}"),
+        Err(e) => tracing::warn!("daemon: no stand-in DLL listener: {e:#}"),
+    }
+    aurelia::launch::stand_in_dll::set_token_issuer(super::game_tcp::issue_game_token);
 
     // Record our version + pid so a differently-versioned thin client can detect the
     // mismatch and restart us instead of forwarding a command our CLI can't parse.
@@ -260,6 +266,31 @@ fn steamworks_backend() -> &'static Steamworks {
         tokio::spawn(steamworks::pump_events(backend.clone(), router.clone()));
         (backend, router)
     })
+}
+
+/// Serve one admitted game.
+pub(super) async fn serve_game<R, W>(
+    reader: R,
+    writer: SharedWriter<W>,
+    hello: &[u8],
+    admit: steamworks::Admit,
+) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    // Game stays busy while connected.
+    let _inflight = InflightGuard::new();
+    let (backend, router) = steamworks_backend();
+    steamworks::serve(
+        reader,
+        writer,
+        hello,
+        admit,
+        backend.clone(),
+        router.clone(),
+    )
+    .await
 }
 
 /// Router of connected games.
@@ -394,17 +425,12 @@ where
         .await?
         .context("client closed before sending a request header")?;
     if channel == proto::C_SW_HELLO {
-        // Game stays busy while connected.
-        let (backend, router) = steamworks_backend();
-        return steamworks::serve(
-            reader,
-            writer,
-            &payload,
-            peer_pid,
-            backend.clone(),
-            router.clone(),
-        )
-        .await;
+        let admit = steamworks::Admit::Peer(peer_pid);
+        return serve_game(reader, writer, &payload, admit).await;
+    }
+    if channel == proto::C_SW_LEASE {
+        // Busy until the launch ends.
+        return super::game_tcp::serve_lease(reader, writer, &payload).await;
     }
     let header = parse_header(channel, &payload)?;
     let argv = header.argv;

@@ -660,7 +660,7 @@ NoSavePersonalInfo=1
         launcher_config: &crate::core::config::LauncherConfig,
         user_config: Option<&crate::core::models::UserAppConfig>,
         flags: super::LaunchFlags,
-    ) -> Result<(std::process::Child, Option<PathBuf>)> {
+    ) -> Result<SpawnedGame> {
         let super::LaunchFlags {
             force_native_engine,
             force_umu,
@@ -705,7 +705,11 @@ NoSavePersonalInfo=1
         let child = ctx
             .child
             .ok_or_else(|| anyhow!("Pipeline finished without spawning a process"))?;
-        Ok((child, ctx.steamworks_log))
+        Ok(SpawnedGame {
+            child,
+            log: ctx.steamworks_log,
+            dll: ctx.stand_in_dll,
+        })
     }
 
     /// Internal legacy ad-hoc launch path.
@@ -780,4 +784,13 @@ NoSavePersonalInfo=1
             }
         }
     }
+}
+
+/// Spawned game plus stand-in state.
+pub(crate) struct SpawnedGame {
+    pub child: std::process::Child,
+    /// Stand-in log path.
+    pub log: Option<PathBuf>,
+    /// DLL stand-in to finish.
+    pub dll: Option<crate::launch::stand_in_dll::Session>,
 }

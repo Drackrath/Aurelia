@@ -265,60 +265,10 @@ pub fn prefix_dll_plan(
     (binds, notes)
 }
 
-/// Install folder name.
-pub const CLIENT_DIR: &str = "aureliaworks";
-/// Pre-rename folder name.
-pub const OLD_CLIENT_DIR: &str = "steamworks";
-
-/// Moves `base/steamworks` to `base/aureliaworks`.
-///
-/// Hash sidecars move along, unchanged.
-pub fn migrate_client_dir(base: &Path) -> PathBuf {
-    let new = base.join(CLIENT_DIR);
-    let old = base.join(OLD_CLIENT_DIR);
-    if !new.exists() && old.is_dir() {
-        match std::fs::rename(&old, &new) {
-            Ok(()) => tracing::info!(
-                "moved the stand-in library from {} to {}",
-                old.display(),
-                new.display()
-            ),
-            Err(e) => {
-                tracing::warn!("could not move {} to {}: {e}", old.display(), new.display());
-                // Keep using the old folder.
-                return old;
-            }
-        }
-    }
-    new
-}
-
-/// Default stand-in install directory.
-pub fn default_client_dir() -> Option<PathBuf> {
-    crate::core::config::data_dir()
-        .ok()
-        .map(|d| migrate_client_dir(&d))
-}
-
-/// Configured folder, old default remapped.
-pub fn configured_client_dir(config: &crate::core::config::LauncherConfig) -> Option<PathBuf> {
-    let Some(custom) = config.aureliaworks_path.as_deref().map(PathBuf::from) else {
-        return default_client_dir();
-    };
-    let base = crate::core::config::data_dir().ok();
-    Some(match base {
-        Some(base) => remap_old_dir(&custom, &base),
-        None => custom,
-    })
-}
-
-/// Old default path, remapped.
-pub fn remap_old_dir(path: &Path, base: &Path) -> PathBuf {
-    match path.strip_prefix(base.join(OLD_CLIENT_DIR)) {
-        Ok(rest) => migrate_client_dir(base).join(rest),
-        Err(_) => path.to_path_buf(),
-    }
-}
+pub use crate::launch::stand_in_lib::{
+    CLIENT_DIR, OLD_CLIENT_DIR, configured_client_dir, default_client_dir, migrate_client_dir,
+    remap_old_dir,
+};
 
 /// Library file, or `sdk64`/`sdk32` directory.
 pub fn resolve_client_libs(path: &Path) -> Result<ClientLibs, LaunchError> {

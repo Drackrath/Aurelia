@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::launch::stand_in_pe::{PeArch, PeInfo, PeKind, inspect_pe, is_pe};
+
 /// Export every stand-in has.
 pub const ENTRY_SYMBOL: &str = "CreateInterface";
 /// Name cargo gives the cdylib.
@@ -163,6 +165,79 @@ pub fn inspect_library(path: &Path) -> Result<ElfArch> {
 pub struct Resolved {
     pub sdk64: Option<PathBuf>,
     pub sdk32: Option<PathBuf>,
+    /// `steamclient64.dll` for Wine.
+    pub win64: Option<PathBuf>,
+    /// `steamclient.dll` for Wine.
+    pub win32: Option<PathBuf>,
+    /// Helper holding `ActiveProcess\pid`.
+    pub host: Option<PathBuf>,
+}
+
+impl Resolved {
+    /// Nothing was found.
+    pub fn is_empty(&self) -> bool {
+        self.slots().iter().all(|(slot, _)| slot.is_none())
+    }
+
+    /// Slots with their install paths.
+    fn slots(&self) -> [(&Option<PathBuf>, &'static str); 5] {
+        [
+            (&self.sdk64, "sdk64/steamclient.so"),
+            (&self.sdk32, "sdk32/steamclient.so"),
+            (&self.win64, "win64/steamclient64.dll"),
+            (&self.win32, "win32/steamclient.dll"),
+            (&self.host, HOST_INSTALL),
+        ]
+    }
+
+    fn slots_mut(&mut self) -> [&mut Option<PathBuf>; 5] {
+        [
+            &mut self.sdk64,
+            &mut self.sdk32,
+            &mut self.win64,
+            &mut self.win32,
+            &mut self.host,
+        ]
+    }
+
+    fn slot_mut(&mut self, kind: Found) -> &mut Option<PathBuf> {
+        match kind {
+            Found::Elf(ElfArch::X86_64) => &mut self.sdk64,
+            Found::Elf(ElfArch::I386) => &mut self.sdk32,
+            Found::Pe(PeInfo {
+                kind: PeKind::Exe, ..
+            }) => &mut self.host,
+            Found::Pe(PeInfo {
+                arch: PeArch::X86_64,
+                ..
+            }) => &mut self.win64,
+            Found::Pe(PeInfo {
+                arch: PeArch::I386, ..
+            }) => &mut self.win32,
+        }
+    }
+}
+
+/// Helper path inside the install dir.
+pub const HOST_INSTALL: &str = "win64/aureliaworks-host.exe";
+
+/// What one candidate file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Elf(ElfArch),
+    Pe(PeInfo),
+}
+
+/// Checks an ELF or PE candidate.
+fn inspect_any(path: &Path) -> Result<Found> {
+    let mut magic = [0u8; 2];
+    let head = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+        .with_context(|| format!("cannot read {}", path.display()));
+    if head.is_ok() && is_pe(&magic) {
+        return inspect_pe(path).map(Found::Pe);
+    }
+    inspect_library(path).map(Found::Elf)
 }
 
 /// Expands `~`, absolute against `cwd`.
@@ -181,22 +256,33 @@ pub fn absolute(input: &str, cwd: &Path, home: &Path) -> PathBuf {
     }
 }
 
+/// Name cargo gives the Windows cdylib.
+const CARGO_DLL: &str = "steamclient.dll";
+
 /// Library candidates inside a folder.
 fn candidates(dir: &Path) -> Vec<PathBuf> {
     let i686 = "i686-unknown-linux-gnu/release";
     let x64 = "x86_64-unknown-linux-gnu/release";
-    vec![
+    let win64 = "x86_64-pc-windows-gnu/release";
+    let win32 = "i686-pc-windows-gnu/release";
+    let mut out = vec![
         // Installed layout.
         dir.join("sdk64/steamclient.so"),
         dir.join("sdk32/steamclient.so"),
-        // Checkout, then target dir.
-        dir.join("target/release").join(CARGO_LIB),
-        dir.join("target").join(x64).join(CARGO_LIB),
-        dir.join("target").join(i686).join(CARGO_LIB),
-        dir.join("release").join(CARGO_LIB),
-        dir.join(x64).join(CARGO_LIB),
-        dir.join(i686).join(CARGO_LIB),
-    ]
+        dir.join("win64/steamclient64.dll"),
+        dir.join("win32/steamclient.dll"),
+        dir.join(HOST_INSTALL),
+    ];
+    // Checkout, then target dir.
+    for base in [dir.join("target"), dir.to_path_buf()] {
+        out.push(base.join("release").join(CARGO_LIB));
+        out.push(base.join(x64).join(CARGO_LIB));
+        out.push(base.join(i686).join(CARGO_LIB));
+        out.push(base.join(win64).join(CARGO_DLL));
+        out.push(base.join(win64).join(crate::launch::stand_in_pe::HOST_EXE));
+        out.push(base.join(win32).join(CARGO_DLL));
+    }
+    out
 }
 
 /// File or folder to checked libraries.
@@ -209,36 +295,33 @@ pub fn resolve(input: &str, cwd: &Path, home: &Path) -> Result<Resolved> {
         .canonicalize()
         .with_context(|| format!("{} does not exist", path.display()))?;
     let mut out = Resolved::default();
-    let mut put = |file: PathBuf, arch: ElfArch| {
-        let slot = match arch {
-            ElfArch::X86_64 => &mut out.sdk64,
-            ElfArch::I386 => &mut out.sdk32,
-        };
-        // First match per arch wins.
+    let mut put = |file: PathBuf, kind: Found| {
+        let slot = out.slot_mut(kind);
+        // First match per slot wins.
         if slot.is_none() {
             *slot = Some(file);
         }
     };
     if path.is_file() {
-        let arch = inspect_library(&path)?;
-        put(path, arch);
+        let kind = inspect_any(&path)?;
+        put(path, kind);
         return Ok(out);
     }
     let mut problems = Vec::new();
     for file in candidates(&path).into_iter().filter(|f| f.is_file()) {
         let file = file.canonicalize().unwrap_or(file);
-        match inspect_library(&file) {
-            Ok(arch) => put(file, arch),
+        match inspect_any(&file) {
+            Ok(kind) => put(file, kind),
             Err(e) => problems.push(format!("{e:#}")),
         }
     }
-    if out.sdk64.is_none() && out.sdk32.is_none() {
+    if out.is_empty() {
         let tried: Vec<String> = candidates(&path)
             .iter()
             .map(|c| c.display().to_string())
             .collect();
         let mut msg = format!(
-            "no stand-in steamclient.so found in {}; looked for {}",
+            "no stand-in steamclient.so or steamclient DLL found in {}; looked for {}",
             path.display(),
             tried.join(", ")
         );
@@ -255,35 +338,39 @@ pub const INSTALLED_NAME: &str = "steamclient.so";
 
 /// Atomic copies into `dir`, mode 0644.
 pub fn install(resolved: &Resolved, dir: &Path) -> Result<Resolved> {
-    let mut out = Resolved::default();
-    for (src, arch, slot) in [
-        (&resolved.sdk64, ElfArch::X86_64, &mut out.sdk64),
-        (&resolved.sdk32, ElfArch::I386, &mut out.sdk32),
-    ] {
-        let Some(src) = src else { continue };
-        let sdk = dir.join(arch.sdk_dir());
-        std::fs::create_dir_all(&sdk)
-            .with_context(|| format!("cannot create {}", sdk.display()))?;
-        let dest = sdk.join(INSTALLED_NAME);
-        let same = dest.canonicalize().ok() == src.canonicalize().ok();
-        if !same {
-            let tmp = sdk.join(format!(".{INSTALLED_NAME}.{}.tmp", std::process::id()));
-            let copied = std::fs::copy(src, &tmp)
-                .with_context(|| format!("cannot copy {} to {}", src.display(), tmp.display()))
-                .and_then(|_| set_mode(&tmp))
-                .and_then(|()| {
-                    std::fs::rename(&tmp, &dest)
-                        .with_context(|| format!("cannot install {}", dest.display()))
-                });
-            if let Err(e) = copied {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(e);
-            }
-        }
+    let mut out = resolved.clone();
+    let rels = resolved.slots().map(|(_, rel)| rel);
+    for (slot, rel) in out.slots_mut().into_iter().zip(rels) {
+        let Some(src) = slot.take() else { continue };
+        let dest = dir.join(rel);
+        copy_atomic(&src, &dest)?;
         write_hash(&dest)?;
         *slot = Some(dest);
     }
     Ok(out)
+}
+
+/// Copy to temp, then rename.
+pub fn copy_atomic(src: &Path, dest: &Path) -> Result<()> {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("cannot create {}", parent.display()))?;
+    if dest.canonicalize().ok() == src.canonicalize().ok() {
+        return Ok(());
+    }
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    let copied = std::fs::copy(src, &tmp)
+        .with_context(|| format!("cannot copy {} to {}", src.display(), tmp.display()))
+        .and_then(|_| set_mode(&tmp))
+        .and_then(|()| {
+            std::fs::rename(&tmp, dest)
+                .with_context(|| format!("cannot install {}", dest.display()))
+        });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    copied
 }
 
 /// Sidecar holding the expected hash.
@@ -365,6 +452,61 @@ fn set_mode(path: &Path) -> Result<()> {
 #[cfg(not(unix))]
 fn set_mode(_path: &Path) -> Result<()> {
     Ok(())
+}
+
+/// Install folder name.
+pub const CLIENT_DIR: &str = "aureliaworks";
+/// Pre-rename folder name.
+pub const OLD_CLIENT_DIR: &str = "steamworks";
+
+/// Moves `base/steamworks` to `base/aureliaworks`.
+///
+/// Hash sidecars move along, unchanged.
+pub fn migrate_client_dir(base: &Path) -> PathBuf {
+    let new = base.join(CLIENT_DIR);
+    let old = base.join(OLD_CLIENT_DIR);
+    if !new.exists() && old.is_dir() {
+        match std::fs::rename(&old, &new) {
+            Ok(()) => tracing::info!(
+                "moved the stand-in library from {} to {}",
+                old.display(),
+                new.display()
+            ),
+            Err(e) => {
+                tracing::warn!("could not move {} to {}: {e}", old.display(), new.display());
+                // Keep using the old folder.
+                return old;
+            }
+        }
+    }
+    new
+}
+
+/// Default stand-in install directory.
+pub fn default_client_dir() -> Option<PathBuf> {
+    crate::core::config::data_dir()
+        .ok()
+        .map(|d| migrate_client_dir(&d))
+}
+
+/// Configured folder, old default remapped.
+pub fn configured_client_dir(config: &crate::core::config::LauncherConfig) -> Option<PathBuf> {
+    let Some(custom) = config.aureliaworks_path.as_deref().map(PathBuf::from) else {
+        return default_client_dir();
+    };
+    let base = crate::core::config::data_dir().ok();
+    Some(match base {
+        Some(base) => remap_old_dir(&custom, &base),
+        None => custom,
+    })
+}
+
+/// Old default path, remapped.
+pub fn remap_old_dir(path: &Path, base: &Path) -> PathBuf {
+    match path.strip_prefix(base.join(OLD_CLIENT_DIR)) {
+        Ok(rest) => migrate_client_dir(base).join(rest),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
 #[cfg(test)]

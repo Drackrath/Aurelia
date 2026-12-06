@@ -112,16 +112,16 @@ pub fn resolve_steam_mode_for(
     };
     if stand_in_client_active(launcher_config) && mode != SteamMode::Standalone {
         tracing::warn!(
-            "explicit Steam mode {mode:?} bypasses the stand-in steamclient.so; \
+            "explicit Steam mode {mode:?} bypasses the stand-in steamclient; \
              use --steam-mode none to reach it"
         );
     }
     (mode, source)
 }
 
-/// Stand-in steamclient.so replaces lsteamclient's target.
+/// Stand-in replaces every Steam client.
 pub fn stand_in_client_active(config: &crate::core::config::LauncherConfig) -> bool {
-    cfg!(target_os = "linux") && config.aureliaworks
+    crate::launch::stand_in_guard::os_supported() && config.aureliaworks
 }
 
 /// Mode source when the stand-in decides.

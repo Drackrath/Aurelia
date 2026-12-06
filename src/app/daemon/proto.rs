@@ -23,10 +23,16 @@ pub const C_EXIT: u8 = 0x13;
 // steamclient.so → daemon.
 pub const C_SW_HELLO: u8 = 0x21;
 pub const C_SW_REQUEST: u8 = 0x22;
+// Windows DLL → daemon TCP.
+pub const C_SW_TOKEN: u8 = 0x24;
+// Launcher → daemon socket.
+pub const C_SW_LEASE: u8 = 0x25;
 // Daemon → steamclient.so.
 pub const C_SW_WELCOME: u8 = 0x31;
 pub const C_SW_RESPONSE: u8 = 0x32;
 pub const C_SW_PUSH: u8 = 0x33;
+// Daemon → launcher.
+pub const C_SW_LEASE_GRANT: u8 = 0x35;
 
 /// Write one frame and flush.
 pub async fn write_frame<W: AsyncWrite + Unpin>(

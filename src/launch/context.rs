@@ -121,6 +121,8 @@ pub struct PipelineContext {
     pub steamworks_log: Option<std::path::PathBuf>,
     /// Command wrapped in the stand-in overlay.
     pub stand_in: bool,
+    /// DLL stand-in to undo after exit.
+    pub stand_in_dll: Option<crate::launch::stand_in_dll::Session>,
 
     pub session: Option<LaunchSession>,
     pub logger: Option<EventLogger>,
@@ -243,6 +245,7 @@ impl PipelineContext {
             child: None,
             steamworks_log: None,
             stand_in: false,
+            stand_in_dll: None,
             session: None,
             logger: None,
             warnings: Vec::new(),

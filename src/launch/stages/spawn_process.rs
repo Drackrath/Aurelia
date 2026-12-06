@@ -27,8 +27,7 @@ impl PipelineStage for SpawnProcessStage {
             );
         }
 
-        #[cfg(target_os = "linux")]
-        apply_steamworks_overlay(ctx).await?;
+        apply_stand_in(ctx).await?;
 
         if let Some(runner) = &ctx.runner {
             if let Some(spec) = &ctx.command_spec {
@@ -128,36 +127,104 @@ pub fn spawn_record(ctx: &PipelineContext, pid: u32) -> crate::compat::running::
     .with_stand_in(ctx.stand_in)
 }
 
-/// Wrap the command in the overlay.
-#[cfg(target_os = "linux")]
-async fn apply_steamworks_overlay(ctx: &mut PipelineContext) -> Result<(), LaunchError> {
-    use crate::launch::steamworks_overlay as overlay;
-    let Some(config) = ctx.launcher_config.as_ref() else {
+/// Session account id, low 32 bits.
+async fn session_account_id() -> Option<u32> {
+    crate::core::config::load_session()
+        .await
+        .ok()
+        .and_then(|s| s.steam_id)
+        .map(|id| (id & 0xffff_ffff) as u32)
+}
+
+/// Pick the flavour, then apply it.
+async fn apply_stand_in(ctx: &mut PipelineContext) -> Result<(), LaunchError> {
+    use crate::launch::stand_in_dll::{self as dll, Flavour};
+    if !ctx.launcher_config.as_ref().is_some_and(|c| c.aureliaworks) {
         return Ok(());
-    };
-    if !config.aureliaworks {
+    }
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Ok(());
     }
     let runner = ctx.runner.as_ref().map(|r| r.name().to_string());
     let (Some(runner), Some(spec)) = (runner, ctx.command_spec.as_ref()) else {
-        tracing::warn!("aureliaworks is on, but this launch path has no overlay");
+        tracing::warn!("aureliaworks is on, but this launch path has no stand-in");
         return Ok(());
     };
-    if !overlay::runner_supported(&runner) {
-        tracing::warn!("aureliaworks is on, but runner {runner} has no overlay");
-        return Ok(());
+    match dll::flavour_for(cfg!(target_os = "macos"), &runner, spec) {
+        Some(Flavour::Dll) => apply_stand_in_dll(ctx).await,
+        #[cfg(target_os = "linux")]
+        Some(Flavour::So) => apply_steamworks_overlay(ctx).await,
+        #[cfg(not(target_os = "linux"))]
+        Some(Flavour::So) => Ok(()),
+        None => {
+            tracing::warn!("aureliaworks is on, but runner {runner} has no stand-in");
+            Ok(())
+        }
     }
-    let account_id = crate::core::config::load_session()
-        .await
-        .ok()
-        .and_then(|s| s.steam_id)
-        .map(|id| (id & 0xffff_ffff) as u32);
-    let mut plan = overlay::plan_for(config, spec, ctx.app_id, account_id)?;
-    plan.log_path = ctx.session.as_ref().and_then(|session| {
+}
+
+/// Session log path for the stand-in.
+fn stand_in_log_path(ctx: &PipelineContext) -> Option<std::path::PathBuf> {
+    ctx.session.as_ref().and_then(|session| {
         let log = session.log_dir.join("steamworks.log");
         std::fs::create_dir_all(&session.log_dir).ok()?;
         Some(log)
-    });
+    })
+}
+
+/// Install the DLL, wire the token.
+async fn apply_stand_in_dll(ctx: &mut PipelineContext) -> Result<(), LaunchError> {
+    use crate::launch::stand_in_dll as dll;
+    let (Some(config), Some(spec)) = (ctx.launcher_config.as_ref(), ctx.command_spec.as_ref())
+    else {
+        return Ok(());
+    };
+    let dir = crate::launch::stand_in_lib::configured_client_dir(config).ok_or_else(|| {
+        LaunchError::new(
+            LaunchErrorKind::Environment,
+            "cannot locate the stand-in install directory",
+        )
+    })?;
+    let libs = dll::resolve_wine_libs(&dir)
+        .map_err(|e| LaunchError::new(LaunchErrorKind::Dependency, format!("{e:#}")))?;
+    let lease = dll::issue_token(ctx.app_id).await.map_err(|e| {
+        LaunchError::new(
+            LaunchErrorKind::Dependency,
+            format!("the stand-in DLL needs the Aurelia daemon: {e:#}"),
+        )
+    })?;
+    let log = stand_in_log_path(ctx);
+    let request = dll::Request {
+        spec,
+        libs: &libs,
+        account_id: session_account_id().await,
+        log: log.as_deref(),
+        lease,
+    };
+    let (spec, session) = dll::prepare(request).await?;
+    tracing::info!(
+        win64 = ?libs.win64,
+        win32 = ?libs.win32,
+        "launching with the stand-in steamclient DLL"
+    );
+    ctx.steamworks_log = log;
+    ctx.command_spec = Some(spec);
+    ctx.stand_in_dll = Some(session);
+    ctx.stand_in = true;
+    Ok(())
+}
+
+/// Wrap the command in the overlay.
+#[cfg(target_os = "linux")]
+async fn apply_steamworks_overlay(ctx: &mut PipelineContext) -> Result<(), LaunchError> {
+    use crate::launch::steamworks_overlay as overlay;
+    let (Some(config), Some(spec)) = (ctx.launcher_config.as_ref(), ctx.command_spec.as_ref())
+    else {
+        return Ok(());
+    };
+    let account_id = session_account_id().await;
+    let mut plan = overlay::plan_for(config, spec, ctx.app_id, account_id)?;
+    plan.log_path = stand_in_log_path(ctx);
     ctx.steamworks_log = plan.log_path.clone();
     tracing::info!(
         sdk64 = %plan.libs.sdk64.display(),

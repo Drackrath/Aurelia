@@ -122,10 +122,14 @@ pub(crate) enum ConfigCommand {
     },
     /// View or set the stand-in steamclient.so.
     #[command(long_about = "View or set the stand-in steamclient.so.\n\n\
-        When on (Linux, off by default), `play` runs native and Proton games in a \
+        When on (Linux or macOS, off by default), `play` runs native and Proton games in a \
         private mount namespace (bubblewrap) where `~/.steam/sdk64/steamclient.so` \
         is Aurelia's stand-in, which answers Steamworks calls through the daemon. \
-        The real `~/.steam` is never written. Experimental.")]
+        The real `~/.steam` is never written. Games under plain Wine (Linux) and \
+        every Wine game on macOS get the Windows stand-in DLL instead: it is \
+        copied into the prefix's C:\\aureliaworks, registered under \
+        HKCU\\Software\\Valve\\Steam\\ActiveProcess for the launch, and \
+        reaches the daemon over 127.0.0.1 with a per-launch token. Experimental.")]
     // Old name kept hidden.
     #[command(alias = "steamworks-client")]
     Aureliaworks {
@@ -137,10 +141,12 @@ pub(crate) enum ConfigCommand {
             value_name = "PATH",
             long_help = "Install a built stand-in into Aurelia's own directory. \
                 PATH is a libsteamclient.so of any name (its ELF header picks \
-                sdk64 or sdk32), a directory with sdk64/steamclient.so and \
-                sdk32/steamclient.so, or an aureliaworks checkout or its \
-                target directory (both architectures are taken when built). \
-                The file must export CreateInterface. It is copied, so later \
+                sdk64 or sdk32), a steamclient DLL (its PE machine picks \
+                win64/steamclient64.dll or win32/steamclient.dll), the \
+                aureliaworks-host.exe helper, a directory in that layout, or an \
+                aureliaworks checkout or its target directory (Linux and \
+                x86_64/i686-pc-windows-gnu release builds are taken when built). \
+                Libraries must export CreateInterface. They are copied, so later \
                 rebuilds need --path again. Does not turn the stand-in on. \
                 Pass \"\" to drop a custom directory from older versions."
         )]

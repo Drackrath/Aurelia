@@ -51,7 +51,7 @@ fn guard_only_applies_in_stand_in_mode() {
     let off = LauncherConfig::default();
     assert!(!stand_in_applies(&off, 10, false));
     let on = stand_in_on();
-    assert_eq!(stand_in_applies(&on, 10, false), cfg!(target_os = "linux"));
+    assert_eq!(stand_in_applies(&on, 10, false), os_supported());
     assert!(!stand_in_applies(&on, 10, true));
 }
 
@@ -67,10 +67,7 @@ fn luxtorpeda_games_skip_the_guard() {
         },
     );
     assert!(!stand_in_applies(&config, 10, false));
-    assert_eq!(
-        stand_in_applies(&config, 11, false),
-        cfg!(target_os = "linux")
-    );
+    assert_eq!(stand_in_applies(&config, 11, false), os_supported());
 }
 
 #[test]

@@ -1329,12 +1329,21 @@ async fn send<W: AsyncWrite + Unpin>(writer: &SharedWriter<W>, kind: u8, payload
     }
 }
 
+/// How a connection proved itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admit {
+    /// Local socket; peer pid if known.
+    Peer(Option<u32>),
+    /// TCP token bound to this app.
+    Token(u32),
+}
+
 /// Serve one game after its hello.
 pub async fn serve<R, W, B>(
     mut reader: R,
     writer: SharedWriter<W>,
     hello: &[u8],
-    peer_pid: Option<u32>,
+    admit: Admit,
     backend: Arc<B>,
     router: Arc<Router>,
 ) -> Result<()>
@@ -1363,7 +1372,12 @@ where
         }
     };
     // Only processes Aurelia launched.
-    match backend.check_peer(peer_pid, hello.app_id).await {
+    let (check, peer_pid) = match admit {
+        Admit::Peer(pid) => (backend.check_peer(pid, hello.app_id).await, pid),
+        // Wine pids mean nothing here.
+        Admit::Token(app) => (peer_check(Some(app), hello.app_id), None),
+    };
+    match check {
         PeerCheck::NotStandIn => {
             tracing::warn!(
                 app_id = hello.app_id,
@@ -1402,7 +1416,8 @@ where
             }
         },
     };
-    let pid = peer_pid.or((hello.pid != 0).then_some(hello.pid));
+    let own_pid = matches!(admit, Admit::Peer(_)) && hello.pid != 0;
+    let pid = peer_pid.or(own_pid.then_some(hello.pid));
     // Offline: nothing reported to Steam.
     let launch = if offline.is_some() {
         None
