@@ -584,12 +584,25 @@ pub(crate) enum Command {
 #[derive(Subcommand)]
 pub(crate) enum DaemonCommand {
     /// Stop running aurelia daemon(s). With a PID, stop only that daemon.
+    ///
+    /// This config dir's daemon stops safely:
+    /// downloads pause after their current chunk,
+    /// moves and update swaps finish first.
     Stop {
         /// The daemon PID to stop (from `aurelia daemon list`). Omit to stop all.
         pid: Option<u32>,
+        /// Kill at once, even mid-move.
+        #[arg(long)]
+        force: bool,
+        /// Seconds to wait for exit.
+        #[arg(long, default_value_t = 10)]
+        wait: u64,
     },
     /// List running aurelia daemon(s) with their PID.
     List,
+    /// Shut this daemon down safely.
+    #[command(hide = true)]
+    Drain,
 }
 
 /// `aurelia login` flags.

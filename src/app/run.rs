@@ -114,7 +114,7 @@ fn must_run_locally(cli: &Cli) -> bool {
             Command::Kill
                 | Command::Capabilities { .. }
                 | Command::Daemon {
-                    command: Some(_),
+                    command: Some(DaemonCommand::Stop { .. } | DaemonCommand::List),
                     ..
                 }
         )
@@ -772,8 +772,11 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Daemon {
             command: Some(sub), ..
         } => match sub {
-            DaemonCommand::Stop { pid } => cmd_daemon_stop(pid, json),
+            DaemonCommand::Stop { pid, force, wait } => {
+                cmd_daemon_stop(pid, force, wait, json).await
+            }
             DaemonCommand::List => cmd_daemon_list(json),
+            DaemonCommand::Drain => cmd_daemon_drain(json),
         },
         // Bare `daemon` is intercepted in `async_main`; it never reaches here.
         Command::Daemon { command: None, .. } => {

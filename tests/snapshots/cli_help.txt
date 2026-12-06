@@ -982,6 +982,16 @@ Options:
   -v, --verbose...       Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help             Print help
 
+===== aurelia daemon drain =====
+Shut this daemon down safely
+
+Usage: aurelia daemon drain [OPTIONS]
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
 ===== aurelia daemon list =====
 List running aurelia daemon(s) with their PID
 
@@ -993,17 +1003,33 @@ Options:
   -h, --help        Print help
 
 ===== aurelia daemon stop =====
-Stop running aurelia daemon(s). With a PID, stop only that daemon
+Stop running aurelia daemon(s). With a PID, stop only that daemon.
+
+This config dir's daemon stops safely: downloads pause after their current chunk, moves and update swaps finish first.
 
 Usage: aurelia daemon stop [OPTIONS] [PID]
 
 Arguments:
-  [PID]  The daemon PID to stop (from `aurelia daemon list`). Omit to stop all
+  [PID]
+          The daemon PID to stop (from `aurelia daemon list`). Omit to stop all
 
 Options:
-  -j, --json        Emit output (and errors) as JSON. Works with every command
-  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
-  -h, --help        Print help
+      --force
+          Kill at once, even mid-move
+
+      --wait <WAIT>
+          Seconds to wait for exit
+          
+          [default: 10]
+
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 ===== aurelia deals =====
 Discounted and top-selling games in a region
