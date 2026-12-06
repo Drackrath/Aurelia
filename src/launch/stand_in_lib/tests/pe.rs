@@ -84,8 +84,11 @@ fn install_places_dlls_next_to_sdk_dirs() {
     }
     // Installed layout resolves again.
     let again = resolve(d.to_str().unwrap(), Path::new("/"), Path::new("/")).unwrap();
-    assert_eq!(again.win64, got.win64);
-    assert_eq!(again.host, got.host);
+    // Resolve canonicalizes; compare likewise.
+    let canon =
+        |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| std::fs::canonicalize(p).unwrap());
+    assert_eq!(canon(&again.win64), canon(&got.win64));
+    assert_eq!(canon(&again.host), canon(&got.host));
 }
 
 #[test]
