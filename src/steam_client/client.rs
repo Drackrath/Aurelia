@@ -587,7 +587,7 @@ impl SteamClient {
                 .map_err(|e| anyhow!(e))
                 .context("Authentication.BeginAuthSessionViaQR failed")?;
 
-            let client_id = begin_resp.client_id();
+            let mut client_id = begin_resp.client_id();
             let request_id = begin_resp.request_id().to_vec();
             // Steam suggests a poll interval; clamp to a sane floor.
             let poll_interval = Duration::from_secs_f32(begin_resp.interval().max(2.0));
@@ -651,6 +651,11 @@ impl SteamClient {
                     scanned = true;
                     tracing::info!("QR code scanned; awaiting approval in the Steam Mobile app");
                     on_event(QrEvent::Scanned);
+                }
+
+                // Rotation also moves the poll target.
+                if resp.has_new_client_id() && resp.new_client_id() != 0 {
+                    client_id = resp.new_client_id();
                 }
 
                 // Steam periodically rotates the QR; re-render only on an actual change.
