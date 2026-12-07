@@ -250,7 +250,10 @@ pub struct LauncherConfig {
     #[serde(default, alias = "steamworks_allowed_protected")]
     pub aureliaworks_allowed_protected: Vec<u32>,
     /// Stand-in games may write Cloud files.
-    #[serde(default, alias = "steamworks_cloud_write")]
+    #[serde(
+        default = "crate::core::models::default_true",
+        alias = "steamworks_cloud_write"
+    )]
     pub aureliaworks_cloud_write: bool,
     /// Games may store stats, achievements.
     #[serde(default, alias = "steamworks_stats_writes")]
@@ -367,7 +370,7 @@ impl Default for LauncherConfig {
             aureliaworks_ticket_check: true,
             aureliaworks_path: None,
             aureliaworks_allowed_protected: Vec::new(),
-            aureliaworks_cloud_write: false,
+            aureliaworks_cloud_write: true,
             aureliaworks_stats_writes: false,
             aureliaworks_workshop_publish: false,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,

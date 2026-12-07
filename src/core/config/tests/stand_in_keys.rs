@@ -32,7 +32,7 @@ fn pre_rename_stand_in_keys_still_load() {
         (
             "aureliaworks_cloud_write",
             "steamworks_cloud_write",
-            serde_json::json!(true),
+            serde_json::json!(false),
         ),
         (
             "aureliaworks_stats_writes",
@@ -60,7 +60,7 @@ fn pre_rename_stand_in_keys_still_load() {
     assert!(!c.aureliaworks_ticket_check);
     assert_eq!(c.aureliaworks_path.as_deref(), Some("/x"));
     assert_eq!(c.aureliaworks_allowed_protected, vec![730]);
-    assert!(c.aureliaworks_cloud_write && c.aureliaworks_stats_writes);
+    assert!(!c.aureliaworks_cloud_write && c.aureliaworks_stats_writes);
     assert!(c.aureliaworks_workshop_publish);
     // Saved again: new names only.
     let saved = serde_json::to_value(&c).unwrap();
@@ -74,11 +74,11 @@ fn old_and_new_key_together_new_wins() {
     let obj = value.as_object_mut().unwrap();
     obj.insert("aureliaworks".into(), serde_json::json!(true));
     obj.insert("steamworks_client".into(), serde_json::json!(false));
-    obj.insert("steamworks_cloud_write".into(), serde_json::json!(true));
+    obj.insert("steamworks_cloud_write".into(), serde_json::json!(false));
     obj.remove("aureliaworks_cloud_write");
     let c = parse_launcher_config(&value.to_string()).unwrap();
     assert!(c.aureliaworks, "new key wins");
-    assert!(c.aureliaworks_cloud_write, "old alone still read");
+    assert!(!c.aureliaworks_cloud_write, "old alone still read");
     assert!(
         serde_json::from_value::<LauncherConfig>(value).is_err(),
         "plain serde clashes"
@@ -108,4 +108,16 @@ fn stand_in_path_follows_the_moved_folder() {
     };
     remap_stand_in_path(&mut other, base.path());
     assert_eq!(other.aureliaworks_path.as_deref(), Some("/opt/lib.so"));
+}
+
+#[test]
+fn cloud_writes_default_on() {
+    assert!(LauncherConfig::default().aureliaworks_cloud_write);
+    let mut value = serde_json::to_value(LauncherConfig::default()).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("aureliaworks_cloud_write");
+    let c = parse_launcher_config(&value.to_string()).unwrap();
+    assert!(c.aureliaworks_cloud_write, "missing key means on");
 }
