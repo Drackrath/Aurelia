@@ -556,6 +556,25 @@ pub async fn all_library_roots() -> Vec<PathBuf> {
     expand_library_roots(&roots).await
 }
 
+/// Every library root a game can be installed into.
+pub async fn install_library_roots() -> Vec<PathBuf> {
+    let configured = load_launcher_config()
+        .await
+        .ok()
+        .map(|cfg| PathBuf::from(cfg.steam_library_path));
+    installable_roots(all_library_roots().await, configured)
+}
+
+/// The `roots` that hold a `steamapps`. With none yet, the `configured` library,
+/// since the first install creates it.
+fn installable_roots(mut roots: Vec<PathBuf>, configured: Option<PathBuf>) -> Vec<PathBuf> {
+    roots.retain(|root| root.join("steamapps").is_dir());
+    if roots.is_empty() {
+        roots.extend(configured.filter(|path| !path.as_os_str().is_empty()));
+    }
+    roots
+}
+
 /// Every standard location a Steam data root can live in on this platform.
 ///
 /// All of them are returned, not just the first that exists: the packaging
