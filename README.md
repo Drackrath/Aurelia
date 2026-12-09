@@ -129,7 +129,7 @@ command it installs is `aurelia`:
 cargo install aurelia-steam
 ```
 
-To update the package:
+To update the package (forces an uninstall and a reinstall of the package):
 
 ```bash
 cargo install --force aurelia-steam
