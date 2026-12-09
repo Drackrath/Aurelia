@@ -129,6 +129,12 @@ command it installs is `aurelia`:
 cargo install aurelia-steam
 ```
 
+To update the package:
+
+```bash
+cargo install --force aurelia-steam
+```
+
 ### Debian and Ubuntu (.deb)
 
 Grab the `.deb` for your architecture from the
