@@ -608,13 +608,11 @@ pub(crate) async fn cmd_account(json: bool) -> Result<()> {
 
 /// List the Steam library folders available to install into, with the free
 /// space on each, one per line (or a JSON `{ "libraries": [{path, free_bytes}] }`
-/// object with `--json`). Only roots that actually contain a `steamapps`
-/// directory are reported.
+/// object with `--json`).
 pub(crate) async fn cmd_libraries(json: bool) -> Result<()> {
-    let libraries: Vec<(String, Option<u64>)> = aurelia::library::all_library_roots()
+    let libraries: Vec<(String, Option<u64>)> = aurelia::library::install_library_roots()
         .await
         .into_iter()
-        .filter(|root| root.join("steamapps").is_dir())
         .map(|root| {
             let free = available_space_for(&root);
             (root.to_string_lossy().to_string(), free)
