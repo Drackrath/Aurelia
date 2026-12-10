@@ -229,10 +229,26 @@ pub(crate) async fn cmd_list(
     collection: Option<String>,
     online: bool,
     check_updates: bool,
+    license: bool,
     json: bool,
 ) -> Result<()> {
     let mut client = restored_client().await?;
-    let mut games = load_library(&mut client).await;
+    let (mut games, licence_types) = if license {
+        load_licensed_library(&mut client).await?
+    } else {
+        (
+            load_library(&mut client).await,
+            std::collections::HashMap::new(),
+        )
+    };
+    // Licence types beat store types.
+    let app_type = |g: &aurelia::core::models::LibraryGame,
+                    art: Option<&aurelia::core::config::CachedArt>| {
+        licence_types
+            .get(&g.app_id)
+            .cloned()
+            .or_else(|| library_app_type(g, art))
+    };
 
     // Load the local collections store (best-effort; ignore if none). Only static
     // collections contribute here — dynamic (filter-based) collections have no
@@ -362,7 +378,7 @@ pub(crate) async fn cmd_list(
                     obj.insert("assets".into(), library_art(g.app_id, art.get(&g.app_id)));
                     obj.insert(
                         "type".into(),
-                        serde_json::json!(library_app_type(g, art.get(&g.app_id))),
+                        serde_json::json!(app_type(g, art.get(&g.app_id))),
                     );
                     obj.insert(
                         "store_url".into(),
@@ -420,7 +436,7 @@ pub(crate) async fn cmd_list(
         if g.from_windows_steam {
             branch.push_str(" [wine]");
         }
-        let kind = library_app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
+        let kind = app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
         let cols = game_collections(g.app_id);
         let cols = if cols.is_empty() {
             "-".to_string()

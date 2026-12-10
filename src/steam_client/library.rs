@@ -82,6 +82,12 @@ impl SteamClient {
         Ok(owned)
     }
 
+    /// Every app the licence list grants.
+    pub async fn fetch_licensed_apps(&self) -> Result<Vec<super::licence_list::LicensedApp>> {
+        let connection = self.require_connection()?;
+        super::licence_list::licensed_apps(connection).await
+    }
+
     /// Fetch games available to this account through Steam Family Sharing that the
     /// account does **not** itself own. Returns an empty list if the account is not
     /// part of a family group. These may or may not be installed locally.

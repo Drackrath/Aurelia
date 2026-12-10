@@ -339,7 +339,19 @@ async fn run(mut cli: Cli) -> Result<()> {
             collection,
             online,
             check_updates,
-        } => cmd_list(installed, search, collection, online, check_updates, json).await,
+            license,
+        } => {
+            cmd_list(
+                installed,
+                search,
+                collection,
+                online,
+                check_updates,
+                license,
+                json,
+            )
+            .await
+        }
         Command::Account => cmd_account(json).await,
         Command::Collections { command } => match command {
             CollectionsCommand::List => cmd_collections_list(json).await,

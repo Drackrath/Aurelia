@@ -1553,6 +1553,7 @@ Options:
   -c, --collection <COLLECTION>  Only show games in the named collection (by name or id). Static collections only — dynamic (filter-based) ones can't be resolved offline
   -o, --online                   Show an ONLINE column indicating whether each game appears to require an online connection (inferred from Steam store categories). This fetches PICS appinfo per game, so it is slower than a plain listing
   -u, --check-updates            Compute `update_available` for installed games by comparing local and remote depot manifests (applies to owned *and* Family-Shared games). Requires a connection and a manifest fetch per game, so it is slower than a plain listing; off by default
+      --license                  List every app on the account's licences instead of `GetOwnedGames`: never-played free games, DLC, tools and demos included. Names and types come from one batched PICS request. Needs an online session [alias: --licence]
   -j, --json                     Emit output (and errors) as JSON. Works with every command
   -v, --verbose...               Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help                     Print help

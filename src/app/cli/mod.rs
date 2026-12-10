@@ -83,6 +83,12 @@ pub(crate) enum Command {
         /// than a plain listing; off by default.
         #[arg(short = 'u', long)]
         check_updates: bool,
+        /// List every app on the account's licences instead of
+        /// `GetOwnedGames`: never-played free games, DLC, tools and demos
+        /// included. Names and types come from one batched PICS request.
+        /// Needs an online session.
+        #[arg(long, visible_alias = "licence")]
+        license: bool,
     },
     /// Show detailed information about a game.
     Info {
