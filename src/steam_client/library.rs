@@ -8,13 +8,15 @@ use crate::core::acf;
 /// Apps per artwork request.
 const STORE_ART_BATCH: usize = 250;
 
-pub(crate) fn owned_games_request(steamid: u64) -> CPlayer_GetOwnedGames_Request {
+pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwnedGames_Request {
     CPlayer_GetOwnedGames_Request {
         steamid: Some(steamid),
-        include_appinfo: Some(true),
+        include_appinfo: Some(appinfo),
         include_played_free_games: Some(true),
         // Claimed but never played free games.
         include_free_sub: Some(true),
+        // Steam defaults this to true.
+        skip_unvetted_apps: Some(false),
         ..Default::default()
     }
 }
@@ -23,7 +25,8 @@ impl SteamClient {
     pub async fn fetch_owned_games(&mut self) -> Result<Vec<OwnedGame>> {
         let connection = self.require_connection()?;
 
-        let request = owned_games_request(u64::from(connection.steam_id()));
+        let steam_id = u64::from(connection.steam_id());
+        let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
         let response: CPlayer_GetOwnedGames_Response = connection
@@ -35,7 +38,7 @@ impl SteamClient {
             response.games.len()
         );
 
-        let owned: Vec<OwnedGame> = response
+        let mut owned: Vec<OwnedGame> = response
             .games
             .iter()
             .map(|game| OwnedGame {
@@ -50,6 +53,30 @@ impl SteamClient {
                 update_available: false,
             })
             .collect();
+
+        // Appinfo pass drops some apps.
+        tracing::debug!("Calling Player.GetOwnedGames without appinfo ...");
+        match connection
+            .service_method::<CPlayer_GetOwnedGames_Request>(owned_games_request(steam_id, false))
+            .await
+        {
+            Ok(bare) => {
+                let mut known: HashSet<u32> = owned.iter().map(|g| g.app_id).collect();
+                for game in bare.games {
+                    let app_id = game.appid() as u32;
+                    if known.insert(app_id) {
+                        owned.push(OwnedGame {
+                            app_id,
+                            name: format!("App {app_id}"),
+                            playtime_forever_minutes: game.playtime_forever() as u32,
+                            local_manifest_ids: HashMap::new(),
+                            update_available: false,
+                        });
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("appinfo-less GetOwnedGames failed: {e:#}"),
+        }
 
         save_library_cache(&owned, self.steam_id()).await.ok();
         Ok(owned)
