@@ -89,6 +89,11 @@ pub(crate) enum Command {
         /// Needs an online session.
         #[arg(long, visible_alias = "licence")]
         license: bool,
+        /// Filter by the Type column: `;`-separated, case-insensitive. Plain
+        /// names keep only those types, `-Name` drops them, e.g.
+        /// `"-DLC;-Delisted"` or `"Removed;Delisted"`.
+        #[arg(long, value_name = "TYPES", allow_hyphen_values = true)]
+        filter: Option<String>,
     },
     /// Show detailed information about a game.
     Info {

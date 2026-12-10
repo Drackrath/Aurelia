@@ -340,14 +340,18 @@ async fn run(mut cli: Cli) -> Result<()> {
             online,
             check_updates,
             license,
+            filter,
         } => {
             cmd_list(
-                installed,
-                search,
-                collection,
-                online,
-                check_updates,
-                license,
+                ListArgs {
+                    installed,
+                    search,
+                    collection,
+                    online,
+                    check_updates,
+                    license,
+                    filter,
+                },
                 json,
             )
             .await
