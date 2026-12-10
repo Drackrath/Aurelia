@@ -223,16 +223,80 @@ async fn resolve_library_art(
     cache
 }
 
-pub(crate) async fn cmd_list(
-    installed: bool,
-    search: Option<String>,
-    collection: Option<String>,
-    online: bool,
-    check_updates: bool,
-    json: bool,
-) -> Result<()> {
+/// `aurelia list` options.
+pub(crate) struct ListArgs {
+    pub installed: bool,
+    pub search: Option<String>,
+    pub collection: Option<String>,
+    pub online: bool,
+    pub check_updates: bool,
+    pub license: bool,
+    pub filter: Option<String>,
+}
+
+/// Parsed `--filter` type rules.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypeFilter {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+impl TypeFilter {
+    /// Parse `"A;-B"`; `None` if empty.
+    pub(crate) fn parse(spec: &str) -> Option<Self> {
+        let mut filter = Self::default();
+        for token in spec.split(';').map(str::trim).filter(|t| !t.is_empty()) {
+            match token.strip_prefix('-') {
+                Some(name) if !name.trim().is_empty() => {
+                    filter.exclude.push(name.trim().to_ascii_lowercase());
+                }
+                Some(_) => {}
+                None => filter.include.push(token.to_ascii_lowercase()),
+            }
+        }
+        (filter.include.len() + filter.exclude.len() > 0).then_some(filter)
+    }
+
+    /// Whether a row with these labels stays.
+    pub(crate) fn keeps(&self, labels: &[&str]) -> bool {
+        let hit = |names: &[String]| {
+            labels
+                .iter()
+                .any(|l| names.iter().any(|n| n.eq_ignore_ascii_case(l)))
+        };
+        (self.include.is_empty() || hit(&self.include)) && !hit(&self.exclude)
+    }
+}
+
+pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
+    let ListArgs {
+        installed,
+        search,
+        collection,
+        online,
+        check_updates,
+        license,
+        filter,
+    } = args;
+    let type_filter = filter.as_deref().and_then(TypeFilter::parse);
+    let show_pics_type = license;
     let mut client = restored_client().await?;
-    let mut games = load_library(&mut client).await;
+    let (mut games, licence_types) = if license {
+        load_licensed_library(&mut client).await?
+    } else {
+        (
+            load_library(&mut client).await,
+            std::collections::HashMap::new(),
+        )
+    };
+    // Availability label, licence, then store.
+    let app_type = |g: &aurelia::core::models::LibraryGame,
+                    art: Option<&aurelia::core::config::CachedArt>| {
+        art.and_then(|c| c.availability_label())
+            .map(ToString::to_string)
+            .or_else(|| licence_types.get(&g.app_id).cloned())
+            .or_else(|| library_app_type(g, art))
+    };
 
     // Load the local collections store (best-effort; ignore if none). Only static
     // collections contribute here — dynamic (filter-based) collections have no
@@ -353,6 +417,21 @@ pub(crate) async fn cmd_list(
 
     // Art cache also carries app types.
     let art = resolve_library_art(&client, &games).await;
+    // Filter sees every label, not just shown.
+    if let Some(f) = &type_filter {
+        games.retain(|g| {
+            let cached = art.get(&g.app_id);
+            let labels = [
+                cached
+                    .and_then(|c| c.availability_label())
+                    .map(str::to_string),
+                licence_types.get(&g.app_id).cloned(),
+                library_app_type(g, cached),
+            ];
+            let labels: Vec<&str> = labels.iter().flatten().map(String::as_str).collect();
+            f.keeps(&labels)
+        });
+    }
     if json {
         let enriched: Vec<serde_json::Value> = games
             .iter()
@@ -362,8 +441,14 @@ pub(crate) async fn cmd_list(
                     obj.insert("assets".into(), library_art(g.app_id, art.get(&g.app_id)));
                     obj.insert(
                         "type".into(),
-                        serde_json::json!(library_app_type(g, art.get(&g.app_id))),
+                        serde_json::json!(app_type(g, art.get(&g.app_id))),
                     );
+                    if license {
+                        obj.insert(
+                            "pics_type".into(),
+                            serde_json::json!(licence_types.get(&g.app_id)),
+                        );
+                    }
                     obj.insert(
                         "store_url".into(),
                         serde_json::json!(steam_urls::store_url(g.app_id)),
@@ -390,6 +475,9 @@ pub(crate) async fn cmd_list(
         .left("Status")
         .left("License")
         .left("Type");
+    if show_pics_type {
+        table = table.left("PICSType");
+    }
     if online {
         table = table.left("Online");
     }
@@ -420,7 +508,7 @@ pub(crate) async fn cmd_list(
         if g.from_windows_steam {
             branch.push_str(" [wine]");
         }
-        let kind = library_app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
+        let kind = app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
         let cols = game_collections(g.app_id);
         let cols = if cols.is_empty() {
             "-".to_string()
@@ -433,6 +521,14 @@ pub(crate) async fn cmd_list(
             license.to_string(),
             kind,
         ];
+        if show_pics_type {
+            row.push(
+                licence_types
+                    .get(&g.app_id)
+                    .cloned()
+                    .unwrap_or_else(|| "-".to_string()),
+            );
+        }
         if online {
             let online_col = match g.online_required {
                 Some(true) => "yes",

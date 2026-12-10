@@ -182,3 +182,38 @@ fn real_multi_app_package_lists_the_base_game() {
     let apps = apps_in_package(include_bytes!("fixtures/package-660700.bin"));
     assert!(apps.contains(&1245620), "got {apps:?}");
 }
+
+#[test]
+fn app_common_reads_name_and_type() {
+    let text = br#""appinfo"
+{
+	"appid"		"3162120"
+	"common"
+	{
+		"name"		"Zenith Realms"
+		"type"		"Game"
+	}
+}
+"#;
+    assert_eq!(
+        app_common(text),
+        (Some("Zenith Realms".to_string()), Some("Game".to_string()))
+    );
+}
+
+#[test]
+fn app_common_without_common_is_empty() {
+    assert_eq!(app_common(b"\"appinfo\"\n{\n}\n"), (None, None));
+    assert_eq!(app_common(b""), (None, None));
+}
+
+#[test]
+fn licensed_ids_prefer_own_over_borrowed() {
+    let mut apps = OwnedApps::default();
+    apps.own.extend([10, 30]);
+    apps.borrowed.insert(5, [10, 20].into_iter().collect());
+    assert_eq!(
+        licensed_app_ids(&apps),
+        vec![(10, None), (20, Some(76_561_197_960_265_733)), (30, None)]
+    );
+}

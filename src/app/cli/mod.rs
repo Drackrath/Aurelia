@@ -83,6 +83,17 @@ pub(crate) enum Command {
         /// than a plain listing; off by default.
         #[arg(short = 'u', long)]
         check_updates: bool,
+        /// List every app on the account's licences instead of
+        /// `GetOwnedGames`: never-played free games, DLC, tools and demos
+        /// included. Names and types come from one batched PICS request.
+        /// Needs an online session.
+        #[arg(long, visible_alias = "licence")]
+        license: bool,
+        /// Filter by the Type column: `;`-separated, case-insensitive. Plain
+        /// names keep only those types, `-Name` drops them, e.g.
+        /// `"-DLC;-Delisted"` or `"Removed;Delisted"`.
+        #[arg(long, value_name = "TYPES", allow_hyphen_values = true)]
+        filter: Option<String>,
     },
     /// Show detailed information about a game.
     Info {
