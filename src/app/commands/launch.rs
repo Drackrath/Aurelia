@@ -294,7 +294,7 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
         default_mode,
     );
     if !aurelia::core::runner::PROTON_SUPPORTED {
-        targets.retain(|t| t.id != "linux");
+        targets.retain(|t| t.platform != "linux");
     }
     if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
         targets.retain(|t| t.id != "windows-wine");
