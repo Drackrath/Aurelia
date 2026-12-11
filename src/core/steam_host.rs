@@ -40,8 +40,15 @@ pub fn host_steam_client_path() -> Option<PathBuf> {
     #[cfg(not(target_os = "windows"))]
     {
         let path_env = std::env::var_os("PATH");
-        let flatpak_dirs = steam_flatpak_app_dirs();
-        if !steam_client_installed(&root, path_env.as_deref(), &flatpak_dirs) {
+        let mut app_dirs = steam_flatpak_app_dirs();
+        // `play --steam` opens Steam.app on macOS.
+        if cfg!(target_os = "macos") {
+            app_dirs.push(PathBuf::from("/Applications/Steam.app"));
+            if let Ok(home) = crate::core::config::home_dir() {
+                app_dirs.push(home.join("Applications/Steam.app"));
+            }
+        }
+        if !steam_client_installed(&root, path_env.as_deref(), &app_dirs) {
             tracing::debug!(
                 "no Steam client found for {}; ignoring host Steam",
                 root.display()
@@ -91,13 +98,13 @@ fn is_executable_file(path: &Path) -> bool {
 pub fn steam_client_installed(
     root: &Path,
     path_env: Option<&std::ffi::OsStr>,
-    flatpak_dirs: &[PathBuf],
+    app_dirs: &[PathBuf],
 ) -> bool {
     ["ubuntu12_32/steam", "steam.sh", "steam.exe"]
         .iter()
         .any(|rel| root.join(rel).is_file())
         || find_on_path("steam", path_env).is_some()
-        || flatpak_dirs.iter().any(|d| d.is_dir())
+        || app_dirs.iter().any(|d| d.is_dir())
 }
 
 /// Whether the host's Steam client is currently running. Checks `~/.steam/steam.pid`

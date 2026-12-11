@@ -67,7 +67,7 @@ fn launch_targets_json_shape() {
         LaunchTargetChoice {
             id: "windows-host",
             platform: "windows",
-            steam_mode: Some("host"),
+            steam_mode: "host",
             flags: vec!["--windows".into(), "--steam".into()],
             available: false,
             missing: Some("host-steam"),
@@ -76,7 +76,7 @@ fn launch_targets_json_shape() {
         LaunchTargetChoice {
             id: "linux",
             platform: "linux",
-            steam_mode: None,
+            steam_mode: "none",
             flags: vec![],
             available: true,
             missing: None,
@@ -95,7 +95,7 @@ fn launch_targets_json_shape() {
                     "missing": "host-steam", "default": false
                 },
                 {
-                    "id": "linux", "platform": "linux", "steam_mode": null,
+                    "id": "linux", "platform": "linux", "steam_mode": "none",
                     "flags": [], "available": true, "missing": null, "default": true
                 }
             ]

@@ -230,7 +230,7 @@ pub struct LaunchTargetChoice {
     /// `linux`, `macos` or `windows`.
     pub platform: &'static str,
     /// `wine`, `host` or `none`.
-    pub steam_mode: Option<&'static str>,
+    pub steam_mode: &'static str,
     /// `aurelia play` flags selecting it.
     pub flags: Vec<String>,
     /// Launchable right now.
@@ -254,54 +254,72 @@ pub fn launch_targets(
     default_mode: crate::launch::runners::wine_tkg::steam_mode::SteamMode,
 ) -> Vec<LaunchTargetChoice> {
     use crate::launch::runners::wine_tkg::steam_mode::SteamMode;
-    let flags = |extra: &[&str]| extra.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let offers = |target: LaunchTarget| launch_options.iter().any(|o| o.target == target);
+    // id, Steam mode, mode flags, missing Steam install, picked by plain `play`.
+    type Row = (
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+        Option<&'static str>,
+        bool,
+    );
+    let host_missing = (!host_installed).then_some("host-steam");
+    // `--steam-mode` is documented for Windows builds, so native builds start host Steam
+    // with `--steam`. Their plain row comes first, so the fallback default below launches
+    // without Steam.
+    let builds: [(LaunchTarget, &[&str], &[Row]); 3] = [
+        (
+            LaunchTarget::NativeLinux,
+            &["--platform", "linux"],
+            &[
+                ("linux", "none", &[], None, !steam_flag),
+                ("linux-host", "host", &["--steam"], host_missing, steam_flag),
+            ],
+        ),
+        // There is no `--platform macos`, so plain `play` selects the Mac build.
+        (
+            LaunchTarget::NativeMacos,
+            &[],
+            &[
+                ("macos", "none", &[], None, !steam_flag),
+                ("macos-host", "host", &["--steam"], host_missing, steam_flag),
+            ],
+        ),
+        (
+            LaunchTarget::WindowsProton,
+            &["--platform", "windows"],
+            &[
+                (
+                    "windows-wine",
+                    "wine",
+                    &["--steam-mode", "wine"],
+                    (!runtime_installed).then_some("steam-wine"),
+                    default_mode == SteamMode::InWineSteam,
+                ),
+                (
+                    "windows-host",
+                    "host",
+                    &["--steam-mode", "host"],
+                    host_missing,
+                    default_mode == SteamMode::HostBridge,
+                ),
+                (
+                    "windows-standalone",
+                    "none",
+                    &["--steam-mode", "none"],
+                    None,
+                    default_mode == SteamMode::Standalone,
+                ),
+            ],
+        ),
+    ];
+
     let mut targets = Vec::new();
-
-    let native = |target: LaunchTarget, platform_flags: &[&str]| {
+    for (target, platform_flags, rows) in builds {
+        if !launch_options.iter().any(|o| o.target == target) {
+            continue;
+        }
         let installed = target_installed(launch_options, app, target);
-        let mut f = flags(platform_flags);
-        if steam_flag {
-            f.push("--steam".to_string());
-        }
-        let platform = target.platform().as_str();
-        LaunchTargetChoice {
-            id: platform,
-            platform,
-            steam_mode: None,
-            flags: f,
-            available: installed,
-            missing: (!installed).then_some("build"),
-            default: installed && default_entry == Some(target),
-        }
-    };
-    if offers(LaunchTarget::NativeLinux) {
-        targets.push(native(LaunchTarget::NativeLinux, &["--platform", "linux"]));
-    }
-    // There is no `--platform macos`, so plain `play` selects the Mac build.
-    if offers(LaunchTarget::NativeMacos) {
-        targets.push(native(LaunchTarget::NativeMacos, &[]));
-    }
-
-    if offers(LaunchTarget::WindowsProton) {
-        let installed = target_installed(launch_options, app, LaunchTarget::WindowsProton);
-        let default_windows = installed && default_entry == Some(LaunchTarget::WindowsProton);
-        let modes = [
-            (
-                "windows-wine",
-                "wine",
-                SteamMode::InWineSteam,
-                (!runtime_installed).then_some("steam-wine"),
-            ),
-            (
-                "windows-host",
-                "host",
-                SteamMode::HostBridge,
-                (!host_installed).then_some("host-steam"),
-            ),
-            ("windows-standalone", "none", SteamMode::Standalone, None),
-        ];
-        for (id, mode, steam_mode, steam_missing) in modes {
+        for &(id, steam_mode, mode_flags, steam_missing, picked) in rows {
             // Missing build outranks missing Steam.
             let missing = if installed {
                 steam_missing
@@ -310,12 +328,16 @@ pub fn launch_targets(
             };
             targets.push(LaunchTargetChoice {
                 id,
-                platform: "windows",
-                steam_mode: Some(mode),
-                flags: flags(&["--platform", "windows", "--steam-mode", mode]),
+                platform: target.platform().as_str(),
+                steam_mode,
+                flags: platform_flags
+                    .iter()
+                    .chain(mode_flags)
+                    .map(|s| s.to_string())
+                    .collect(),
                 available: missing.is_none(),
                 missing,
-                default: default_windows && missing.is_none() && default_mode == steam_mode,
+                default: picked && missing.is_none() && default_entry == Some(target),
             });
         }
     }
