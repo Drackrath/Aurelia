@@ -8,6 +8,39 @@ use crate::core::error::{ErrorKind, classify};
 use crate::core::fsutil::same_volume;
 use crate::library::depot_browser::{EntryKind, entry_kind, sha1_file};
 
+/// Steam took over Aurelia's download.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SteamTakeover {
+    /// Steam's download queued or running.
+    Downloading,
+    /// Steam installed the staged build.
+    Installed,
+    /// Steam installed another build.
+    InstalledOther,
+}
+
+/// Steam queued or runs its download.
+pub(crate) fn steam_downloading(manifest_path: &Path) -> bool {
+    std::fs::read_to_string(manifest_path)
+        .is_ok_and(|raw| acf::parse_app_manifest(&raw).steam_downloading())
+}
+
+/// Refuse while Steam downloads `game`.
+pub(crate) fn refuse_while_steam_downloads(manifest_path: &Path, game: &str) -> Result<()> {
+    if steam_downloading(manifest_path) {
+        return Err(steam_downloading_error(game, "nothing was started"));
+    }
+    Ok(())
+}
+
+/// Steam downloads `game`; `outcome` follows.
+pub(crate) fn steam_downloading_error(game: &str, outcome: &str) -> anyhow::Error {
+    anyhow!(crate::core::error::TypedError::new(
+        ErrorKind::SteamDownloading,
+        format!("Steam is downloading {game} itself, so {outcome}"),
+    ))
+}
+
 /// A new build staged beside the live install.
 pub(crate) struct Stage {
     /// The new build's changed files, folders and symlinks, laid out like the install.
@@ -131,6 +164,8 @@ impl Stage {
             let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&stamp, wanted));
         }
         let old = OldContent::index(&root, &files.old, &files.new);
+        let steam_download = steam_download_dir(&manifest_path);
+        let mut from_steam = 0u64;
         let (mut changed, mut links, mut dirs) = (HashSet::new(), Vec::new(), Vec::new());
         // Plan first, write later.
         let mut seeds = Vec::new();
@@ -173,6 +208,16 @@ impl Stage {
                 .ok()
                 .filter(|m| m.is_file())
                 .map(|m| m.len());
+            // Steam's own download may have it.
+            if held != Some(f.raw.size)
+                && let Some(steam) = steam_download
+                    .as_deref()
+                    .and_then(|d| super::language::confined_path(d, &f.raw.path))
+                && take_from_steam(&steam, &staged, f.raw.size, content)
+            {
+                from_steam += f.raw.size;
+                continue;
+            }
             needed += f.raw.size.saturating_sub(held.unwrap_or(0));
             if held.is_none() {
                 seeds.push((f, live, staged));
@@ -195,7 +240,8 @@ impl Stage {
             }
         }
         tracing::info!(
-            "Staging {} changed file(s), {found} byte(s) of them found in the install",
+            "Staging {} changed file(s), {found} byte(s) of them found in the install, \
+             {from_steam} in Steam's own download",
             changed.len()
         );
 
@@ -235,6 +281,28 @@ impl Stage {
             && self.dirs.iter().chain(&self.links).all(present)
             && recorded == self.target
             && buildid.and_then(|b| b.parse().ok()) == Some(acf::parse_app_manifest(&raw).build_id)
+    }
+
+    /// Steam's takeover since staging; pauses aren't.
+    pub(crate) fn steam_takeover(&self) -> Option<SteamTakeover> {
+        if steam_downloading(&self.manifest_path) {
+            return Some(SteamTakeover::Downloading);
+        }
+        let now = ManifestSnapshot::read(&self.manifest_path);
+        // Fully installed, nothing else.
+        if now == self.base || now.downloading || now.flags != Some(4) {
+            return None;
+        }
+        let same = !self.target.is_empty()
+            && self
+                .target
+                .iter()
+                .all(|&(depot, manifest)| now.depots.get(&u64::from(depot)) == Some(&manifest));
+        Some(if same {
+            SteamTakeover::Installed
+        } else {
+            SteamTakeover::InstalledOther
+        })
     }
 
     /// Close Steam and move the build in once every staged depot is `downloaded`.
@@ -369,6 +437,74 @@ impl Stage {
     pub(super) fn discard(self) {
         remove_at(&self.dir);
     }
+}
+
+/// Drop stages Steam installed; keep partials.
+pub fn drop_stage_if_steam_installed(manifest_path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(manifest_path) else {
+        return false;
+    };
+    let manifest = acf::parse_app_manifest(&raw);
+    let (Some(appid), Some(installdir), Some(steamapps)) = (
+        manifest.app_id,
+        manifest.install_dir.as_deref(),
+        manifest_path.parent(),
+    ) else {
+        return false;
+    };
+    if !manifest.fully_installed() || manifest.steam_downloading() {
+        return false;
+    }
+    let root = steamapps.join("common").join(installdir);
+    let dir = location(manifest_path, appid, &root);
+    let Ok(stamp) = std::fs::read_to_string(dir.with_extension("target")) else {
+        return false;
+    };
+    let target = stamped_target(&stamp);
+    let installed = acf::installed_depots(&raw);
+    let same = !target.is_empty()
+        && target
+            .iter()
+            .all(|&(depot, manifest)| installed.get(&depot) == Some(&manifest));
+    if same {
+        tracing::info!("Steam installed the build staged for {appid}; dropping the stage");
+        remove_at(&dir);
+    }
+    same
+}
+
+/// A stage stamp's `(depot, manifest)` pairs.
+pub(super) fn stamped_target(stamp: &str) -> Vec<(u64, u64)> {
+    let numbers: Vec<u64> = stamp
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    if !numbers.len().is_multiple_of(2) {
+        return Vec::new();
+    }
+    numbers.chunks(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// Steam's download folder for the game.
+fn steam_download_dir(manifest_path: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let appid = acf::parse_app_manifest(&raw).app_id?;
+    let dir = manifest_path
+        .with_file_name("downloading")
+        .join(appid.to_string());
+    dir.is_dir().then_some(dir)
+}
+
+/// Copy Steam's finished file into stage.
+fn take_from_steam(from: &Path, to: &Path, size: u64, sha: &[u8]) -> bool {
+    // Steam preallocates: size alone proves nothing.
+    let complete = std::fs::metadata(from).is_ok_and(|m| m.is_file() && m.len() == size)
+        && sha1_file(from).is_ok_and(|got| got == hex::encode(sha));
+    complete
+        && to
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+        && std::fs::copy(from, to).is_ok()
 }
 
 /// Remove the stage `appid` left beside its install in `steamapps`, if any.

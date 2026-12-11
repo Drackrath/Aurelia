@@ -137,6 +137,7 @@ mod language;
 mod platform_switch;
 
 mod stage;
+pub use stage::drop_stage_if_steam_installed;
 
 mod launch;
 

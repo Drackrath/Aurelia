@@ -322,6 +322,8 @@ impl SteamClient {
             (dir, mp, installdir)
         };
 
+        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
+
         // Same language source order as Steam.
         let manifest_language = std::fs::read_to_string(&manifest_path)
             .ok()
@@ -732,7 +734,7 @@ impl SteamClient {
             // 2-3. Shared content-server + depot loop.
             let outcome = match fetch_content_hosts(&client_clone, &connection, &tx, appid).await {
                 Some(hosts) => {
-                    run_depot_loop(
+                    let (downloaded, steam) = run_depot_loop_watched(
                         &DepotLoopCtx {
                             client: &client_clone,
                             connection: &connection,
@@ -752,9 +754,20 @@ impl SteamClient {
                                 .map(|s| Arc::clone(&s.in_place))
                                 .unwrap_or_default(),
                             only_files: target.stage().map(|stage| Arc::clone(&stage.changed)),
+                            quiet_abort: Arc::default(),
                         },
+                        || super::stage::steam_downloading(&manifest_path).then_some(()),
                     )
-                    .await
+                    .await;
+                    // Downloaded files stay for resume.
+                    if steam.is_some() {
+                        let err = super::stage::steam_downloading_error(
+                            &game_name,
+                            "Aurelia stopped its own download and keeps what it has",
+                        );
+                        emit_failed_err(&tx, "install", &err).await;
+                    }
+                    downloaded
                 }
                 None => None,
             };

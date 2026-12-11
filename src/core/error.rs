@@ -39,6 +39,8 @@ pub enum ErrorKind {
     SteamRunning,
     /// Destination library already has the game.
     AlreadyInstalled,
+    /// Steam is downloading the game itself.
+    SteamDownloading,
     Unknown,
 }
 
@@ -64,6 +66,7 @@ impl ErrorKind {
         Self::BuildNotInstalled,
         Self::SteamRunning,
         Self::AlreadyInstalled,
+        Self::SteamDownloading,
         Self::Unknown,
     ];
 
@@ -92,6 +95,10 @@ impl ErrorKind {
             Self::AlreadyInstalled => Some(
                 "re-run with --unify to keep the destination copy, or --unify=source to replace it",
             ),
+            Self::SteamDownloading => Some(
+                "let Steam finish, or pause its download, then run the command again; \
+                 Aurelia continues from what Steam installed",
+            ),
             _ => None,
         }
     }
@@ -112,6 +119,7 @@ impl ErrorKind {
             Self::BuildNotInstalled => 88,
             Self::SteamRunning => 89,
             Self::AlreadyInstalled => 90,
+            Self::SteamDownloading => 91,
             _ => 1,
         }
     }
