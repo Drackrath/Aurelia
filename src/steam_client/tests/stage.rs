@@ -1,8 +1,9 @@
 use super::super::*;
 use super::platform_switch::file;
+use crate::core::error::{ErrorKind, classify};
 use crate::library::depot_browser::FLAG_DIRECTORY;
 use platform_switch::SwitchFiles;
-use stage::{ManifestSnapshot, Stage, location, skip_unreadable};
+use stage::{ManifestSnapshot, Stage, SteamTakeover, location, skip_unreadable};
 use steam_files::tests::hold::lease;
 
 /// An install of `same.bin`, `changed.bin` and `gone.bin`, and an update that
@@ -266,4 +267,149 @@ fn unreadable_selections_skip_only_where_the_download_would() {
     let unreadable = HashMap::from([(12, anyhow!("timed out"))]);
     let mut selections = vec![selection(11, true, false), selection(12, false, false)];
     assert!(skip_unreadable(&mut selections, &unreadable, 10).is_err());
+}
+
+/// Depot 11 staged 100 to 200.
+fn staged_for_200(steamapps: &Path, files: &SwitchFiles) -> Stage {
+    let manifest_path = steamapps.join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
+    Stage::build(
+        steamapps.join("aurelia-staging/10"),
+        steamapps.join("common/Game"),
+        manifest_path.clone(),
+        ManifestSnapshot::read(&manifest_path),
+        vec![(11, 200)],
+        files,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn steam_finishing_an_update_is_a_takeover() {
+    let (steamapps, files) = update();
+    let stage = staged_for_200(steamapps.path(), &files);
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    assert_eq!(stage.steam_takeover(), None);
+    std::fs::write(&manifest_path, acf(4, 200)).unwrap();
+    assert_eq!(stage.steam_takeover(), Some(SteamTakeover::Installed));
+    std::fs::write(&manifest_path, acf(4, 300)).unwrap();
+    assert_eq!(stage.steam_takeover(), Some(SteamTakeover::InstalledOther));
+}
+
+#[test]
+fn steam_downloading_is_a_takeover_but_paused_is_not() {
+    let (steamapps, files) = update();
+    let stage = staged_for_200(steamapps.path(), &files);
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    // Update-required alone changes nothing.
+    std::fs::write(&manifest_path, acf(6, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), None);
+    // Queued or running.
+    std::fs::write(&manifest_path, acf(1026, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), Some(SteamTakeover::Downloading));
+    std::fs::write(&manifest_path, acf(4 | 256, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), Some(SteamTakeover::Downloading));
+    // Paused.
+    std::fs::write(&manifest_path, acf(1542, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), None);
+}
+
+#[test]
+fn a_stale_steam_download_folder_blocks_nothing() {
+    let (steamapps, _) = update();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
+    std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap();
+    assert!(stage::refuse_while_steam_downloads(&manifest_path, "Game").is_ok());
+    std::fs::write(&manifest_path, acf(1026, 100)).unwrap();
+    let err = stage::refuse_while_steam_downloads(&manifest_path, "Game").unwrap_err();
+    assert_eq!(classify(&err).kind, ErrorKind::SteamDownloading);
+}
+
+#[test]
+fn stage_takes_files_steam_finished_downloading() {
+    let (steamapps, files) = update();
+    let steam = steamapps.path().join("downloading/10");
+    std::fs::create_dir_all(&steam).unwrap();
+    std::fs::write(steam.join("fresh.bin"), b"ffff").unwrap();
+    // Preallocated, not yet written.
+    std::fs::write(steam.join("changed.bin"), [0u8; 8]).unwrap();
+    let stage = staged_for_200(steamapps.path(), &files);
+    assert_eq!(std::fs::read(stage.dir.join("fresh.bin")).unwrap(), b"ffff");
+    assert_ne!(
+        std::fs::read(stage.dir.join("changed.bin")).unwrap(),
+        [0u8; 8]
+    );
+    // Steam's copy stays.
+    assert_eq!(std::fs::read(steam.join("fresh.bin")).unwrap(), b"ffff");
+}
+
+/// App 10's appmanifest under `flags`.
+fn steam_record(flags: u32, depots: &[(u32, u64)]) -> String {
+    let depots: String = depots
+        .iter()
+        .map(|(d, m)| format!("\t\t\"{d}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{m}\"\n\t\t}}\n"))
+        .collect();
+    format!(
+        "\"AppState\"\n{{\n\t\"appid\"\t\t\"10\"\n\t\"installdir\"\t\t\"Game\"\n\
+         \t\"StateFlags\"\t\t\"{flags}\"\n\t\"InstalledDepots\"\n\t{{\n{depots}\t}}\n}}\n"
+    )
+}
+
+/// Stage stamped for depots 11, 12.
+fn stamped_stage(steamapps: &Path) -> (PathBuf, PathBuf) {
+    std::fs::create_dir_all(steamapps.join("common/Game")).unwrap();
+    let manifest_path = steamapps.join("appmanifest_10.acf");
+    let dir = location(&manifest_path, 10, &steamapps.join("common/Game"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("big.bin"), b"staged").unwrap();
+    std::fs::write(
+        dir.with_extension("target"),
+        format!("{:?}", vec![(11u32, 200u64), (12, 200)]),
+    )
+    .unwrap();
+    (manifest_path, dir)
+}
+
+#[test]
+fn stage_goes_once_steam_installed_its_build() {
+    let steamapps = tempfile::tempdir().unwrap();
+    let (manifest_path, dir) = stamped_stage(steamapps.path());
+    std::fs::write(&manifest_path, steam_record(4, &[(11, 200), (12, 200)])).unwrap();
+    assert!(stage::drop_stage_if_steam_installed(&manifest_path));
+    assert!(!dir.exists());
+    assert!(!dir.with_extension("target").exists());
+}
+
+#[test]
+fn stage_stays_while_steam_only_partly_caught_up() {
+    let steamapps = tempfile::tempdir().unwrap();
+    let (manifest_path, dir) = stamped_stage(steamapps.path());
+    // One depot behind.
+    std::fs::write(&manifest_path, steam_record(4, &[(11, 200), (12, 100)])).unwrap();
+    assert!(!stage::drop_stage_if_steam_installed(&manifest_path));
+    // Still downloading.
+    std::fs::write(&manifest_path, steam_record(1030, &[(11, 200), (12, 200)])).unwrap();
+    assert!(!stage::drop_stage_if_steam_installed(&manifest_path));
+    assert!(dir.join("big.bin").exists());
+}
+
+#[test]
+fn stamps_read_back_as_pairs() {
+    let stamp = format!(
+        "{:?}",
+        vec![
+            (2694491u32, 4287748435545914155u64),
+            (2694492, 4089744711399854023)
+        ]
+    );
+    assert_eq!(
+        stage::stamped_target(&stamp),
+        vec![
+            (2694491, 4287748435545914155),
+            (2694492, 4089744711399854023)
+        ]
+    );
+    assert!(stage::stamped_target("[(1, 2), (3").is_empty());
 }

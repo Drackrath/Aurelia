@@ -1,7 +1,7 @@
 //! `SteamClient` methods: play/launch, update/verify, download driver.
 //!
 //! Shares the parent's imports via `use super::*`.
-use super::stage::Stage;
+use super::stage::{Stage, SteamTakeover, steam_downloading};
 use super::*;
 use crate::core::acf;
 
@@ -817,6 +817,11 @@ impl SteamClient {
             Some(name) => name,
             None => self.resolve_install_game_name(appid).await,
         };
+        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
+        // Steam may have caught up meanwhile.
+        if !verify_mode {
+            super::stage::drop_stage_if_steam_installed(&manifest_path);
+        }
         tokio::task::spawn(async move {
             // `on_manifest` fills the total per-depot.
             if let Ok(mut state) = shared_state_clone.write() {
@@ -958,28 +963,45 @@ impl SteamClient {
                 },
             );
 
+            let ctx = DepotLoopCtx {
+                client: &client_clone,
+                connection: &connection,
+                tx: &tx,
+                shared_state: &shared_state_clone,
+            };
             // Zero grand total: per-depot accumulation.
-            let Some(successful_depots) = run_depot_loop(
-                &DepotLoopCtx {
-                    client: &client_clone,
-                    connection: &connection,
-                    tx: &tx,
-                    shared_state: &shared_state_clone,
-                },
+            let opts = DepotLoopOpts {
+                verify_mode,
+                grand_total_bytes: 0,
+                depot_sizes: HashMap::new(),
+                trusted_files: Arc::default(),
+                only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
+                quiet_abort: Arc::default(),
+            };
+            let dest = stage.as_ref().map_or(&install_root, |stage| &stage.dir);
+            let (downloaded, takeover) = run_depot_loop_watched(
+                &ctx,
                 appid,
                 selections,
-                stage.as_ref().map_or(&install_root, |stage| &stage.dir),
+                dest,
                 &hosts,
-                &DepotLoopOpts {
-                    verify_mode,
-                    grand_total_bytes: 0,
-                    depot_sizes: HashMap::new(),
-                    trusted_files: Arc::default(),
-                    only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
+                &opts,
+                || match &stage {
+                    Some(stage) => stage.steam_takeover(),
+                    None => steam_downloading(&manifest_path).then_some(SteamTakeover::Downloading),
                 },
             )
-            .await
-            else {
+            .await;
+            // Checked again: Steam closes next.
+            let takeover = match &stage {
+                Some(stage) if takeover.is_none() && downloaded.is_some() => stage.steam_takeover(),
+                _ => takeover,
+            };
+            if let Some(takeover) = takeover {
+                steam_took_over(stage, takeover, &game_name, &tx, &shared_state_clone).await;
+                return;
+            }
+            let Some(successful_depots) = downloaded else {
                 if let Ok(mut state) = shared_state_clone.write() {
                     state.finish("Operation failed or paused");
                 }
@@ -1040,5 +1062,47 @@ impl SteamClient {
         });
 
         Ok(rx)
+    }
+}
+
+/// Report Steam's takeover; downloads keep stage.
+async fn steam_took_over(
+    stage: Option<Stage>,
+    takeover: SteamTakeover,
+    game_name: &str,
+    tx: &tokio::sync::mpsc::Sender<DownloadProgress>,
+    shared_state: &Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
+) {
+    tracing::info!("Steam took over {game_name} ({takeover:?})");
+    if let Ok(mut state) = shared_state.write() {
+        state.finish("Stopped for Steam");
+    }
+    if takeover != SteamTakeover::Downloading
+        && let Some(stage) = stage
+    {
+        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+    }
+    match takeover {
+        SteamTakeover::Downloading => {
+            let err = super::stage::steam_downloading_error(
+                game_name,
+                "Aurelia stopped its own download and keeps what it has",
+            );
+            emit_failed_err(tx, "update", &err).await;
+        }
+        SteamTakeover::Installed => {
+            emit_completed(tx, "update completed: Steam installed the same build").await;
+        }
+        SteamTakeover::InstalledOther => {
+            emit_failed(
+                tx,
+                format!(
+                    "Steam updated {game_name} to another build while Aurelia was \
+                     downloading; Aurelia dropped its download and changed nothing. \
+                     Run the update again if it still needs one"
+                ),
+            )
+            .await;
+        }
     }
 }
