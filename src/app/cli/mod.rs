@@ -585,6 +585,9 @@ pub(crate) enum Command {
         /// Override the socket/pipe path (also settable via `AURELIA_DAEMON_SOCKET`).
         #[arg(short = 's', long)]
         socket: Option<String>,
+        /// Exit with PID; overrides idle timeout.
+        #[arg(long, value_name = "PID", value_parser = clap::value_parser!(u32).range(1..))]
+        owner_pid: Option<u32>,
         #[command(subcommand)]
         command: Option<DaemonCommand>,
     },

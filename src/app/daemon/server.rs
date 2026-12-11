@@ -212,13 +212,28 @@ async fn watch_for_idle() {
     }
 }
 
+/// Drain once the owner exits.
+async fn watch_owner(pid: u32) {
+    tracing::info!("daemon: exits with pid {pid}; idle timeout off");
+    let exited = tokio::task::spawn_blocking(move || super::owner::wait_for_exit(pid))
+        .await
+        .unwrap_or(false);
+    if exited {
+        tracing::info!("daemon: owner {pid} exited; shutting down");
+        begin_drain();
+    } else {
+        tracing::warn!("daemon: cannot watch pid {pid}; using idle timeout");
+        watch_for_idle().await;
+    }
+}
+
 /// Run the daemon: bind the local endpoint, then serve forwarded commands against
 /// the shared session until killed. Never returns under normal operation.
 ///
 /// Binding happens **before** the initial session restore so the daemon is reachable
 /// immediately — the (possibly slow, or failing) logon runs in the background and
 /// blocks only the first command that actually needs auth, not startup.
-pub async fn run_server() -> Result<()> {
+pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
     // Don't start a second daemon: if one is already listening, exit cleanly. This
     // also makes the thin-client auto-spawn race-safe (many clients may spawn at
     // once; the losers detect the winner and bow out).
@@ -244,7 +259,7 @@ pub async fn run_server() -> Result<()> {
 
     // Record our version + pid so a differently-versioned thin client can detect the
     // mismatch and restart us instead of forwarding a command our CLI can't parse.
-    super::write_daemon_info();
+    super::write_daemon_info(owner_pid);
 
     // Establish the shared session in the background (one logon if a token exists),
     // then keep it alive: the liveness loop reconnects if the socket later dies.
@@ -266,7 +281,11 @@ pub async fn run_server() -> Result<()> {
     // Self-restart on binary upgrade so the daemon never serves stale code.
     tokio::spawn(watch_for_upgrade(exe_signature()));
     touch_activity();
-    tokio::spawn(watch_for_idle());
+    match owner_pid {
+        // Owner link replaces idle timeout
+        Some(pid) => tokio::spawn(watch_owner(pid)),
+        None => tokio::spawn(watch_for_idle()),
+    };
 
     loop {
         match listener.next().await {
