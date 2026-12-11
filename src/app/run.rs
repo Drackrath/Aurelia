@@ -155,6 +155,7 @@ async fn async_main() {
     // Bare `aurelia daemon`: become the shared-session server. Never forwards.
     if let Command::Daemon {
         socket,
+        owner_pid,
         command: None,
     } = &cli.command
     {
@@ -162,7 +163,7 @@ async fn async_main() {
             // SAFETY: single-threaded at this point (set before any worker spawns).
             unsafe { std::env::set_var("AURELIA_DAEMON_SOCKET", path) };
         }
-        if let Err(e) = daemon::run_server().await {
+        if let Err(e) = daemon::run_server(*owner_pid).await {
             cli_eprintln!("daemon error: {e:#}");
             std::process::exit(1);
         }

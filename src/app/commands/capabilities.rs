@@ -55,6 +55,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "play.umu_external",
     // Steam Linux Runtime containers.
     "play.linux_runtime",
+    // `daemon --owner-pid` exits with owner.
+    "daemon.owner_pid",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

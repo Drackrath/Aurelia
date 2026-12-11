@@ -13,6 +13,7 @@
 //!   each request a cheap clone-backed [`SteamClient`] over the one live connection.
 
 pub mod client;
+mod owner;
 mod proto;
 mod server;
 mod transport;
@@ -90,6 +91,9 @@ struct DaemonInfo {
     /// on markers from older builds, which clients treat as a mismatch.
     #[serde(default)]
     build_id: Option<String>,
+    /// Process the daemon exits with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_pid: Option<u32>,
 }
 
 /// This binary's identity: executable mtime and size.
@@ -102,11 +106,12 @@ pub(crate) fn current_build_id() -> Option<String> {
 
 /// Record this daemon's identity marker. Best-effort — a missing marker just makes
 /// clients conservatively restart the daemon.
-fn write_daemon_info() {
+fn write_daemon_info(owner_pid: Option<u32>) {
     let info = DaemonInfo {
         version: aurelia::core::version::NUMBER.to_string(),
         pid: std::process::id(),
         build_id: current_build_id(),
+        owner_pid,
     };
     let path = transport::version_marker_path();
     match serde_json::to_vec(&info) {
