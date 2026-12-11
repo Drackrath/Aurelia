@@ -9,6 +9,7 @@ pub mod fsutil;
 pub mod locale;
 pub mod models;
 pub mod net;
+pub mod nixos;
 pub mod paths;
 pub mod runner;
 pub mod secret;

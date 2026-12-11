@@ -82,6 +82,7 @@ impl LaunchPipeline {
         pipeline.add_stage(Box::new(
             crate::launch::stages::apply_launch_script::ApplyLaunchScriptStage,
         ));
+        pipeline.add_stage(Box::new(crate::launch::stages::host_fhs::HostFhsStage));
         pipeline.add_stage(Box::new(
             crate::launch::stages::spawn_process::SpawnProcessStage,
         ));
