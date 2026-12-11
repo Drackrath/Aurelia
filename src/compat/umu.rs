@@ -47,6 +47,10 @@ pub fn installed(custom: Option<&Path>) -> Option<InstalledPlugin> {
     if let Some(custom) = custom {
         return external(custom);
     }
+    // Downloaded umu can't run there.
+    if crate::core::nixos::needs_fhs() {
+        return system();
+    }
     plugin::managed_install(&SPEC).or_else(system)
 }
 
@@ -79,34 +83,19 @@ fn system() -> Option<InstalledPlugin> {
 
 /// Search `path` like a shell would.
 fn find_on_path(path: &std::ffi::OsStr) -> Option<InstalledPlugin> {
-    std::env::split_paths(path)
-        // Relative entries depend on cwd.
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(ENTRY_NAME))
-        .find(|bin| is_executable(bin))
-        .map(|entry| InstalledPlugin {
-            version: "system".to_string(),
-            root: entry.parent().map(Path::to_path_buf).unwrap_or_default(),
-            entry,
-        })
-}
-
-/// A regular file with an exec bit.
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
+    crate::core::nixos::which(ENTRY_NAME, path).map(|entry| InstalledPlugin {
+        version: "system".to_string(),
+        root: entry.parent().map(Path::to_path_buf).unwrap_or_default(),
+        entry,
+    })
 }
 
 /// Download the latest umu-launcher release and extract it into the plugin directory,
 /// replacing any previous payload. Returns the resolved `umu-run` path.
 pub async fn install(on_progress: &mut (dyn FnMut(u64, u64) + Send)) -> Result<PathBuf> {
+    if crate::core::nixos::needs_fhs() {
+        anyhow::bail!(crate::core::nixos::USE_NIXPKGS_UMU);
+    }
     plugin::install(&SPEC, on_progress).await
 }
 
@@ -124,6 +113,9 @@ pub async fn ensure_installed(custom: Option<&Path>) -> Result<PathBuf> {
     }
     if let Some(inst) = installed(None) {
         return Ok(inst.entry);
+    }
+    if crate::core::nixos::needs_fhs() {
+        anyhow::bail!(crate::core::nixos::USE_NIXPKGS_UMU);
     }
     plugin::ensure_managed(&SPEC).await
 }
