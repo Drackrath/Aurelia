@@ -1,0 +1,101 @@
+name: AUR
+
+# Bumps the AUR packages to a released version.
+# Called by release.yml; dispatch to retry.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      packages:
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: false
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. 0.5.7"
+        required: true
+      packages:
+        description: "JSON list of AUR packages"
+        default: '["aurelia","aurelia-bin"]'
+      dry_run:
+        description: "Show the diff, don't push"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  aur:
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(inputs.packages) }}
+    env:
+      PKG: ${{ matrix.package }}
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      GIT_NAME: ${{ vars.AUR_GIT_NAME || 'Drackrath' }}
+      GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
+
+      - name: Set up SSH
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          install -dm700 /aur-ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /aur-ssh/key
+          chmod 600 /aur-ssh/key
+          # Pinned AUR host key.
+          echo 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' \
+            > /aur-ssh/known_hosts
+          echo "GIT_SSH_COMMAND=ssh -i /aur-ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=/aur-ssh/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
+
+      - name: Clone AUR repo
+        run: |
+          git clone "ssh://aur@aur.archlinux.org/$PKG.git" pkg
+          git config --global --add safe.directory "$PWD/pkg"
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder: pkg
+
+      - name: Bump PKGBUILD
+        working-directory: pkg
+        run: |
+          VERSION="${VERSION#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          current=$(sed -n 's/^pkgver=//p' PKGBUILD)
+          if [ "$current" = "$VERSION" ]; then
+            echo "$PKG already at $VERSION"
+          else
+            sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          fi
+          su builder -c 'updpkgsums && makepkg --printsrcinfo > .SRCINFO'
+          git diff
+
+      - name: Commit and push
+        if: env.DRY_RUN != 'true'
+        working-directory: pkg
+        run: |
+          if git diff --quiet; then
+            echo "Nothing to push"
+            exit 0
+          fi
+          test -n "$GIT_EMAIL" || { echo "Set the AUR_GIT_EMAIL variable"; exit 1; }
+          git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" \
+            commit -am "Update to $VERSION"
+          git push origin HEAD:master

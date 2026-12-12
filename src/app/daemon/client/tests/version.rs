@@ -6,6 +6,7 @@ fn info(version: &str) -> DaemonInfo {
         version: version.to_string(),
         pid: 1234,
         build_id: current_build_id(),
+        owner_pid: None,
     }
 }
 

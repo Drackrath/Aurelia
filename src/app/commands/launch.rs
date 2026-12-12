@@ -309,7 +309,7 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
         default_mode,
     );
     if !aurelia::core::runner::PROTON_SUPPORTED {
-        targets.retain(|t| t.id != "linux");
+        targets.retain(|t| t.platform != "linux");
     }
     if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
         targets.retain(|t| t.id != "windows-wine");
@@ -1044,29 +1044,90 @@ pub(crate) fn cmd_kill(json: bool) -> Result<()> {
 
 /// `aurelia daemon stop [PID]`: terminate the session daemon(s). With a PID, stop
 /// only that daemon (erroring if it isn't a running aurelia daemon).
-pub(crate) fn cmd_daemon_stop(pid: Option<u32>, json: bool) -> Result<()> {
-    let daemons: Vec<_> = proc_admin::find_aurelia_processes(crate::app::daemon::is_daemon_argv)
-        .into_iter()
-        .filter(|p| p.is_daemon)
-        .collect();
+pub(crate) async fn cmd_daemon_stop(
+    pid: Option<u32>,
+    force: bool,
+    wait: u64,
+    json: bool,
+) -> Result<()> {
+    let running = || -> Vec<u32> {
+        proc_admin::find_aurelia_processes(crate::app::daemon::is_daemon_argv)
+            .into_iter()
+            .filter(|p| p.is_daemon)
+            .map(|p| p.pid)
+            .collect()
+    };
+    let daemons = running();
 
     let targets: Vec<u32> = match pid {
         Some(pid) => {
-            if !daemons.iter().any(|d| d.pid == pid) {
+            if !daemons.contains(&pid) {
                 bail!("PID {pid} is not a running aurelia daemon (see `aurelia daemon list`)");
             }
             vec![pid]
         }
-        None => daemons.iter().map(|d| d.pid).collect(),
+        None => daemons,
     };
-    let killed = proc_admin::kill_pids(&targets);
+
+    // Our own daemon drains; others die.
+    let drained = if force || targets.is_empty() {
+        None
+    } else {
+        crate::app::daemon::client::request_drain()
+            .await
+            .filter(|own| targets.contains(own))
+    };
+    let to_kill: Vec<u32> = targets
+        .iter()
+        .copied()
+        .filter(|&p| Some(p) != drained)
+        .collect();
+    let killed = proc_admin::kill_pids(&to_kill);
+
+    let mut draining = Vec::new();
+    if let Some(own) = drained {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+        while running().contains(&own) {
+            if std::time::Instant::now() >= deadline {
+                draining.push(own);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+    let stopped = killed + usize::from(drained.is_some() && draining.is_empty());
 
     if json {
-        print_json(&serde_json::json!({ "killed": killed, "pids": targets }));
+        print_json(&serde_json::json!({
+            "killed": stopped,
+            "pids": targets,
+            "draining": draining,
+        }));
     } else if targets.is_empty() {
         cli_println!("No aurelia daemon is running.");
     } else {
-        cli_println!("Stopped {killed} aurelia daemon(s).");
+        cli_println!("Stopped {stopped} aurelia daemon(s).");
+        for pid in &draining {
+            cli_println!("Daemon {pid} exits once its downloads pause and moves finish.");
+        }
+    }
+    Ok(())
+}
+
+/// `aurelia daemon drain`: daemon-side safe shutdown.
+pub(crate) fn cmd_daemon_drain(json: bool) -> Result<()> {
+    if !crate::app::daemon::in_daemon() {
+        bail!("no aurelia daemon is running for this config dir");
+    }
+    let status = crate::app::daemon::begin_drain();
+    if json {
+        print_json(&serde_json::json!({ "draining": status }));
+    } else {
+        cli_println!(
+            "Daemon stopping after {} install(s) and {} move(s).",
+            status.installs,
+            status.critical
+        );
     }
     Ok(())
 }

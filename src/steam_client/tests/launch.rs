@@ -310,6 +310,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
         ids(&targets),
         [
             "linux",
+            "linux-host",
             "windows-wine",
             "windows-host",
             "windows-standalone"
@@ -318,9 +319,21 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     assert!(targets.iter().all(|t| t.available));
     assert_eq!(default_id(&targets), Some("linux"));
     assert_eq!(
-        targets[2].flags,
+        targets[3].flags,
         ["--platform", "windows", "--steam-mode", "host"]
     );
+
+    // `--steam` picks host Steam for the native build.
+    let targets = launch_targets(
+        &options,
+        &app,
+        true,
+        true,
+        true,
+        Some(LaunchTarget::NativeLinux),
+        SteamMode::Standalone,
+    );
+    assert_eq!(default_id(&targets), Some("linux-host"));
 
     // Missing Steam installs are flagged.
     let targets = launch_targets(
@@ -334,10 +347,17 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [None, Some("steam-wine"), Some("host-steam"), None]
+        [
+            None,
+            Some("host-steam"),
+            Some("steam-wine"),
+            Some("host-steam"),
+            None
+        ]
     );
     assert_eq!(default_id(&targets), Some("windows-standalone"));
-    assert_eq!(targets[0].flags, ["--platform", "linux", "--steam"]);
+    assert_eq!(targets[0].flags, ["--platform", "linux"]);
+    assert_eq!(targets[1].flags, ["--platform", "linux", "--steam"]);
 
     // Windows default follows Steam mode.
     let targets = launch_targets(
@@ -364,7 +384,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [Some("build"), Some("steam-wine"), None, None]
+        [Some("build"), Some("build"), Some("steam-wine"), None, None]
     );
     assert_eq!(default_id(&targets), Some("windows-host"));
 
@@ -422,15 +442,26 @@ fn launch_targets_lists_an_installed_macos_build() {
 
     assert_eq!(
         list(),
-        [LaunchTargetChoice {
-            id: "macos",
-            platform: "macos",
-            steam_mode: None,
-            flags: Vec::new(),
-            available: true,
-            missing: None,
-            default: true,
-        }]
+        [
+            LaunchTargetChoice {
+                id: "macos",
+                platform: "macos",
+                steam_mode: "none",
+                flags: Vec::new(),
+                available: true,
+                missing: None,
+                default: true,
+            },
+            LaunchTargetChoice {
+                id: "macos-host",
+                platform: "macos",
+                steam_mode: "host",
+                flags: vec!["--steam".to_string()],
+                available: false,
+                missing: Some("host-steam"),
+                default: false,
+            },
+        ]
     );
 
     // A missing build is never the default.

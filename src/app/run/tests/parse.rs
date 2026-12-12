@@ -123,6 +123,26 @@ fn download_limit_parses_numbers_and_off() {
 }
 
 #[test]
+fn idle_minutes_parse_numbers_and_off() {
+    use crate::app::cli::parse_idle_minutes;
+    assert_eq!(parse_idle_minutes("30"), Ok(30));
+    assert_eq!(parse_idle_minutes(" 0 "), Ok(0));
+    for word in ["off", "Off", "none", "never"] {
+        assert_eq!(parse_idle_minutes(word), Ok(0), "{word}");
+    }
+    assert!(parse_idle_minutes("1h").is_err());
+    assert!(parse_idle_minutes("-5").is_err());
+}
+
+#[test]
+fn idle_timeout_reads_as_text() {
+    use crate::app::commands::config::describe_idle_timeout;
+    assert!(describe_idle_timeout(0).starts_with("off"));
+    assert_eq!(describe_idle_timeout(1), "1 minute");
+    assert_eq!(describe_idle_timeout(45), "45 minutes");
+}
+
+#[test]
 fn download_limit_reads_in_bytes() {
     use crate::app::commands::config::describe_download_limit;
     assert_eq!(describe_download_limit(0), "unlimited");

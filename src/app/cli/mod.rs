@@ -83,6 +83,17 @@ pub(crate) enum Command {
         /// than a plain listing; off by default.
         #[arg(short = 'u', long)]
         check_updates: bool,
+        /// List every app on the account's licences instead of
+        /// `GetOwnedGames`: never-played free games, DLC, tools and demos
+        /// included. Names and types come from one batched PICS request.
+        /// Needs an online session.
+        #[arg(long, visible_alias = "licence")]
+        license: bool,
+        /// Filter by the Type column: `;`-separated, case-insensitive. Plain
+        /// names keep only those types, `-Name` drops them, e.g.
+        /// `"-DLC;-Delisted"` or `"Removed;Delisted"`.
+        #[arg(long, value_name = "TYPES", allow_hyphen_values = true)]
+        filter: Option<String>,
     },
     /// Show detailed information about a game.
     Info {
@@ -320,8 +331,8 @@ pub(crate) enum Command {
         force: bool,
     },
     /// List the ways an installed game can be launched: each installed build
-    /// (native Linux, native macOS or Windows) and, for Windows, each available Steam
-    /// mode, with the `play` flags selecting it and which one plain `play` would pick.
+    /// (native Linux, native macOS or Windows) in each available Steam mode, with the
+    /// `play` flags selecting it and which one plain `play` would pick.
     LaunchTargets {
         app_id: u32,
         /// Compute the default as for `play --steam`.
@@ -616,6 +627,9 @@ pub(crate) enum Command {
         /// Override the socket/pipe path (also settable via `AURELIA_DAEMON_SOCKET`).
         #[arg(short = 's', long)]
         socket: Option<String>,
+        /// Exit with PID; overrides idle timeout.
+        #[arg(long, value_name = "PID", value_parser = clap::value_parser!(u32).range(1..))]
+        owner_pid: Option<u32>,
         #[command(subcommand)]
         command: Option<DaemonCommand>,
     },
@@ -626,12 +640,25 @@ pub(crate) enum Command {
 #[derive(Subcommand)]
 pub(crate) enum DaemonCommand {
     /// Stop running aurelia daemon(s). With a PID, stop only that daemon.
+    ///
+    /// This config dir's daemon stops safely:
+    /// downloads pause after their current chunk,
+    /// moves and update swaps finish first.
     Stop {
         /// The daemon PID to stop (from `aurelia daemon list`). Omit to stop all.
         pid: Option<u32>,
+        /// Kill at once, even mid-move.
+        #[arg(long)]
+        force: bool,
+        /// Seconds to wait for exit.
+        #[arg(long, default_value_t = 10)]
+        wait: u64,
     },
     /// List running aurelia daemon(s) with their PID.
     List,
+    /// Shut this daemon down safely.
+    #[command(hide = true)]
+    Drain,
 }
 
 /// `aurelia login` flags.

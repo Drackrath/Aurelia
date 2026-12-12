@@ -1,6 +1,6 @@
 //! Daemon server: accept forwarded commands and run them against the shared session.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -14,6 +14,9 @@ use crate::app::output::{OutChunk, OutputCtx, Stream};
 /// Number of forwarded commands currently running, so the upgrade watcher only
 /// restarts the daemon while it is idle (never mid-request).
 static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// Set once shutdown starts; refuses requests.
+static DRAINING: AtomicBool = AtomicBool::new(false);
 
 /// Unix seconds of last request activity.
 static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
@@ -65,7 +68,8 @@ async fn watch_for_upgrade(startup: Option<(SystemTime, u64)>) {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let changed = exe_signature().is_some_and(|current| current != startup);
-        if changed && INFLIGHT.load(Ordering::SeqCst) == 0 {
+        // Detached moves outlive their request.
+        if changed && INFLIGHT.load(Ordering::SeqCst) == 0 && unsafe_to_stop() == 0 {
             tracing::info!(
                 "daemon: binary changed on disk; exiting so the next command starts a \
                  fresh daemon"
@@ -82,13 +86,21 @@ fn shut_down() -> ! {
     std::process::exit(0);
 }
 
-/// `AURELIA_DAEMON_IDLE_TIMEOUT` minutes, 0 off.
-fn idle_timeout() -> Option<Duration> {
-    std::env::var("AURELIA_DAEMON_IDLE_TIMEOUT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&minutes| minutes > 0)
-        .map(|minutes| Duration::from_secs(minutes.saturating_mul(60)))
+/// Idle timeout: env, else config.
+async fn idle_timeout() -> Option<Duration> {
+    let minutes = match std::env::var("AURELIA_DAEMON_IDLE_TIMEOUT") {
+        Ok(v) => v.trim().parse::<u64>().ok(),
+        Err(_) => aurelia::core::config::load_launcher_config()
+            .await
+            .ok()
+            .map(|c| c.daemon_idle_timeout_mins),
+    };
+    minutes_to_timeout(minutes?)
+}
+
+/// Minutes to duration; 0 is off.
+fn minutes_to_timeout(minutes: u64) -> Option<Duration> {
+    (minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60)))
 }
 
 /// Whether an idle daemon should exit.
@@ -99,16 +111,90 @@ fn idle_expired(last: u64, now: u64, timeout: Duration, busy: bool) -> bool {
 /// Requests, installs or games still active.
 fn busy() -> bool {
     INFLIGHT.load(Ordering::SeqCst) > 0
-        || crate::app::commands::common::active_installs()
-            .lock()
-            .map_or(true, |map| !map.is_empty())
+        || unsafe_to_stop() > 0
         || !aurelia::compat::running::list().is_empty()
 }
 
+/// Installs plus moves and swaps running.
+fn unsafe_to_stop() -> usize {
+    let installs = crate::app::commands::common::active_installs()
+        .lock()
+        .map_or(1, |map| map.len());
+    installs + aurelia::core::shutdown::critical()
+}
+
+/// Whether a shutdown is under way.
+pub(crate) fn draining() -> bool {
+    DRAINING.load(Ordering::SeqCst)
+}
+
+/// What a drain still waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct DrainStatus {
+    /// Installs told to stop.
+    pub(crate) installs: usize,
+    /// Moves or swaps finishing first.
+    pub(crate) critical: usize,
+}
+
+/// Stop at safe points, then exit.
+///
+/// Installs pause after their current chunk.
+/// Moves and stage swaps finish first.
+pub(crate) fn begin_drain() -> DrainStatus {
+    let installs: Vec<_> = crate::app::commands::common::active_installs()
+        .lock()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default();
+    let status = DrainStatus {
+        installs: installs.len(),
+        critical: aurelia::core::shutdown::critical(),
+    };
+    if DRAINING.swap(true, Ordering::SeqCst) {
+        return status;
+    }
+    tracing::info!(
+        "daemon: shutting down after {} install(s) and {} move(s)",
+        status.installs,
+        status.critical
+    );
+    for state in installs {
+        if let Ok(state) = state.read() {
+            state.abort_signal.store(true, Ordering::SeqCst);
+        }
+    }
+    tokio::spawn(async {
+        // First sleep lets the reply out.
+        loop {
+            tokio::time::sleep(DRAIN_POLL).await;
+            if unsafe_to_stop() == 0 {
+                break;
+            }
+        }
+        tracing::info!("daemon: safe to stop; exiting");
+        shut_down();
+    });
+    status
+}
+
+/// How often a drain rechecks.
+const DRAIN_POLL: Duration = Duration::from_millis(200);
+
 /// Exit after the configured idle time.
-async fn watch_for_idle(timeout: Duration) {
+async fn watch_for_idle() {
+    let mut logged = None;
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
+        // Re-read: config changes apply live.
+        let timeout = idle_timeout().await;
+        if timeout != logged {
+            match timeout {
+                Some(t) => tracing::info!("daemon: exits after {}s idle", t.as_secs()),
+                None => tracing::info!("daemon: idle timeout off"),
+            }
+            logged = timeout;
+        }
+        let Some(timeout) = timeout else { continue };
         let busy = busy();
         if busy {
             touch_activity();
@@ -120,8 +206,24 @@ async fn watch_for_idle(timeout: Duration) {
             busy,
         ) {
             tracing::info!("daemon: idle for {}s; exiting", timeout.as_secs());
-            shut_down();
+            begin_drain();
+            return;
         }
+    }
+}
+
+/// Drain once the owner exits.
+async fn watch_owner(pid: u32) {
+    tracing::info!("daemon: exits with pid {pid}; idle timeout off");
+    let exited = tokio::task::spawn_blocking(move || super::owner::wait_for_exit(pid))
+        .await
+        .unwrap_or(false);
+    if exited {
+        tracing::info!("daemon: owner {pid} exited; shutting down");
+        begin_drain();
+    } else {
+        tracing::warn!("daemon: cannot watch pid {pid}; using idle timeout");
+        watch_for_idle().await;
     }
 }
 
@@ -131,7 +233,7 @@ async fn watch_for_idle(timeout: Duration) {
 /// Binding happens **before** the initial session restore so the daemon is reachable
 /// immediately — the (possibly slow, or failing) logon runs in the background and
 /// blocks only the first command that actually needs auth, not startup.
-pub async fn run_server() -> Result<()> {
+pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
     // Don't start a second daemon: if one is already listening, exit cleanly. This
     // also makes the thin-client auto-spawn race-safe (many clients may spawn at
     // once; the losers detect the winner and bow out).
@@ -164,7 +266,7 @@ pub async fn run_server() -> Result<()> {
 
     // Record our version + pid so a differently-versioned thin client can detect the
     // mismatch and restart us instead of forwarding a command our CLI can't parse.
-    super::write_daemon_info();
+    super::write_daemon_info(owner_pid);
 
     // Establish the shared session in the background (one logon if a token exists),
     // then keep it alive: the liveness loop reconnects if the socket later dies.
@@ -186,10 +288,11 @@ pub async fn run_server() -> Result<()> {
     // Self-restart on binary upgrade so the daemon never serves stale code.
     tokio::spawn(watch_for_upgrade(exe_signature()));
     touch_activity();
-    if let Some(timeout) = idle_timeout() {
-        tracing::info!("daemon: exits after {}s idle", timeout.as_secs());
-        tokio::spawn(watch_for_idle(timeout));
-    }
+    match owner_pid {
+        // Owner link replaces idle timeout
+        Some(pid) => tokio::spawn(watch_owner(pid)),
+        None => tokio::spawn(watch_for_idle()),
+    };
 
     loop {
         match listener.next().await {
@@ -296,6 +399,27 @@ where
 /// Router of connected games.
 pub(crate) fn steamworks_router() -> std::sync::Arc<steamworks::Router> {
     steamworks_backend().1.clone()
+}
+
+/// New work is refused once draining.
+fn refuse_while_draining(argv: &[String]) -> Option<String> {
+    (draining() && !is_drain_argv(argv)).then(|| {
+        "the aurelia daemon is shutting down; run the command again in a moment".to_string()
+    })
+}
+
+/// Whether `argv` is `daemon drain`.
+fn is_drain_argv(argv: &[String]) -> bool {
+    use clap::Parser;
+    crate::app::cli::Cli::try_parse_from(argv).is_ok_and(|cli| {
+        matches!(
+            cli.command,
+            crate::app::cli::Command::Daemon {
+                command: Some(crate::app::cli::DaemonCommand::Drain),
+                ..
+            }
+        )
+    })
 }
 
 /// Print a config-dir refusal; exit 2.
@@ -437,7 +561,8 @@ where
     // Client path canonicalized here too.
     let client_dir = header.config_dir.as_deref().map(transport::canonical);
     let refusal =
-        super::config_dir_mismatch(client_dir.as_deref(), super::own_config_dir().as_deref());
+        super::config_dir_mismatch(client_dir.as_deref(), super::own_config_dir().as_deref())
+            .or_else(|| refuse_while_draining(&argv));
 
     // Captured stdout/stderr → socket.
     let (out_tx, out_rx) = mpsc::unbounded_channel::<OutChunk>();
@@ -505,6 +630,34 @@ mod idle_tests {
         assert!(!idle_expired(1_000, 1_599, timeout, false));
         assert!(idle_expired(1_000, 1_600, timeout, false));
         assert!(!idle_expired(1_000, 9_999, timeout, true));
+    }
+
+    #[test]
+    fn drain_argv_is_recognised() {
+        let argv = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        assert!(is_drain_argv(&argv(&["aurelia", "daemon", "drain"])));
+        assert!(is_drain_argv(&argv(&[
+            "aurelia", "--json", "daemon", "drain"
+        ])));
+        assert!(!is_drain_argv(&argv(&["aurelia", "daemon", "list"])));
+        assert!(!is_drain_argv(&argv(&["aurelia", "list"])));
+    }
+
+    #[test]
+    fn zero_minutes_disables_timeout() {
+        assert_eq!(minutes_to_timeout(0), None);
+        assert_eq!(minutes_to_timeout(5), Some(Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn config_without_idle_key_is_off() {
+        let mut old =
+            serde_json::to_value(aurelia::core::config::LauncherConfig::default()).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("daemon_idle_timeout_mins");
+        let cfg: aurelia::core::config::LauncherConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(cfg.daemon_idle_timeout_mins, 0);
     }
 
     #[test]

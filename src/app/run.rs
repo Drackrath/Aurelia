@@ -120,7 +120,7 @@ fn must_run_locally(cli: &Cli) -> bool {
             Command::Kill
                 | Command::Capabilities { .. }
                 | Command::Daemon {
-                    command: Some(_),
+                    command: Some(DaemonCommand::Stop { .. } | DaemonCommand::List),
                     ..
                 }
         )
@@ -166,6 +166,7 @@ async fn async_main() {
     // Bare `aurelia daemon`: become the shared-session server. Never forwards.
     if let Command::Daemon {
         socket,
+        owner_pid,
         command: None,
     } = &cli.command
     {
@@ -173,7 +174,7 @@ async fn async_main() {
             // SAFETY: single-threaded at this point (set before any worker spawns).
             unsafe { std::env::set_var("AURELIA_DAEMON_SOCKET", path) };
         }
-        if let Err(e) = daemon::run_server().await {
+        if let Err(e) = daemon::run_server(*owner_pid).await {
             cli_eprintln!("daemon error: {e:#}");
             std::process::exit(1);
         }
@@ -360,7 +361,23 @@ async fn run(mut cli: Cli) -> Result<()> {
             collection,
             online,
             check_updates,
-        } => cmd_list(installed, search, collection, online, check_updates, json).await,
+            license,
+            filter,
+        } => {
+            cmd_list(
+                ListArgs {
+                    installed,
+                    search,
+                    collection,
+                    online,
+                    check_updates,
+                    license,
+                    filter,
+                },
+                json,
+            )
+            .await
+        }
         Command::Account => cmd_account(json).await,
         Command::Collections { command } => match command {
             CollectionsCommand::List => cmd_collections_list(json).await,
@@ -684,6 +701,9 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_config_platform_switch_install(mode, json).await
             }
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DaemonIdleTimeout { minutes } => {
+                cmd_config_daemon_idle_timeout(minutes, json).await
+            }
             ConfigCommand::ShaderPrecache { mode } => cmd_config_shader_precache(mode, json).await,
             ConfigCommand::HideUninstalledLaunchOptions { mode } => {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await
@@ -853,8 +873,11 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Daemon {
             command: Some(sub), ..
         } => match sub {
-            DaemonCommand::Stop { pid } => cmd_daemon_stop(pid, json),
+            DaemonCommand::Stop { pid, force, wait } => {
+                cmd_daemon_stop(pid, force, wait, json).await
+            }
             DaemonCommand::List => cmd_daemon_list(json),
+            DaemonCommand::Drain => cmd_daemon_drain(json),
         },
         // Bare `daemon` is intercepted in `async_main`; it never reaches here.
         Command::Daemon { command: None, .. } => {

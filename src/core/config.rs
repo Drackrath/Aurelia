@@ -267,6 +267,9 @@ pub struct LauncherConfig {
     /// Seconds DLC ownership stays cached.
     #[serde(default = "default_dlc_owned_cache_secs")]
     pub dlc_owned_cache_secs: u64,
+    /// Idle minutes before daemon exits; 0 off.
+    #[serde(default)]
+    pub daemon_idle_timeout_mins: u64,
     /// Unknown keys, kept on save.
     #[serde(flatten)]
     pub extra: ExtraKeys,
@@ -375,6 +378,7 @@ impl Default for LauncherConfig {
             aureliaworks_workshop_publish: false,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,
             dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,
+            daemon_idle_timeout_mins: 0,
             extra: ExtraKeys::new(),
         }
     }

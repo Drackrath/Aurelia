@@ -206,8 +206,11 @@ impl SteamClient {
             .await?;
 
         let (tx, rx) = tokio::sync::mpsc::channel(64);
+        // Outlives the request; shutdown waits.
+        let critical = crate::core::shutdown::Critical::enter();
 
         tokio::task::spawn_blocking(move || {
+            let _critical = critical;
             let result = (|| -> Result<()> {
                 relocate::plan::execute(&plan, |done, file| {
                     let _ = tx.blocking_send(DownloadProgress {
@@ -327,6 +330,7 @@ impl SteamClient {
 
     /// Relink
     pub async fn relink_install(&self, plan: RelinkPlan) -> Result<PathBuf> {
+        let _critical = crate::core::shutdown::Critical::enter();
         let size = crate::core::fsutil::dir_size(&plan.dest_common);
         let (lease, libraryfolders) = self
             .lease_with_libraryfolders(&[&plan.src_manifest, &plan.dest_manifest])
@@ -452,6 +456,7 @@ impl SteamClient {
 
     /// Write the appmanifest for a checked import.
     pub async fn import_install(&self, plan: ImportPlan) -> Result<PathBuf> {
+        let _critical = crate::core::shutdown::Critical::enter();
         let ImportPlan {
             appid,
             name,

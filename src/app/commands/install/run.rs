@@ -512,7 +512,16 @@ pub(super) fn finish_backlog(
     }
     let kind = classify(&err).kind;
     record.updated_at = aurelia::core::time::now_unix();
-    let err = if kind == ErrorKind::Cancelled {
+    // Shutdown, not the user: resumable.
+    let shutdown = kind == ErrorKind::Cancelled && !paused && crate::app::daemon::draining();
+    let err = if shutdown {
+        record.state = backlog::BacklogState::Interrupted;
+        record.reason = Some("the aurelia daemon shut down".to_string());
+        record.error_type = None;
+        err.context(format!(
+            "install of app {app_id} interrupted by daemon shutdown; it resumes later"
+        ))
+    } else if kind == ErrorKind::Cancelled {
         record.reason = None;
         record.error_type = None;
         if paused {

@@ -317,6 +317,26 @@ async fn symlinked_steam_roots_collapse_to_one_library() {
     );
 }
 
+#[test]
+fn configured_library_is_offered_only_when_no_other_exists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let steam = tmp.path().join("Steam");
+    let configured = tmp.path().join("Games/Aurelia");
+    let offered = || {
+        installable_roots(
+            vec![steam.clone(), configured.clone()],
+            Some(configured.clone()),
+        )
+    };
+
+    // Steam is there but has not created its `steamapps` yet.
+    std::fs::create_dir_all(&steam).unwrap();
+    assert_eq!(offered(), [configured.as_path()]);
+
+    std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+    assert_eq!(offered(), [steam.as_path()]);
+}
+
 #[tokio::test]
 async fn stale_installdir_falls_back_to_steam_appid_marker() {
     let dir = tempfile::tempdir().unwrap();

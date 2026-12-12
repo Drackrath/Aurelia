@@ -203,6 +203,48 @@ pub(crate) async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
     build_game_library(owned, installed, client.steam_id()).games
 }
 
+/// Owned apps and app types from the licence list.
+pub(crate) async fn load_licensed_library(
+    client: &mut SteamClient,
+) -> Result<(Vec<LibraryGame>, HashMap<u32, String>)> {
+    if !client.is_authenticated() || client.is_offline() {
+        bail!("--license needs an authenticated, online session");
+    }
+    tracing::info!("Reading the licence list from Steam ...");
+    let apps = client.fetch_licensed_apps().await?;
+    tracing::info!("Licence list grants {} apps", apps.len());
+    let types: HashMap<u32, String> = apps
+        .iter()
+        .filter_map(|a| a.app_type.clone().map(|t| (a.app_id, t)))
+        .collect();
+    let (own, borrowed): (Vec<_>, Vec<_>) =
+        apps.into_iter().partition(|a| a.lender_steamid.is_none());
+    let owned = own
+        .into_iter()
+        .map(|a| aurelia::core::models::OwnedGame {
+            app_id: a.app_id,
+            name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
+            playtime_forever_minutes: 0,
+            local_manifest_ids: HashMap::new(),
+            update_available: false,
+        })
+        .collect();
+    let installed = scan_installed_app_info().await.unwrap_or_default();
+    let mut games = build_game_library(owned, installed, client.steam_id()).games;
+    merge_family_shared(
+        &mut games,
+        borrowed
+            .into_iter()
+            .map(|a| SharedApp {
+                app_id: a.app_id,
+                name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
+                owner_steamid: a.lender_steamid,
+            })
+            .collect(),
+    );
+    Ok((games, types))
+}
+
 /// Signed-in SteamID, else the stored session's.
 pub(crate) async fn account_steam_id(client: &SteamClient) -> Option<u64> {
     if let Some(id) = client.steam_id() {
