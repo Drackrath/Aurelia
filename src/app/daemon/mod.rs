@@ -16,6 +16,7 @@ pub mod client;
 mod owner;
 mod proto;
 mod server;
+mod stage_sweep;
 mod transport;
 
 use std::sync::Arc;

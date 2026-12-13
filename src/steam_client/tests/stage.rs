@@ -477,3 +477,97 @@ fn stamps_read_back_as_pairs() {
     );
     assert!(stage::stamped_target("[(1, 2), (3").is_empty());
 }
+
+/// Depot to manifest map.
+fn depots(pairs: &[(u64, u64)]) -> HashMap<u64, u64> {
+    pairs.iter().copied().collect()
+}
+
+#[test]
+fn a_stage_steam_outdated_goes() {
+    // Staged 200; Steam went 200, then 300.
+    let target = [(11, 200), (12, 200)];
+    let installed = depots(&[(11, 300), (12, 300)]);
+    let remote = depots(&[(11, 300), (12, 300)]);
+    assert!(stage::stage_obsolete(
+        &target,
+        &installed,
+        Some(&remote),
+        true
+    ));
+}
+
+#[test]
+fn a_stage_its_update_still_needs_stays() {
+    let target = [(11, 200)];
+    let installed = depots(&[(11, 100)]);
+    let remote = depots(&[(11, 200)]);
+    assert!(!stage::stage_obsolete(
+        &target,
+        &installed,
+        Some(&remote),
+        true
+    ));
+    // Offline: unknown, so kept.
+    assert!(!stage::stage_obsolete(&target, &installed, None, true));
+}
+
+#[test]
+fn a_stage_for_a_depot_switch_stays() {
+    // A language depot not installed yet.
+    let target = [(13, 200)];
+    let installed = depots(&[(11, 300)]);
+    let remote = depots(&[(11, 300), (13, 200)]);
+    assert!(!stage::stage_obsolete(
+        &target,
+        &installed,
+        Some(&remote),
+        true
+    ));
+}
+
+#[test]
+fn a_stopped_downgrade_stays_until_steam_updates() {
+    let target = [(11, 50)];
+    let installed = depots(&[(11, 300)]);
+    let remote = depots(&[(11, 300)]);
+    assert!(!stage::stage_obsolete(
+        &target,
+        &installed,
+        Some(&remote),
+        false
+    ));
+    assert!(stage::stage_obsolete(
+        &target,
+        &installed,
+        Some(&remote),
+        true
+    ));
+}
+
+#[test]
+fn an_unreadable_stamp_keeps_the_stage() {
+    assert!(!stage::stage_obsolete(
+        &[],
+        &depots(&[(11, 300)]),
+        None,
+        true
+    ));
+}
+
+#[tokio::test]
+async fn offline_sweep_drops_only_installed_builds() {
+    let library = tempfile::tempdir().unwrap();
+    let steamapps = library.path().join("steamapps");
+    let (manifest_path, dir) = stamped_stage(&steamapps);
+    std::fs::write(&manifest_path, steam_record(4, &[(11, 300), (12, 300)])).unwrap();
+    // One library listed twice.
+    let roots = [library.path().to_path_buf(), library.path().join(".")];
+    let found = stage::find_stages(&roots);
+    assert_eq!(found.len(), 1);
+    // Superseded, but no remote: kept.
+    assert!(!stage::drop_stage_if_unneeded(None, &found[0]).await);
+    std::fs::write(&manifest_path, steam_record(4, &[(11, 200), (12, 200)])).unwrap();
+    assert!(stage::drop_stage_if_unneeded(None, &found[0]).await);
+    assert!(!dir.exists());
+}

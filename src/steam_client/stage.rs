@@ -511,6 +511,130 @@ pub fn drop_stage_if_steam_installed(manifest_path: &Path) -> bool {
     same
 }
 
+/// A stage left beside a game.
+#[derive(Debug)]
+pub struct FoundStage {
+    pub app_id: u32,
+    pub dir: PathBuf,
+    manifest_path: PathBuf,
+}
+
+/// Stages beside games in `roots`.
+pub fn find_stages(roots: &[PathBuf]) -> Vec<FoundStage> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for root in roots {
+        let steamapps = root.join("steamapps");
+        // Roots may alias one library.
+        let Ok(real) = steamapps.canonicalize() else {
+            continue;
+        };
+        if !seen.insert(real) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&steamapps) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let manifest_path = entry.path();
+            let is_manifest = manifest_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf"));
+            if !is_manifest {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+                continue;
+            };
+            let manifest = acf::parse_app_manifest(&raw);
+            let (Some(app_id), Some(installdir)) = (manifest.app_id, manifest.install_dir) else {
+                continue;
+            };
+            let install = steamapps.join("common").join(installdir);
+            let dir = location(&manifest_path, app_id, &install);
+            if dir.is_dir() {
+                found.push(FoundStage {
+                    app_id,
+                    dir,
+                    manifest_path,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Whether `target` holds nothing still wanted.
+pub(super) fn stage_obsolete(
+    target: &[(u64, u64)],
+    installed: &HashMap<u64, u64>,
+    remote: Option<&HashMap<u64, u64>>,
+    steam_updated_since: bool,
+) -> bool {
+    let mut superseded = false;
+    for (depot, manifest) in target {
+        match installed.get(depot) {
+            Some(have) if have == manifest => {}
+            // A depot switch, not an update.
+            None => return false,
+            Some(_) => match remote {
+                // That update is still due.
+                Some(remote) if remote.get(depot) != Some(manifest) => superseded = true,
+                _ => return false,
+            },
+        }
+    }
+    // Else maybe a stopped downgrade.
+    !target.is_empty() && (!superseded || steam_updated_since)
+}
+
+/// Drop `stage` once no update needs it.
+pub async fn drop_stage_if_unneeded(client: Option<&SteamClient>, stage: &FoundStage) -> bool {
+    let Ok(raw) = std::fs::read_to_string(&stage.manifest_path) else {
+        return false;
+    };
+    let manifest = acf::parse_app_manifest(&raw);
+    // Steam's update pending, running or paused.
+    let busy = manifest
+        .state_flags
+        .is_none_or(|flags| flags & 4 == 0 || flags & (2 | 256 | 512 | 1024) != 0);
+    if busy {
+        return false;
+    }
+    let target_file = stage.dir.with_extension("target");
+    let Ok(stamp) = std::fs::read_to_string(&target_file) else {
+        return false;
+    };
+    let target = stamped_target(&stamp);
+    let installed = acf::installed_depots(&raw);
+    let remote = match client {
+        Some(client) if !client.is_offline() => client
+            .remote_manifest_ids(stage.app_id, &manifest.active_branch)
+            .await
+            .ok()
+            .filter(|remote| !remote.is_empty()),
+        _ => None,
+    };
+    let stamped_at = std::fs::metadata(&target_file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(u64::MAX, |t| t.as_secs());
+    let steam_updated_since = manifest.last_updated > stamped_at;
+    if !stage_obsolete(&target, &installed, remote.as_ref(), steam_updated_since) {
+        return false;
+    }
+    tracing::info!(
+        "No update needs the stage for {}; removing {}",
+        stage.app_id,
+        stage.dir.display()
+    );
+    let dir = stage.dir.clone();
+    let _ = tokio::task::spawn_blocking(move || remove_at(&dir)).await;
+    true
+}
+
 /// A stage stamp's `(depot, manifest)` pairs.
 pub(super) fn stamped_target(stamp: &str) -> Vec<(u64, u64)> {
     let numbers: Vec<u64> = stamp
