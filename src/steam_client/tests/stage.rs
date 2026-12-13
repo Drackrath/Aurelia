@@ -377,6 +377,28 @@ fn stage_takes_files_steam_finished_downloading() {
     assert_eq!(std::fs::read(steam.join("fresh.bin")).unwrap(), b"ffff");
 }
 
+#[test]
+fn no_room_copies_nothing_from_steam() {
+    let (steamapps, files) = update();
+    let steam = steamapps.path().join("downloading/10");
+    std::fs::create_dir_all(&steam).unwrap();
+    std::fs::write(steam.join("fresh.bin"), b"ffff").unwrap();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
+    let dir = steamapps.path().join("aurelia-staging/10");
+    let built = Stage::build(
+        dir.clone(),
+        steamapps.path().join("common/Game"),
+        manifest_path.clone(),
+        ManifestSnapshot::read(&manifest_path),
+        vec![(11, 200)],
+        &files,
+        Some(0),
+    );
+    assert!(built.is_err());
+    assert!(!dir.join("fresh.bin").exists());
+}
+
 /// App 10's appmanifest under `flags`.
 fn steam_record(flags: u32, depots: &[(u32, u64)]) -> String {
     let depots: String = depots

@@ -377,7 +377,7 @@ pub(crate) async fn install_with(
     // A refusal changed no Steam file, so the backlog goes back as it was. A new
     // install refused only once downloaded keeps its entry, so a resume finds it.
     if let Err(e) = &outcome
-        && classify(e).kind == ErrorKind::SteamRunning
+        && refused_by_steam(classify(e).kind)
         && let Ok(prior) = prior
     {
         let (downloaded, total) = state
@@ -490,6 +490,11 @@ fn error_type(kind: ErrorKind) -> Option<String> {
     serde_json::to_value(kind)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
+}
+
+/// Steam's refusals leave files untouched.
+fn refused_by_steam(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::SteamRunning | ErrorKind::SteamDownloading)
 }
 
 /// Settle the backlog entry from `outcome`.
@@ -759,8 +764,9 @@ pub(crate) async fn resume_entries(
         let result = run_install(request, json).await;
         if auto
             && let Err(e) = &result
-            && classify(e).kind == ErrorKind::SteamRunning
+            && refused_by_steam(classify(e).kind)
         {
+            let kind = classify(e).kind;
             // Its output reaches no one, so `install list` shows why.
             let reason = format!("{e:#} To resume it, run `aurelia install resume {app_id}`.");
             tracing::warn!("App {app_id} was not resumed: {reason}");
@@ -769,7 +775,7 @@ pub(crate) async fn resume_entries(
                 if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
                     entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
                     entry.reason = Some(reason);
-                    entry.error_type = error_type(ErrorKind::SteamRunning);
+                    entry.error_type = error_type(kind);
                 }
             }));
         }

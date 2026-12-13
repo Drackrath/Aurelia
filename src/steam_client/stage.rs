@@ -183,7 +183,8 @@ impl Stage {
         }
         let old = OldContent::index(&root, &files.old, &files.new);
         let steam_download = steam_download_dir(&manifest_path);
-        let mut from_steam = 0u64;
+        // Steam's finished files, copied after planning.
+        let mut steam_copies = Vec::new();
         let (mut changed, mut links, mut dirs) = (HashSet::new(), Vec::new(), Vec::new());
         // Plan first, write later.
         let mut seeds = Vec::new();
@@ -226,17 +227,17 @@ impl Stage {
                 .ok()
                 .filter(|m| m.is_file())
                 .map(|m| m.len());
+            needed += f.raw.size.saturating_sub(held.unwrap_or(0));
             // Steam's own download may have it.
             if held != Some(f.raw.size)
                 && let Some(steam) = steam_download
                     .as_deref()
                     .and_then(|d| super::language::confined_path(d, &f.raw.path))
-                && take_from_steam(&steam, &staged, f.raw.size, content)
+                && steam_finished(&steam, f.raw.size, content)
             {
-                from_steam += f.raw.size;
+                steam_copies.push((f, steam, live, staged, held.is_none()));
                 continue;
             }
-            needed += f.raw.size.saturating_sub(held.unwrap_or(0));
             if held.is_none() {
                 seeds.push((f, live, staged));
             }
@@ -247,6 +248,16 @@ impl Stage {
             return Err(NoRoom { needed, free });
         }
 
+        let mut from_steam = 0u64;
+        for (f, steam, live, staged, unheld) in steam_copies {
+            if copy_from_steam(&steam, &staged) {
+                from_steam += f.raw.size;
+            } else if unheld {
+                // Seed it from the install instead.
+                let _ = std::fs::remove_file(&staged);
+                seeds.push((f, live, staged));
+            }
+        }
         let mut found = 0;
         for (f, live, staged) in &seeds {
             match rebuild(staged, live, f, &old.chunks) {
@@ -518,15 +529,17 @@ fn steam_download_dir(manifest_path: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-/// Copy Steam's finished file into stage.
-fn take_from_steam(from: &Path, to: &Path, size: u64, sha: &[u8]) -> bool {
+/// Steam finished writing `file`.
+fn steam_finished(file: &Path, size: u64, sha: &[u8]) -> bool {
     // Steam preallocates: size alone proves nothing.
-    let complete = std::fs::metadata(from).is_ok_and(|m| m.is_file() && m.len() == size)
-        && sha1_file(from).is_ok_and(|got| got == hex::encode(sha));
-    complete
-        && to
-            .parent()
-            .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == size)
+        && sha1_file(file).is_ok_and(|got| got == hex::encode(sha))
+}
+
+/// Copy Steam's finished file into stage.
+fn copy_from_steam(from: &Path, to: &Path) -> bool {
+    to.parent()
+        .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
         && std::fs::copy(from, to).is_ok()
 }
 
