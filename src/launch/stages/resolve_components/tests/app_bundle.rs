@@ -10,6 +10,7 @@ fn mac_launch(install: &Path, executable: &str) -> LaunchContext {
             install_path: Some(install.to_string_lossy().into_owned()),
             is_installed: true,
             playtime_forever_minutes: None,
+            last_played: None,
             active_branch: "public".to_string(),
             update_available: false,
             steam_config_mismatch: false,

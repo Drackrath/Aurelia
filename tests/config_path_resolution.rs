@@ -38,6 +38,7 @@ async fn test_batman_path_resolution() {
         install_path: Some(game_dir.to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: Some(0),
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,

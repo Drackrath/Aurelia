@@ -49,6 +49,7 @@ impl SteamClient {
                     game.name().to_string()
                 },
                 playtime_forever_minutes: game.playtime_forever() as u32,
+                last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
                 local_manifest_ids: HashMap::new(),
                 update_available: false,
             })
@@ -69,6 +70,7 @@ impl SteamClient {
                             app_id,
                             name: format!("App {app_id}"),
                             playtime_forever_minutes: game.playtime_forever() as u32,
+                            last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
                             local_manifest_ids: HashMap::new(),
                             update_available: false,
                         });
@@ -140,6 +142,7 @@ impl SteamClient {
                         app.name().to_string()
                     },
                     owner_steamid: app.owner_steamids.first().copied(),
+                    last_played: Some(app.rt_last_played()).filter(|&t| t != 0),
                 }
             })
             .collect();
