@@ -21,13 +21,29 @@ pub(crate) enum SteamTakeover {
 
 /// Steam queued or runs its download.
 pub(crate) fn steam_downloading(manifest_path: &Path) -> bool {
+    steam_downloading_while(manifest_path, SteamClient::steam_is_running)
+}
+
+/// Recorded download, and `running` Steam.
+pub(super) fn steam_downloading_while(manifest_path: &Path, running: impl Fn() -> bool) -> bool {
+    // Closed Steam leaves stale flags.
     std::fs::read_to_string(manifest_path)
         .is_ok_and(|raw| acf::parse_app_manifest(&raw).steam_downloading())
+        && running()
 }
 
 /// Refuse while Steam downloads `game`.
 pub(crate) fn refuse_while_steam_downloads(manifest_path: &Path, game: &str) -> Result<()> {
-    if steam_downloading(manifest_path) {
+    refuse_while(manifest_path, game, SteamClient::steam_is_running)
+}
+
+/// [`refuse_while_steam_downloads`] with a `running` probe.
+pub(super) fn refuse_while(
+    manifest_path: &Path,
+    game: &str,
+    running: impl Fn() -> bool,
+) -> Result<()> {
+    if steam_downloading_while(manifest_path, running) {
         return Err(steam_downloading_error(game, "nothing was started"));
     }
     Ok(())
@@ -62,6 +78,8 @@ pub(crate) struct Stage {
     dirs: Vec<String>,
     /// Paths only the old build had.
     pub(super) removed: Vec<String>,
+    /// Whether the Steam client runs.
+    pub(super) steam_running: fn() -> bool,
 }
 
 /// What Steam records of a game, as far as staging cares: the installed build
@@ -261,6 +279,7 @@ impl Stage {
             links,
             dirs,
             removed,
+            steam_running: SteamClient::steam_is_running,
         })
     }
 
@@ -285,12 +304,16 @@ impl Stage {
 
     /// Steam's takeover since staging; pauses aren't.
     pub(crate) fn steam_takeover(&self) -> Option<SteamTakeover> {
-        if steam_downloading(&self.manifest_path) {
+        if steam_downloading_while(&self.manifest_path, self.steam_running) {
             return Some(SteamTakeover::Downloading);
         }
         let now = ManifestSnapshot::read(&self.manifest_path);
         // Fully installed, nothing else.
         if now == self.base || now.downloading || now.flags != Some(4) {
+            return None;
+        }
+        // A cancelled download installs nothing.
+        if now.depots == self.base.depots {
             return None;
         }
         let same = !self.target.is_empty()

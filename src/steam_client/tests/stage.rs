@@ -271,9 +271,14 @@ fn unreadable_selections_skip_only_where_the_download_would() {
 
 /// Depot 11 staged 100 to 200.
 fn staged_for_200(steamapps: &Path, files: &SwitchFiles) -> Stage {
+    std::fs::write(steamapps.join("appmanifest_10.acf"), acf(4, 100)).unwrap();
+    staged_from_record(steamapps, files)
+}
+
+/// Staged from the current record, Steam running.
+fn staged_from_record(steamapps: &Path, files: &SwitchFiles) -> Stage {
     let manifest_path = steamapps.join("appmanifest_10.acf");
-    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
-    Stage::build(
+    let mut stage = Stage::build(
         steamapps.join("aurelia-staging/10"),
         steamapps.join("common/Game"),
         manifest_path.clone(),
@@ -282,7 +287,9 @@ fn staged_for_200(steamapps: &Path, files: &SwitchFiles) -> Stage {
         files,
         None,
     )
-    .unwrap()
+    .unwrap();
+    stage.steam_running = || true;
+    stage
 }
 
 #[test]
@@ -316,14 +323,39 @@ fn steam_downloading_is_a_takeover_but_paused_is_not() {
 }
 
 #[test]
+fn a_closed_steams_download_record_is_no_takeover() {
+    let (steamapps, files) = update();
+    let mut stage = staged_for_200(steamapps.path(), &files);
+    stage.steam_running = || false;
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(1026, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), None);
+    assert!(stage::refuse_while(&manifest_path, "Game", || false).is_ok());
+}
+
+#[test]
+fn cancelling_a_paused_steam_download_is_no_takeover() {
+    let (steamapps, files) = update();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(1542, 100)).unwrap();
+    let steam = steamapps.path().join("downloading/10");
+    std::fs::create_dir_all(&steam).unwrap();
+    let stage = staged_from_record(steamapps.path(), &files);
+    // Steam drops its download.
+    std::fs::remove_dir_all(&steam).unwrap();
+    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
+    assert_eq!(stage.steam_takeover(), None);
+}
+
+#[test]
 fn a_stale_steam_download_folder_blocks_nothing() {
     let (steamapps, _) = update();
     let manifest_path = steamapps.path().join("appmanifest_10.acf");
     std::fs::write(&manifest_path, acf(4, 100)).unwrap();
     std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap();
-    assert!(stage::refuse_while_steam_downloads(&manifest_path, "Game").is_ok());
+    assert!(stage::refuse_while(&manifest_path, "Game", || true).is_ok());
     std::fs::write(&manifest_path, acf(1026, 100)).unwrap();
-    let err = stage::refuse_while_steam_downloads(&manifest_path, "Game").unwrap_err();
+    let err = stage::refuse_while(&manifest_path, "Game", || true).unwrap_err();
     assert_eq!(classify(&err).kind, ErrorKind::SteamDownloading);
 }
 

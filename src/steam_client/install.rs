@@ -765,7 +765,12 @@ impl SteamClient {
                             &game_name,
                             "Aurelia stopped its own download and keeps what it has",
                         );
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Stopped for Steam");
+                        }
+                        // Even a finished download: never apply.
                         emit_failed_err(&tx, "install", &err).await;
+                        return;
                     }
                     downloaded
                 }
