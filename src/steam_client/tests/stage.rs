@@ -399,6 +399,16 @@ fn no_room_copies_nothing_from_steam() {
     assert!(!dir.join("fresh.bin").exists());
 }
 
+#[test]
+fn steam_toggling_other_depots_is_no_takeover() {
+    let (steamapps, files) = update();
+    let stage = staged_for_200(steamapps.path(), &files);
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    // A DLC depot appears; 11 stays.
+    std::fs::write(&manifest_path, steam_record(4, &[(11, 100), (12, 500)])).unwrap();
+    assert_eq!(stage.steam_takeover(), None);
+}
+
 /// App 10's appmanifest under `flags`.
 fn steam_record(flags: u32, depots: &[(u32, u64)]) -> String {
     let depots: String = depots

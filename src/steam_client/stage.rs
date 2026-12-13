@@ -323,8 +323,12 @@ impl Stage {
         if now == self.base || now.downloading || now.flags != Some(4) {
             return None;
         }
-        // A cancelled download installs nothing.
-        if now.depots == self.base.depots {
+        // Cancels and DLC toggles leave targets.
+        let untouched = |&(depot, _): &(u32, u64)| {
+            let depot = u64::from(depot);
+            now.depots.get(&depot) == self.base.depots.get(&depot)
+        };
+        if self.target.iter().all(untouched) {
             return None;
         }
         let same = !self.target.is_empty()
