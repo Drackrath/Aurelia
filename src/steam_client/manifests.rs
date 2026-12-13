@@ -44,7 +44,7 @@ impl SteamClient {
         Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
     }
 
-    pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
+    pub async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
         // Search every known Steam library (incl. other drives) for the manifest.
