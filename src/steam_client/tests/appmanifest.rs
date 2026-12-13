@@ -317,3 +317,20 @@ fn render_appmanifest_records_the_account_when_no_owner_is_known() {
         Some(76561198000000002)
     );
 }
+
+#[test]
+fn library_root_of_strips_steamapps_and_file() {
+    let manifest = std::path::Path::new("/mnt/games/SteamLibrary/steamapps/appmanifest_620.acf");
+    assert_eq!(
+        manifests::library_root_of(manifest),
+        Some(std::path::PathBuf::from("/mnt/games/SteamLibrary"))
+    );
+}
+
+#[test]
+fn library_root_of_rejects_bare_file() {
+    assert_eq!(
+        manifests::library_root_of(std::path::Path::new("appmanifest_620.acf")),
+        None
+    );
+}

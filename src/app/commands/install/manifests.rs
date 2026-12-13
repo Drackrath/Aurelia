@@ -193,12 +193,13 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
 
     let library = match args.library.clone() {
         Some(library) => Some(library),
-        None => client
-            .appmanifest_path(args.app_id)
-            .await?
-            .ancestors()
-            .nth(2)
-            .map(|root| root.to_string_lossy().into_owned()),
+        None => Some(
+            client
+                .install_library_root(args.app_id)
+                .await?
+                .to_string_lossy()
+                .into_owned(),
+        ),
     };
 
     if !json {
