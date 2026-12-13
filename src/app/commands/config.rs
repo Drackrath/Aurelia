@@ -571,6 +571,33 @@ pub(crate) async fn cmd_config_daemon_idle_timeout(minutes: Option<u64>, json: b
     Ok(())
 }
 
+/// `config update-staging [auto|stage|in-place]`.
+pub(crate) async fn cmd_config_update_staging(
+    mode: Option<UpdateStagingArg>,
+    json: bool,
+) -> Result<()> {
+    use aurelia::core::config::UpdateStaging;
+    let (config, changed) = view_or_set(mode, |c, m| c.update_staging = m.into()).await?;
+    if json {
+        print_json(&serde_json::json!({ "update_staging": config.update_staging }));
+        return Ok(());
+    }
+    let label = match config.update_staging {
+        UpdateStaging::Auto => {
+            "auto (stage beside the install while Steam runs; update in place when out of room)"
+        }
+        UpdateStaging::Stage => "stage (always stage beside the install while Steam runs)",
+        UpdateStaging::InPlace => {
+            "in-place (overwrite the install; Steam stays closed for the whole download)"
+        }
+    };
+    cli_println!("Update staging: {label}");
+    if changed {
+        cli_println!("Saved.");
+    }
+    Ok(())
+}
+
 /// `config platform-switch-install [play|switch]`.
 pub(crate) async fn cmd_config_platform_switch_install(
     mode: Option<PlatformSwitchInstallArg>,

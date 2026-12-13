@@ -112,6 +112,8 @@ enum Target {
     Held(Lease),
     /// Beside the install, with Steam open until the stage moves in.
     Staged(Box<Stage>),
+    /// Over the install, Steam closed throughout.
+    InPlace(super::in_place::InPlace),
     /// Into the install with Steam open until it is recorded: a new or
     /// interrupted install, whose appmanifest lists no build yet.
     Resumed,
@@ -593,18 +595,21 @@ impl SteamClient {
             } else if let Some(resolved) = &resolved_depots
                 && !recorded.is_empty()
             {
-                match Stage::prepare(
+                match super::in_place::prepare_update(
                     &client_clone,
                     &manifest_path,
                     appid,
                     &install_dir,
-                    &[],
+                    &game_name,
                     &mut selections,
                     resolved,
                 )
                 .await
                 {
-                    Ok(stage) => Target::Staged(Box::new(stage)),
+                    Ok(super::in_place::UpdateTarget::Staged(stage)) => Target::Staged(stage),
+                    Ok(super::in_place::UpdateTarget::InPlace(in_place)) => {
+                        Target::InPlace(in_place)
+                    }
                     Err(err) => {
                         emit_failed_err(&tx, "staging the download", &err).await;
                         if let Ok(mut state) = shared_state_clone.write() {
@@ -791,6 +796,7 @@ impl SteamClient {
             // A staged or resumed download closes Steam only now, to apply it.
             let (lease, stage) = match target {
                 Target::Held(lease) => (Ok(lease), None),
+                Target::InPlace(in_place) => (Ok(in_place.finish(&install_dir)), None),
                 Target::Staged(stage) => {
                     let applied = stage.apply(&client_clone, &game_name, &successful_depots);
                     (applied.await, Some(stage))

@@ -125,29 +125,7 @@ impl Stage {
         resolved: &depots::ResolvedDepots,
     ) -> Result<Self> {
         let base = ManifestSnapshot::read(manifest_path);
-        let replaced =
-            |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
-        let (old, mut kept): (Vec<Depot>, Vec<Depot>) = base
-            .depots
-            .iter()
-            .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
-            .partition(|&(_, depot, _)| replaced(depot));
-        // Kept files only spare old ones from removal.
-        if old.is_empty() {
-            kept.clear();
-        }
-        let new: Vec<Depot> = selections
-            .iter()
-            .map(|s| (s.app_id, s.depot_id, s.manifest_id))
-            .collect();
-        let files = client.switch_files(&old, &new, &kept, |_| {}).await?;
-        if files.old_unread && !dropped.is_empty() {
-            bail!(
-                "could not read the file list of a depot being removed, so its files would \
-                 stay with no record of them; run the command again"
-            );
-        }
-        skip_unreadable(selections, &files.unknown, appid)?;
+        let files = plan_files(client, &base.depots, appid, dropped, selections, resolved).await?;
         let mut target: Vec<_> = selections
             .iter()
             .map(|s| (s.depot_id, s.manifest_id))
@@ -477,6 +455,59 @@ impl Stage {
     }
 }
 
+/// Both builds' file lists, from `installed` to `selections`.
+async fn plan_files(
+    client: &SteamClient,
+    installed: &HashMap<u64, u64>,
+    appid: u32,
+    dropped: &[u32],
+    selections: &mut Vec<ManifestSelection>,
+    resolved: &depots::ResolvedDepots,
+) -> Result<SwitchFiles> {
+    let replaced =
+        |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
+    let (old, mut kept): (Vec<Depot>, Vec<Depot>) = installed
+        .iter()
+        .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
+        .partition(|&(_, depot, _)| replaced(depot));
+    // Kept files only spare old ones from removal.
+    if old.is_empty() {
+        kept.clear();
+    }
+    let new: Vec<Depot> = selections
+        .iter()
+        .map(|s| (s.app_id, s.depot_id, s.manifest_id))
+        .collect();
+    let files = client.switch_files(&old, &new, &kept, |_| {}).await?;
+    if files.old_unread && !dropped.is_empty() {
+        bail!(
+            "could not read the file list of a depot being removed, so its files would \
+             stay with no record of them; run the command again"
+        );
+    }
+    skip_unreadable(selections, &files.unknown, appid)?;
+    Ok(files)
+}
+
+/// Paths an in-place update to `selections` deletes.
+pub(crate) async fn in_place_removals(
+    client: &SteamClient,
+    manifest_path: &Path,
+    appid: u32,
+    selections: &mut Vec<ManifestSelection>,
+    resolved: &depots::ResolvedDepots,
+) -> Result<Vec<String>> {
+    let raw = std::fs::read_to_string(manifest_path).unwrap_or_default();
+    let installed = acf::installed_depots(&raw);
+    let files = plan_files(client, &installed, appid, &[], selections, resolved).await?;
+    // Unknown depots may use any path.
+    Ok(if files.unknown.is_empty() {
+        files.old_only()
+    } else {
+        Vec::new()
+    })
+}
+
 /// Drop stages Steam installed; keep partials.
 pub fn drop_stage_if_steam_installed(manifest_path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(manifest_path) else {
@@ -669,6 +700,11 @@ fn copy_from_steam(from: &Path, to: &Path) -> bool {
     to.parent()
         .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
         && std::fs::copy(from, to).is_ok()
+}
+
+/// Remove `appid`'s stage, wherever it sits.
+pub(super) fn discard_at(manifest_path: &Path, appid: u32, root: &Path) {
+    remove_at(&location(manifest_path, appid, root));
 }
 
 /// Remove the stage `appid` left beside its install in `steamapps`, if any.

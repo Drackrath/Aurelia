@@ -418,6 +418,30 @@ impl SteamClient {
     }
 }
 
+/// Add update-required (2) to `StateFlags`.
+pub(crate) fn mark_update_required(raw: &str) -> String {
+    let mut out: String = raw
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if !trimmed.starts_with("\"StateFlags\"") {
+                return format!("{line}\n");
+            }
+            let indent = &line[..line.len() - trimmed.len()];
+            let flags: u32 = trimmed
+                .split('"')
+                .nth(3)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4);
+            format!("{indent}\"StateFlags\"\t\t\"{}\"\n", flags | 2)
+        })
+        .collect();
+    if !raw.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
 /// The text of a Steam `appmanifest_<appid>.acf` that the desktop client recognises
 /// as a complete, up-to-date install — so opening the Steam launcher does **not**
 /// treat the game as out-of-date and re-download over the files we just wrote.
