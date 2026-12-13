@@ -40,8 +40,15 @@ impl SteamClient {
     pub async fn dlc_install_target(&self, parent: u32, dlc: u32) -> Option<(PathBuf, bool)> {
         let manifest = self.appmanifest_path(parent).await.ok()?;
         let raw = tokio::fs::read_to_string(&manifest).await.ok()?;
-        let root = manifest.parent()?.parent()?.to_path_buf();
+        let root = library_root_of(&manifest)?;
         Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
+    }
+
+    /// Library holding the app, else the default one.
+    pub async fn install_library_root(&self, appid: u32) -> Result<PathBuf> {
+        let manifest = self.appmanifest_path(appid).await?;
+        library_root_of(&manifest)
+            .ok_or_else(|| anyhow!("invalid appmanifest path {}", manifest.display()))
     }
 
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
@@ -434,6 +441,11 @@ impl SteamClient {
 ///
 /// `existing` is the manifest's current text: its `UserConfig`/`MountedConfig` are
 /// copied verbatim. `language` fills a missing `UserConfig` language.
+/// `<root>/steamapps/appmanifest_<id>.acf` to `<root>`.
+pub(crate) fn library_root_of(manifest: &Path) -> Option<PathBuf> {
+    manifest.parent()?.parent().map(Path::to_path_buf)
+}
+
 pub(crate) fn render_appmanifest(existing: Option<&str>, spec: AppManifestSpec<'_>) -> String {
     let AppManifestSpec {
         appid,
