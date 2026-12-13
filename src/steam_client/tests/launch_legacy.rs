@@ -9,6 +9,7 @@ async fn test_legacy_path_blocks_windows_proton() {
         install_path: Some("/tmp/test_game".to_string()),
         is_installed: true,
         playtime_forever_minutes: Some(0),
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,

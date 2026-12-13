@@ -303,4 +303,5 @@ pub struct SharedApp {
     pub name: String,
     /// SteamID64 of the family member who owns (lends) this app, if reported.
     pub owner_steamid: Option<u64>,
+    pub last_played: Option<u32>,
 }
