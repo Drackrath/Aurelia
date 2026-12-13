@@ -1,6 +1,6 @@
 //! Stage a build beside the install, as Steam's updater does: Steam keeps
 //! running while it downloads and closes only while the files move in.
-use super::platform_switch::{Depot, NoRoom, OldContent, SwitchFiles, key, rebuild};
+use super::platform_switch::{Depot, Manifests, NoRoom, OldContent, SwitchFiles, key, rebuild};
 use super::steam_files::Lease;
 use super::*;
 use crate::core::acf;
@@ -29,6 +29,8 @@ pub(crate) struct Stage {
     dirs: Vec<String>,
     /// Paths only the old build had.
     pub(super) removed: Vec<String>,
+    /// The staged depots' manifests, read while staging.
+    pub(super) manifests: Manifests,
 }
 
 /// What Steam records of a game, as far as staging cares: the installed build
@@ -89,7 +91,7 @@ impl Stage {
             .iter()
             .map(|s| (s.app_id, s.depot_id, s.manifest_id))
             .collect();
-        let files = client.switch_files(&old, &new, &kept, |_| {}).await?;
+        let (files, manifests) = client.switch_files(&old, &new, &kept, |_| {}).await?;
         if files.old_unread && !dropped.is_empty() {
             bail!(
                 "could not read the file list of a depot being removed, so its files would \
@@ -107,6 +109,7 @@ impl Stage {
         let (root, manifest_path) = (root.to_path_buf(), manifest_path.to_path_buf());
         tokio::task::spawn_blocking(move || {
             Self::build(dir, root, manifest_path, base, target, &files, free)
+                .map(|stage| Self { manifests, ..stage })
         })
         .await?
         .map_err(|no_room| no_room.error("stage the download"))
@@ -215,6 +218,7 @@ impl Stage {
             links,
             dirs,
             removed,
+            manifests: Manifests::new(),
         })
     }
 
