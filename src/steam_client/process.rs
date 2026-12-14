@@ -79,7 +79,7 @@ impl SteamClient {
     /// Windows only. Editing appmanifests is only reliable while Steam is stopped,
     /// because Steam flushes its in-memory app state to disk on exit.
     #[cfg(target_os = "windows")]
-    pub(crate) fn shutdown_steam() -> Result<()> {
+    pub fn shutdown_steam() -> Result<()> {
         if !SteamClient::steam_is_running() {
             return Ok(());
         }
@@ -114,7 +114,7 @@ impl SteamClient {
 
     /// Stop host Steam and wait (Linux, macOS).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn shutdown_steam() -> Result<()> {
+    pub fn shutdown_steam() -> Result<()> {
         // Either request would start a stopped Steam.
         if !SteamClient::steam_is_running() {
             return Ok(());
