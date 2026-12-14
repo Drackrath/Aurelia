@@ -90,6 +90,9 @@ pub(crate) enum InstallAction {
 pub(crate) struct DowngradeArgs {
     /// App id to downgrade.
     pub(crate) app_id: u32,
+    /// Depot platform to install. Auto-detected if omitted.
+    #[arg(short, long)]
+    pub(crate) platform: Option<PlatformArg>,
     /// Target depot id (repeatable). Paired by position with a bare `--manifest`.
     #[arg(short = 'd', long = "depot", value_name = "DEPOT_ID")]
     pub(crate) depots: Vec<u32>,

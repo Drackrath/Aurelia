@@ -1193,6 +1193,8 @@ Arguments:
   <APP_ID>  App id to downgrade
 
 Options:
+  -p, --platform <PLATFORM>
+          Depot platform to install. Auto-detected if omitted [possible values: windows, linux]
   -d, --depot <DEPOT_ID>
           Target depot id (repeatable). Paired by position with a bare `--manifest`
   -m, --manifest <MANIFEST_ID>
