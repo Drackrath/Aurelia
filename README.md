@@ -12,7 +12,7 @@
 
 <br clear="left" />
 
-[![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/V93CUXvka) [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/drackrath)
+[![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/V93CUXvka) [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/drackrath) [![Patreon](https://img.shields.io/badge/Patreon-Support%20me-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/cw/Drackrath)
 
 > [!WARNING]
 > **Disclaimer: read before use.**
@@ -279,7 +279,7 @@ a standalone install. Each config directory gets its own session daemon.
   [Launch options](https://github.com/Drackrath/Aurelia/wiki/Usage-Launching#launch-options).
 - **Download engine.** Installs, updates, verifications and Workshop downloads share one
   engine. It picks the least-loaded content servers, spreads chunk requests over a pool of
-  them, retries a failed chunk on another server, and keeps 16 chunk requests in flight per
+  them, retries a failed chunk on another server, and keeps 64 chunk requests in flight per
   depot. Set **`AURELIA_CDN_CONCURRENCY`** (1–64) to change that, e.g. lower on a shared
   connection.
 - **Install backlog.** Unfinished installs are kept in `install_backlog.json` until they

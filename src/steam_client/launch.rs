@@ -979,6 +979,7 @@ impl SteamClient {
                 trusted_files: Arc::default(),
                 only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
                 quiet_abort: Arc::default(),
+                manifests: stage.as_ref().map(|stage| &stage.manifests),
             };
             let dest = stage.as_ref().map_or(&install_root, |stage| &stage.dir);
             let (downloaded, takeover) = run_depot_loop_watched(

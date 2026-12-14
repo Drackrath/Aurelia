@@ -103,7 +103,8 @@ pub(crate) struct DowngradeArgs {
     /// Password for a protected branch (recorded only; see the downgrade docs).
     #[arg(short = 'w', long)]
     pub(crate) branch_password: Option<String>,
-    /// Steam library folder (drive/location) to install into.
+    /// Steam library folder (drive/location) to install into. Defaults to the
+    /// library of the existing install, else the configured `steam_library_path`.
     #[arg(short = 'l', long)]
     pub(crate) library: Option<String>,
     /// Verify the install after downloading (integrity pass).

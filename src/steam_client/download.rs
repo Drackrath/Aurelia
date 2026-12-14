@@ -43,7 +43,7 @@ pub(crate) async fn emit_cancelled(tx: &tokio::sync::mpsc::Sender<DownloadProgre
 }
 
 /// Options for [`run_depot_loop`].
-pub(crate) struct DepotLoopOpts {
+pub(crate) struct DepotLoopOpts<'a> {
     /// Re-verify existing chunks instead of downloading.
     pub verify_mode: bool,
     /// Whole-app total; `0` accumulates per-depot.
@@ -56,6 +56,8 @@ pub(crate) struct DepotLoopOpts {
     pub only_files: Option<Arc<HashSet<String>>>,
     /// Abort without reporting it.
     pub quiet_abort: Arc<std::sync::atomic::AtomicBool>,
+    /// Manifests already read, not fetched again.
+    pub manifests: Option<&'a platform_switch::Manifests>,
 }
 
 /// Depot fetch loop; `None` reports failure.
@@ -90,7 +92,7 @@ pub(crate) async fn run_depot_loop(
     selections: Vec<ManifestSelection>,
     dest: &Path,
     hosts: &[ContentHost],
-    opts: &DepotLoopOpts,
+    opts: &DepotLoopOpts<'_>,
 ) -> Option<Vec<(u32, u64, u64)>> {
     let DepotLoopCtx {
         client,
@@ -218,6 +220,9 @@ pub(crate) async fn run_depot_loop(
                     verify_mode: opts.verify_mode,
                     trusted_files: opts.trusted_files.clone(),
                     only_files: opts.only_files.clone(),
+                    manifest: opts.manifests.and_then(|manifests| {
+                        manifests.get(&(selection.depot_id, selection.manifest_id))
+                    }),
                 },
                 dest,
                 shared_state.clone(),
@@ -351,7 +356,7 @@ pub(crate) async fn run_depot_loop_watched<T>(
     selections: Vec<ManifestSelection>,
     dest: &Path,
     hosts: &[ContentHost],
-    opts: &DepotLoopOpts,
+    opts: &DepotLoopOpts<'_>,
     takeover: impl Fn() -> Option<T>,
 ) -> (Option<Vec<(u32, u64, u64)>>, Option<T>) {
     let depot_loop = run_depot_loop(ctx, appid, selections, dest, hosts, opts);

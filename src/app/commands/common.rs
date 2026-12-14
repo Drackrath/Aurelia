@@ -225,6 +225,7 @@ pub(crate) async fn load_licensed_library(
             app_id: a.app_id,
             name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
             playtime_forever_minutes: 0,
+            last_played: None,
             local_manifest_ids: HashMap::new(),
             update_available: false,
         })
@@ -239,6 +240,7 @@ pub(crate) async fn load_licensed_library(
                 app_id: a.app_id,
                 name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
                 owner_steamid: a.lender_steamid,
+                last_played: None,
             })
             .collect(),
     );
@@ -358,6 +360,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             if !existing.is_owned {
                 existing.is_family_shared = true;
             }
+            existing.last_played = existing.last_played.or(app.last_played);
             // An installed copy takes its name from the local appmanifest
             if existing.name.starts_with("App ") && !app.name.starts_with("App ") {
                 existing.name = app.name;
@@ -368,6 +371,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             app_id: app.app_id,
             name: app.name,
             playtime_forever_minutes: None,
+            last_played: app.last_played,
             is_installed: false,
             install_path: None,
             local_manifest_ids: Default::default(),

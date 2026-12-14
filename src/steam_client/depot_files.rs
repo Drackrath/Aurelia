@@ -50,6 +50,18 @@ pub(crate) struct ListedFile {
     pub chunks: Vec<(Vec<u8>, u64, u32)>,
 }
 
+/// Every entry of `manifest`, chunks included.
+pub(crate) fn listing(manifest: &steam_cdn::DepotManifest) -> impl Iterator<Item = ListedFile> {
+    manifest.files().iter().map(|f| ListedFile {
+        raw: raw_entry!(f),
+        chunks: f
+            .chunks()
+            .iter()
+            .map(|c| (c.sha(), c.offset(), c.original_size()))
+            .collect(),
+    })
+}
+
 impl SteamClient {
     /// Resolve owning app and manifest id.
     async fn manifest_access(
@@ -136,16 +148,18 @@ impl SteamClient {
         depot_id: u32,
         access: &ManifestAccess,
     ) -> Result<Vec<ManifestFileEntry>> {
-        let listing = self.manifest_listing(depot_id, access).await?;
-        Ok(browser::entries(listing.into_iter().map(|f| f.raw)))
+        let manifest = self.manifest(depot_id, access).await?;
+        Ok(browser::entries(
+            manifest.files().iter().map(|f| raw_entry!(f)),
+        ))
     }
 
-    /// Every entry of an access's manifest, chunks included.
-    async fn manifest_listing(
+    /// An access's manifest.
+    async fn manifest(
         &self,
         depot_id: u32,
         access: &ManifestAccess,
-    ) -> Result<Vec<ListedFile>> {
+    ) -> Result<steam_cdn::DepotManifest> {
         let hosts = self.browser_hosts().await?;
         let mut run = PoolRun::default();
         for pool in host_pools(&hosts) {
@@ -154,28 +168,15 @@ impl SteamClient {
                     .pool_client(access, depot_id, pool)
                     .await
                     .map_err(PoolError::Next)?;
-                let listing = cdn
-                    .get_manifest(
-                        access.app_id,
-                        depot_id,
-                        access.manifest_id,
-                        access.code,
-                        Some(access.key),
-                    )
-                    .await
-                    .map_err(|e| PoolError::Next(anyhow!("failed to get manifest: {e}")))?;
-                Ok(listing
-                    .files()
-                    .iter()
-                    .map(|f| ListedFile {
-                        raw: raw_entry!(f),
-                        chunks: f
-                            .chunks()
-                            .iter()
-                            .map(|c| (c.sha(), c.offset(), c.original_size()))
-                            .collect(),
-                    })
-                    .collect())
+                cdn.get_manifest(
+                    access.app_id,
+                    depot_id,
+                    access.manifest_id,
+                    access.code,
+                    Some(access.key),
+                )
+                .await
+                .map_err(|e| PoolError::Next(anyhow!("failed to get manifest: {e}")))
             }
             .await;
             if let Some(done) = run.step(outcome) {
@@ -208,15 +209,15 @@ impl SteamClient {
         self.manifest_rows(depot_id, &access).await
     }
 
-    /// Every entry of a source app's manifest, chunks included.
-    pub(crate) async fn fetch_manifest_listing(
+    /// A source app's manifest.
+    pub(crate) async fn fetch_manifest(
         &self,
         source_app: u32,
         depot_id: u32,
         manifest_id: u64,
-    ) -> Result<Vec<ListedFile>> {
+    ) -> Result<steam_cdn::DepotManifest> {
         let access = self.access_for(source_app, depot_id, manifest_id).await?;
-        self.manifest_listing(depot_id, &access).await
+        self.manifest(depot_id, &access).await
     }
 
     /// Download one depot file, SHA-1 checked.

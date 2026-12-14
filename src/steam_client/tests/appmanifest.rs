@@ -329,3 +329,20 @@ fn marking_an_update_keeps_the_install_flag() {
     assert_eq!(manifests::mark_update_required(&marked), marked);
     assert!(acf::parse_app_manifest(&marked).fully_installed());
 }
+
+#[test]
+fn library_root_of_strips_steamapps_and_file() {
+    let manifest = std::path::Path::new("/mnt/games/SteamLibrary/steamapps/appmanifest_620.acf");
+    assert_eq!(
+        manifests::library_root_of(manifest),
+        Some(std::path::PathBuf::from("/mnt/games/SteamLibrary"))
+    );
+}
+
+#[test]
+fn library_root_of_rejects_bare_file() {
+    assert_eq!(
+        manifests::library_root_of(std::path::Path::new("appmanifest_620.acf")),
+        None
+    );
+}

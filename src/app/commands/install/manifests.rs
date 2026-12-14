@@ -191,6 +191,17 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         .context("failed to detect available platforms")?;
     let platform = auto_select_platform(&platforms, DepotPlatform::host());
 
+    let library = match args.library.clone() {
+        Some(library) => Some(library),
+        None => Some(
+            client
+                .install_library_root(args.app_id)
+                .await?
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    };
+
     if !json {
         cli_println!(
             "Downgrading app {} — pinning {} depot(s):",
@@ -212,7 +223,7 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
             platform,
             InstallOptions {
                 cached_vdf: Some(cached_vdf),
-                library_override: args.library.clone(),
+                library_override: library,
                 manifest_overrides: Some(overrides.clone()),
                 branch: args.branch.clone(),
                 ..Default::default()

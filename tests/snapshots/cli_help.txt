@@ -1227,7 +1227,7 @@ Options:
   -w, --branch-password <BRANCH_PASSWORD>
           Password for a protected branch (recorded only; see the downgrade docs)
   -l, --library <LIBRARY>
-          Steam library folder (drive/location) to install into
+          Steam library folder (drive/location) to install into. Defaults to the library of the existing install, else the configured `steam_library_path`
   -V, --verify
           Verify the install after downloading (integrity pass)
   -N, --no-pin

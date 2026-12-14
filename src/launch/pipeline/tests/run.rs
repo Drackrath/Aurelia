@@ -118,3 +118,12 @@ fn launch_options_apply_between_preflight_and_launch_script() {
     assert!(at("Preflight") < at("UserLaunchOptions"));
     assert!(at("UserLaunchOptions") < at("ApplyLaunchScript"));
 }
+
+#[test]
+fn host_fhs_wraps_last_before_spawn() {
+    let pipeline = LaunchPipeline::with_default_stages();
+    let names: Vec<&str> = pipeline.stages.iter().map(|s| s.name()).collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
+    assert_eq!(at("ApplyLaunchScript") + 1, at("HostFhs"));
+    assert_eq!(at("HostFhs") + 1, at("SpawnProcess"));
+}

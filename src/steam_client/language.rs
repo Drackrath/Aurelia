@@ -389,6 +389,7 @@ impl SteamClient {
                         trusted_files: Arc::default(),
                         only_files: Some(Arc::clone(&stage.changed)),
                         quiet_abort: Arc::default(),
+                        manifests: Some(&stage.manifests),
                     },
                 )
                 .await
