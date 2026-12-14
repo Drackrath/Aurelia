@@ -920,7 +920,7 @@ impl SteamClient {
 
             // An update stages while Steam runs, or overwrites the install per
             // config. Verify repairs in place and leaves the record alone.
-            let (stage, in_place) = match &resolved {
+            let (stage, mut in_place) = match &resolved {
                 Some(resolved) if !verify_mode => match prepare_update(
                     &client_clone,
                     &manifest_path,
@@ -953,6 +953,16 @@ impl SteamClient {
                 }
                 return;
             };
+
+            if let Some(in_place) = &mut in_place
+                && let Err(err) = in_place.begin(&shared_state_clone)
+            {
+                if let Ok(mut state) = shared_state_clone.write() {
+                    state.finish("Operation failed or paused");
+                }
+                emit_failed_err(&tx, "update", &err).await;
+                return;
+            }
 
             // Periodically forward the live byte counters over the channel.
             spawn_progress_reporter(
@@ -1046,7 +1056,13 @@ impl SteamClient {
                         }
                     }
                 }
-                (None, Some(in_place)) => (in_place.finish(&install_root), None),
+                (None, Some(in_place)) => match in_place.finish(&install_root) {
+                    Ok(lease) => (lease, None),
+                    Err(err) => {
+                        emit_failed_err(&tx, "update", &err).await;
+                        return;
+                    }
+                },
                 (None, None) => return,
             };
             let spec = AppManifestSpec {

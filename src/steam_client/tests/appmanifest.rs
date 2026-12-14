@@ -321,13 +321,14 @@ fn render_appmanifest_records_the_account_when_no_owner_is_known() {
 #[test]
 fn marking_an_update_keeps_the_install_flag() {
     let raw = "\"AppState\"\n{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\"4\"\n}\n";
-    let marked = manifests::mark_update_required(raw);
+    let marked = manifests::with_update_required(raw, true);
     assert_eq!(
         marked,
         "\"AppState\"\n{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\"6\"\n}\n"
     );
-    assert_eq!(manifests::mark_update_required(&marked), marked);
+    assert_eq!(manifests::with_update_required(&marked, true), marked);
     assert!(acf::parse_app_manifest(&marked).fully_installed());
+    assert_eq!(manifests::with_update_required(&marked, false), raw);
 }
 
 #[test]

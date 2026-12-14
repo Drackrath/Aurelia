@@ -571,3 +571,16 @@ async fn offline_sweep_drops_only_installed_builds() {
     assert!(stage::drop_stage_if_unneeded(None, &found[0]).await);
     assert!(!dir.exists());
 }
+
+#[test]
+fn applying_waits_while_steam_downloads_the_game() {
+    let (steamapps, _) = update();
+    let manifest_path = steamapps.path().join("appmanifest_10.acf");
+    std::fs::write(&manifest_path, acf(1026, 100)).unwrap();
+    let err = stage::refuse_to_apply(&manifest_path, "Game is downloaded", || true).unwrap_err();
+    assert_eq!(classify(&err).kind, ErrorKind::SteamDownloading);
+    // Closed Steam downloads nothing.
+    assert!(stage::refuse_to_apply(&manifest_path, "Game is downloaded", || false).is_ok());
+    std::fs::write(&manifest_path, acf(4, 100)).unwrap();
+    assert!(stage::refuse_to_apply(&manifest_path, "Game is downloaded", || true).is_ok());
+}

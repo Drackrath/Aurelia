@@ -586,7 +586,7 @@ impl SteamClient {
                 build_id = Some(bid);
             }
 
-            let target = if switch.is_some() {
+            let mut target = if switch.is_some() {
                 match client_clone.lease_steam_files(&[&manifest_path]).await {
                     Ok(lease) => Target::Held(lease),
                     Err(err) => {
@@ -741,6 +741,15 @@ impl SteamClient {
             // 2-3. Shared content-server + depot loop.
             let outcome = match fetch_content_hosts(&client_clone, &connection, &tx, appid).await {
                 Some(hosts) => {
+                    if let Target::InPlace(in_place) = &mut target
+                        && let Err(err) = in_place.begin(&shared_state_clone)
+                    {
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Download failed");
+                        }
+                        emit_failed_err(&tx, "install", &err).await;
+                        return;
+                    }
                     let (downloaded, steam) = run_depot_loop_watched(
                         &DepotLoopCtx {
                             client: &client_clone,
@@ -799,7 +808,7 @@ impl SteamClient {
             // A staged or resumed download closes Steam only now, to apply it.
             let (lease, stage) = match target {
                 Target::Held(lease) => (Ok(lease), None),
-                Target::InPlace(in_place) => (Ok(in_place.finish(&install_dir)), None),
+                Target::InPlace(in_place) => (in_place.finish(&install_dir), None),
                 Target::Staged(stage) => {
                     let applied = stage.apply(&client_clone, &game_name, &successful_depots);
                     (applied.await, Some(stage))

@@ -831,12 +831,31 @@ pub(super) fn skip_unreadable(
     Ok(())
 }
 
+/// Never close Steam mid-download.
+pub(super) fn refuse_to_apply(
+    manifest_path: &Path,
+    download: &str,
+    running: impl Fn() -> bool,
+) -> Result<()> {
+    if steam_downloading_while(manifest_path, running) {
+        return Err(anyhow!(crate::core::error::TypedError::new(
+            ErrorKind::SteamDownloading,
+            format!(
+                "{download}, but Steam is downloading the game itself, so Aurelia left \
+                 Steam open and changed nothing. Run the command again once Steam is done"
+            ),
+        )));
+    }
+    Ok(())
+}
+
 /// Lease the record to apply a finished `download`, which a refusal says waits.
 pub(crate) async fn lease_to_apply(
     client: &SteamClient,
     manifest_path: &Path,
     download: &str,
 ) -> Result<Lease> {
+    refuse_to_apply(manifest_path, download, SteamClient::steam_is_running)?;
     match client.lease_steam_files(&[manifest_path]).await {
         Err(err) if classify(&err).kind == ErrorKind::SteamRunning => {
             Err(super::steam_running(download))

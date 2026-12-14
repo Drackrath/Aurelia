@@ -425,8 +425,8 @@ impl SteamClient {
     }
 }
 
-/// Add update-required (2) to `StateFlags`.
-pub(crate) fn mark_update_required(raw: &str) -> String {
+/// Set or clear update-required (2) in `StateFlags`.
+pub(crate) fn with_update_required(raw: &str, required: bool) -> String {
     let mut out: String = raw
         .lines()
         .map(|line| {
@@ -440,7 +440,8 @@ pub(crate) fn mark_update_required(raw: &str) -> String {
                 .nth(3)
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(4);
-            format!("{indent}\"StateFlags\"\t\t\"{}\"\n", flags | 2)
+            let flags = if required { flags | 2 } else { flags & !2 };
+            format!("{indent}\"StateFlags\"\t\t\"{flags}\"\n")
         })
         .collect();
     if !raw.ends_with('\n') {
