@@ -189,10 +189,13 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         .get_available_platforms(args.app_id)
         .await
         .context("failed to detect available platforms")?;
-    let platform = args
-        .platform
-        .map(Into::into)
-        .unwrap_or_else(|| auto_select_platform(&platforms, DepotPlatform::host()));
+    let platform = match args.platform {
+        Some(platform) => platform.into(),
+        None => client
+            .installed_platform(args.app_id, &cached_vdf)
+            .await
+            .unwrap_or_else(|| auto_select_platform(&platforms, DepotPlatform::host())),
+    };
 
     let library = match args.library.clone() {
         Some(library) => Some(library),

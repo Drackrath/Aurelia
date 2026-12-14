@@ -51,6 +51,14 @@ impl SteamClient {
             .ok_or_else(|| anyhow!("invalid appmanifest path {}", manifest.display()))
     }
 
+    /// The installed build's platform when its depots name one.
+    pub async fn installed_platform(&self, appid: u32, buffer: &[u8]) -> Option<DepotPlatform> {
+        let (installed, _) = self.local_manifest_info_for_appid(appid).await.ok()?;
+        let vdf = find_vdf_in_pics(buffer).ok()?;
+        let rows = pics_depots_value(&vdf)?.as_obj()?;
+        pics::installed_depot_platform(rows, appid, &installed)
+    }
+
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
