@@ -8,7 +8,8 @@ use crate::core::models::{
     ManifestSelection, OwnedGame, QrEvent, SessionState, SteamGuardReq,
 };
 use crate::library::cloud_sync::{
-    CloudClient, CloudPathResolver, UfsConfig, UfsRootOverride, UfsSaveSpec, default_cloud_root,
+    CloudClient, CloudPathResolver, SyncDirection, SyncOutcome, UfsConfig, UfsRootOverride,
+    UfsSaveSpec, default_cloud_root,
 };
 use crate::library::depot_browser::ManifestFileEntry;
 use crate::web::cm_list::get_cm_endpoints;
