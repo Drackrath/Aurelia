@@ -874,6 +874,43 @@ pub(crate) fn switch_language_in_manifest(
     switch_language_tail(out, language)
 }
 
+/// Whether both record the same choices.
+pub(crate) fn same_choices(old: &str, new: &str) -> bool {
+    choices(old) == choices(new)
+}
+
+/// State, config and DLC tags, unordered.
+fn choices(raw: &str) -> std::collections::BTreeSet<(String, String)> {
+    let mut found = std::collections::BTreeSet::new();
+    for (key, value) in block_pairs(raw) {
+        let key = key.to_ascii_lowercase();
+        if ["stateflags", "autoupdatebehavior", "installdir"].contains(&key.as_str()) {
+            found.insert((key, value.to_string()));
+        }
+    }
+    for name in ["UserConfig", "MountedConfig"] {
+        let Some(block) = top_level_block(raw, name) else {
+            continue;
+        };
+        for (key, value) in block_pairs(block) {
+            found.insert((
+                format!("{name}/{}", key.to_ascii_lowercase()),
+                value.to_string(),
+            ));
+        }
+        for (key, start, end) in child_blocks(block) {
+            found.insert((format!("{name}/{key}"), block[start..=end].to_string()));
+        }
+    }
+    let depots = top_level_block(raw, "InstalledDepots").map(depot_entries);
+    for depot in depots.unwrap_or_default() {
+        if let Some(dlc) = depot.dlc {
+            found.insert((format!("depot/{}", depot.id), dlc.to_string()));
+        }
+    }
+    found
+}
+
 /// Tag installed `depots` that `dlc` maps to a DLC with its `dlcappid`.
 pub(crate) fn tag_dlc_depots(
     raw: &str,

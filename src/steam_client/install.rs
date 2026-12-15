@@ -805,11 +805,51 @@ impl SteamClient {
                 state.status_text = "Download complete".to_string();
             }
 
+            let owner = client_clone.steam_id();
+            let record = |old: Option<&str>| -> Result<String> {
+                if dlc_appid.is_some() {
+                    // Register the DLC's depots into the base game's manifest (enable it).
+                    let old = old.context("the file is missing")?;
+                    return super::manifests::enable_dlc_text(old, appid, &successful_depots);
+                }
+                let spec = AppManifestSpec {
+                    appid,
+                    game_name: &game_name,
+                    installdir: &installdir,
+                    installed_depots: successful_depots.clone(),
+                    buildid: build_id.as_deref(),
+                    fully_installed: true,
+                    pin_updates,
+                    language: recorded_language.as_deref(),
+                    platform_override,
+                    owner,
+                };
+                let rendered = super::manifests::render_appmanifest(old, spec);
+                let tagged =
+                    super::manifests::tag_dlc_depots(&rendered, &successful_depots, &dlc_tags);
+                // A chosen set: Steam honours it.
+                Ok(if dlcs.is_all() {
+                    tagged
+                } else {
+                    super::dlc::record_dlc_choice(&tagged, &skipped_dlcs, &kept_dlcs)
+                })
+            };
+
             // A staged or resumed download closes Steam only now, to apply it.
             let (lease, stage) = match target {
                 Target::Held(lease) => (Ok(lease), None),
                 Target::InPlace(in_place) => (in_place.finish(&install_dir), None),
                 Target::Staged(stage) => {
+                    // Choices can change without files.
+                    let recorded = std::fs::read_to_string(&manifest_path).is_ok_and(|old| {
+                        record(Some(&old))
+                            .is_ok_and(|new| super::manifests::same_choices(&old, &new))
+                    });
+                    if recorded && stage.current(build_id.as_deref()) {
+                        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                        emit_completed(&tx, "completed: already installed").await;
+                        return;
+                    }
                     let applied = stage.apply(&client_clone, &game_name, &successful_depots);
                     (applied.await, Some(stage))
                 }
@@ -828,36 +868,7 @@ impl SteamClient {
                 }
             };
 
-            let manifest_result = if dlc_appid.is_some() {
-                // Register the DLC's depots into the base game's manifest (enable it).
-                lease.edit(&manifest_path, |raw| {
-                    super::manifests::enable_dlc_text(raw, appid, &successful_depots)
-                })
-            } else {
-                let spec = AppManifestSpec {
-                    appid,
-                    game_name: &game_name,
-                    installdir: &installdir,
-                    installed_depots: successful_depots.clone(),
-                    buildid: build_id.as_deref(),
-                    fully_installed: true,
-                    pin_updates,
-                    language: recorded_language.as_deref(),
-                    platform_override,
-                    owner: client_clone.steam_id(),
-                };
-                lease.rewrite(&manifest_path, |old| {
-                    let rendered = super::manifests::render_appmanifest(old, spec);
-                    let tagged =
-                        super::manifests::tag_dlc_depots(&rendered, &successful_depots, &dlc_tags);
-                    // A chosen set: Steam honours it.
-                    Ok(if dlcs.is_all() {
-                        tagged
-                    } else {
-                        super::dlc::record_dlc_choice(&tagged, &skipped_dlcs, &kept_dlcs)
-                    })
-                })
-            };
+            let manifest_result = lease.rewrite(&manifest_path, record);
             let manifest_result = manifest_result.and_then(|()| match &switch {
                 Some(switch) => {
                     switch.finish(&lease, &install_dir, &manifest_path, &successful_depots)
