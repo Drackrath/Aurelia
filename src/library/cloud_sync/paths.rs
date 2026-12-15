@@ -77,8 +77,14 @@ impl CloudPathResolver {
         let Some(id) = self.steam_id else {
             return path.to_string();
         };
-        let path = replace_ignore_ascii_case(path, "{64BitSteamID}", &id.to_string());
-        replace_ignore_ascii_case(&path, "{Steam3AccountID}", &(id as u32).to_string())
+        static STEAM_ID_64: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\{64BitSteamID\}").unwrap());
+        static STEAM_ID_3: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\{Steam3AccountID\}").unwrap());
+        let path = STEAM_ID_64.replace_all(path, regex::NoExpand(&id.to_string()));
+        STEAM_ID_3
+            .replace_all(&path, regex::NoExpand(&(id as u32).to_string()))
+            .into_owned()
     }
 
     /// Point `%Win*%` root tokens at a Proton/wine prefix (the `pfx` directory that
