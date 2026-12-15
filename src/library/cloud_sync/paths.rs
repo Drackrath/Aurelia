@@ -72,13 +72,13 @@ impl CloudPathResolver {
         out
     }
 
-    /// Fill `{64BitSteamID}` and `{Steam3AccountID}`.
+    /// Fill `{64BitSteamID}` and `{Steam3AccountID}`, ignoring case.
     pub fn substitute_ids(&self, path: &str) -> String {
         let Some(id) = self.steam_id else {
             return path.to_string();
         };
-        path.replace("{64BitSteamID}", &id.to_string())
-            .replace("{Steam3AccountID}", &(id as u32).to_string())
+        let path = replace_ignore_ascii_case(path, "{64BitSteamID}", &id.to_string());
+        replace_ignore_ascii_case(&path, "{Steam3AccountID}", &(id as u32).to_string())
     }
 
     /// Point `%Win*%` root tokens at a Proton/wine prefix (the `pfx` directory that
@@ -396,6 +396,20 @@ fn resolve_native_root_token(token: RootToken) -> Option<PathBuf> {
             .or_else(|| home().map(|h| h.join(".config"))),
         _ => None,
     }
+}
+
+fn replace_ignore_ascii_case(haystack: &str, needle: &str, with: &str) -> String {
+    let lower = haystack.to_ascii_lowercase();
+    let needle = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut last = 0;
+    for (at, _) in lower.match_indices(&needle) {
+        out.push_str(&haystack[last..at]);
+        out.push_str(with);
+        last = at + needle.len();
+    }
+    out.push_str(&haystack[last..]);
+    out
 }
 
 pub fn default_cloud_root(steam_id: u64, appid: u32) -> Result<PathBuf> {

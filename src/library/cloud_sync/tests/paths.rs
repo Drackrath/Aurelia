@@ -198,6 +198,19 @@ fn steam_id_placeholders_substituted() {
 }
 
 #[test]
+fn steam_id_placeholders_ignore_case() {
+    let r = CloudPathResolver::new(PathBuf::from("/r"), None).with_steam_id(76561197960287930);
+    assert_eq!(
+        r.substitute_ids("The Last of Us Part I/users/{Steam3AccountId}/savedata/"),
+        "The Last of Us Part I/users/22202/savedata/"
+    );
+    assert_eq!(
+        r.substitute_ids("{64bitsteamid}/{STEAM3ACCOUNTID}/{Other}"),
+        "76561197960287930/22202/{Other}"
+    );
+}
+
+#[test]
 fn discovery_finds_saves_under_substituted_id_and_override() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("linuxsaves/company/Game/76561197960287930");
