@@ -71,7 +71,10 @@ fn cancel_kills_the_workers_too() {
     let fake = FakeReplay::new();
     let cancel = ShaderCancel::default();
     let handle = cancel.clone();
-    let cb = on_progress(move || handle.cancel());
+    let cb = on_progress(move || {
+        assert!(handle.is_replaying());
+        handle.cancel();
+    });
     let env = HashMap::new();
     let replay = precache(fake.dir(), &env, false, Some(&cb), &cancel);
     let out = block_on(async { tokio::time::timeout(Duration::from_secs(20), replay).await });
@@ -79,6 +82,7 @@ fn cancel_kills_the_workers_too() {
         out.expect("cancel ends it").unwrap(),
         ShaderEvent::Skipped("cancelled".into())
     );
+    assert!(!cancel.is_replaying());
     fake.assert_worker_dies();
     // Unfinished: the next launch replays.
     assert!(!fake.dir().join(FOZ_DIR).join(MARKER).exists());

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 
@@ -41,29 +42,49 @@ pub type ShaderProgressFn = Arc<dyn Fn(ShaderEvent) + Send + Sync>;
 /// Stops a replay; clones share it.
 ///
 /// The game launches anyway.
-#[derive(Clone)]
-pub struct ShaderCancel(Arc<tokio::sync::watch::Sender<bool>>);
+#[derive(Clone, Default)]
+pub struct ShaderCancel(Arc<CancelState>);
 
-impl Default for ShaderCancel {
-    fn default() -> Self {
-        Self(Arc::new(tokio::sync::watch::Sender::new(false)))
+#[derive(Default)]
+struct CancelState {
+    cancelled: tokio::sync::watch::Sender<bool>,
+    replaying: AtomicBool,
+}
+
+/// Marks a replay as running.
+struct Replaying<'a>(&'a AtomicBool);
+
+impl Drop for Replaying<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
 impl ShaderCancel {
     /// Kill the replay, running or upcoming.
     pub fn cancel(&self) {
-        self.0.send_replace(true);
+        self.0.cancelled.send_replace(true);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        *self.0.borrow()
+        *self.0.cancelled.borrow()
+    }
+
+    /// Whether a replay runs right now.
+    pub fn is_replaying(&self) -> bool {
+        self.0.replaying.load(Ordering::SeqCst)
+    }
+
+    fn replaying(&self) -> Replaying<'_> {
+        self.0.replaying.store(true, Ordering::SeqCst);
+        Replaying(&self.0.replaying)
     }
 
     /// Resolves once cancelled.
     async fn cancelled(&self) {
         // The sender outlives this borrow.
-        let _ = self.0.subscribe().wait_for(|cancelled| *cancelled).await;
+        let mut cancelled = self.0.cancelled.subscribe();
+        let _ = cancelled.wait_for(|cancelled| *cancelled).await;
     }
 }
 
@@ -388,6 +409,7 @@ pub async fn precache(
     let mut replay = Replay::spawn(cmd)
         .await
         .with_context(|| format!("failed starting {}", replayer.display()))?;
+    let _replaying = cancel.replaying();
     emit(ShaderEvent::Started {
         databases: dbs.len(),
     });

@@ -526,7 +526,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             };
             cmd_play(app_id, run, target, wait, no_update, json).await
         }
-        Command::Shaders { app_id, force } => cmd_shaders(app_id, force, json).await,
+        Command::Shaders {
+            app_id, skip: true, ..
+        } => cmd_shaders_skip(app_id, json),
+        Command::Shaders { app_id, force, .. } => cmd_shaders(app_id, force, json).await,
         Command::LaunchTargets { app_id, steam } => cmd_launch_targets(app_id, steam, json).await,
         Command::Running => cmd_running(json),
         Command::Stop { app_id, force } => cmd_stop(app_id, force, json).await,
