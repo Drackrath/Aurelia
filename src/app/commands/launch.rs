@@ -882,6 +882,7 @@ pub(crate) async fn cmd_play(
                     on_event: Some(shader_reporter(json, true)),
                 },
                 on_runtime: Some(runtime_reporter(json)),
+                on_cloud: None,
             },
         )
         .await

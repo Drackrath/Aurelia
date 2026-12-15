@@ -8,7 +8,8 @@ use crate::core::models::{
     ManifestSelection, OwnedGame, QrEvent, SessionState, SteamGuardReq,
 };
 use crate::library::cloud_sync::{
-    CloudClient, CloudPathResolver, UfsConfig, UfsRootOverride, UfsSaveSpec, default_cloud_root,
+    CloudClient, CloudPathResolver, SyncDirection, SyncOutcome, UfsConfig, UfsRootOverride,
+    UfsSaveSpec, default_cloud_root,
 };
 use crate::library::depot_browser::ManifestFileEntry;
 use crate::web::cm_list::get_cm_endpoints;
@@ -148,10 +149,10 @@ mod library;
 mod manage;
 
 pub use launch::{
-    LaunchFlags, LaunchTargetChoice, PinnedBuild, build_not_installed, check_launch_option_target,
-    find_launch_option, forced_steam_reason, hide_uninstalled_launch_options,
-    launch_executable_installed, launch_targets, pinned_build_state, require_windows_build,
-    select_launch_entry,
+    CloudSyncFn, LaunchFlags, LaunchTargetChoice, PinnedBuild, TargetCallback, build_not_installed,
+    check_launch_option_target, find_launch_option, forced_steam_reason,
+    hide_uninstalled_launch_options, launch_executable_installed, launch_targets,
+    pinned_build_state, require_windows_build, select_launch_entry,
 };
 
 mod cloudconfig;

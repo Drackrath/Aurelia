@@ -9,6 +9,10 @@ use crate::core::acf;
 /// Called with the resolved launch target.
 pub type TargetCallback = dyn Fn(Option<&str>) + Send + Sync;
 
+/// Called with each cloud sync result, before and after the game.
+pub type CloudSyncFn =
+    Arc<dyn Fn(SyncDirection, Result<&SyncOutcome, &anyhow::Error>) + Send + Sync>;
+
 /// Launch switches for one `play`.
 #[derive(Clone, Default)]
 pub struct LaunchFlags {
@@ -24,6 +28,7 @@ pub struct LaunchFlags {
     pub shaders: crate::launch::shaders::ShaderLaunch,
     /// Runtime install and use.
     pub on_runtime: Option<crate::launch::linux_runtime::RuntimeEventFn>,
+    pub on_cloud: Option<CloudSyncFn>,
 }
 
 /// Pick the launch entry to run.
@@ -433,6 +438,7 @@ impl SteamClient {
             prefer_native_target,
             shaders,
             on_runtime,
+            on_cloud,
         } = flags;
         let steam_enabled = steam_enabled || forced_steam_reason(app).is_some();
 
@@ -603,7 +609,11 @@ impl SteamClient {
             // Conflict-safe: a divergent save is left untouched (never clobbered),
             // so the user can resolve it via `cloud sync` / the Heroic chooser. The
             // game launches with whatever is currently on disk.
-            match client.sync_down(app.app_id, &resolver).await {
+            let down = client.sync_down(app.app_id, &resolver).await;
+            if let Some(report) = &on_cloud {
+                report(SyncDirection::Down, down.as_ref());
+            }
+            match down {
                 Ok(outcome) => {
                     if outcome.has_conflicts() {
                         tracing::warn!(
@@ -673,6 +683,7 @@ impl SteamClient {
                     prefer_native_target,
                     shaders,
                     on_runtime,
+                    on_cloud: None,
                 },
             )
             .await?
@@ -734,7 +745,11 @@ impl SteamClient {
             // The game has already run and exited, so a cloud-upload failure must not
             // be surfaced as a launch failure. Log it and continue (this mirrors the
             // best-effort sync_down before launch).
-            match client.sync_up(app.app_id, resolver, &cloud_specs).await {
+            let up = client.sync_up(app.app_id, resolver, &cloud_specs).await;
+            if let Some(report) = &on_cloud {
+                report(SyncDirection::Up, up.as_ref());
+            }
+            match up {
                 Ok(outcome) if outcome.has_conflicts() => tracing::warn!(
                     appid = app.app_id,
                     "{} Cloud save(s) diverged on upload — left untouched; resolve with `aurelia cloud sync`",
