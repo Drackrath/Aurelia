@@ -314,6 +314,11 @@ pub(crate) async fn install_with(
         .unwrap_or_default();
 
     let prior = backlog::get(app_id);
+    let records = aurelia::steam_client::steam_records(
+        &appmanifest(&library_root, app_id),
+        app_id,
+        &aurelia::library::all_library_roots().await,
+    );
     // Recorded first, so a crash stays resumable.
     let started = aurelia::core::time::now_unix();
     let mut record = backlog::BacklogEntry {
@@ -324,6 +329,7 @@ pub(crate) async fn install_with(
         library: library_root.clone(),
         install_dir: None,
         is_dlc,
+        new_install: !is_dlc && !backlog::installed_in(&records),
         restart_steam,
         language: language.clone(),
         steam_deck,
