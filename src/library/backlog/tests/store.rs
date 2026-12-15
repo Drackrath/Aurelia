@@ -1,6 +1,6 @@
 use super::super::*;
 
-fn entry(app_id: u32, state: BacklogState) -> BacklogEntry {
+pub(super) fn entry(app_id: u32, state: BacklogState) -> BacklogEntry {
     BacklogEntry {
         app_id,
         name: format!("Game {app_id}"),
@@ -9,6 +9,7 @@ fn entry(app_id: u32, state: BacklogState) -> BacklogEntry {
         library: "/lib".into(),
         install_dir: None,
         is_dlc: false,
+        new_install: true,
         restart_steam: false,
         language: None,
         steam_deck: false,

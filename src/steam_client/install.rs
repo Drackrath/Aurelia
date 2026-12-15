@@ -326,7 +326,14 @@ impl SteamClient {
             (dir, mp, installdir)
         };
 
-        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
+        let steam_records = super::stage::steam_records(
+            &manifest_path,
+            appid,
+            &crate::library::all_library_roots().await,
+        );
+        for record in &steam_records {
+            super::stage::refuse_while_steam_downloads(record, &game_name)?;
+        }
 
         // Same language source order as Steam.
         let manifest_language = std::fs::read_to_string(&manifest_path)
@@ -773,7 +780,12 @@ impl SteamClient {
                             quiet_abort: Arc::default(),
                             manifests: target.stage().map(|stage| &stage.manifests),
                         },
-                        || super::stage::steam_downloading(&manifest_path).then_some(()),
+                        || {
+                            steam_records
+                                .iter()
+                                .any(|r| super::stage::steam_downloading(r))
+                                .then_some(())
+                        },
                     )
                     .await;
                     // Downloaded files stay for resume.

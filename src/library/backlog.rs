@@ -64,6 +64,9 @@ pub struct BacklogEntry {
     /// DLC content lives in the base game.
     #[serde(default)]
     pub is_dlc: bool,
+    /// Installed nowhere when it began.
+    #[serde(default)]
+    pub new_install: bool,
     #[serde(default)]
     pub restart_steam: bool,
     /// Explicit `--language`, which a fresh install records nowhere else.
@@ -224,14 +227,39 @@ pub fn deletable_dir(entry: &BacklogEntry) -> Option<PathBuf> {
     if dir.parent() != Some(common.as_path()) || !crate::core::paths::is_safe_dir_name(name) {
         return None;
     }
-    let manifest = Path::new(&entry.library)
-        .join("steamapps")
-        .join(format!("appmanifest_{}.acf", entry.app_id));
     // A finished install owns it.
-    if manifest.exists() {
+    if manifest_path(entry).exists() {
         return None;
     }
     Some(dir.clone())
+}
+
+/// The appmanifest `entry` installs.
+pub fn manifest_path(entry: &BacklogEntry) -> PathBuf {
+    Path::new(&entry.library)
+        .join("steamapps")
+        .join(format!("appmanifest_{}.acf", entry.app_id))
+}
+
+/// Whether any appmanifest records an install.
+pub fn installed_in(records: &[PathBuf]) -> bool {
+    records
+        .iter()
+        .any(|record| match std::fs::read_to_string(record) {
+            Ok(raw) => crate::core::acf::parse_app_manifest(&raw).fully_installed(),
+            // Unreadable may hide an install.
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        })
+}
+
+/// Steam finished `entry`'s install itself, per its appmanifest `manifest`.
+pub fn steam_finished(entry: &BacklogEntry, manifest: &crate::core::acf::AppManifest) -> bool {
+    // Updating an older copy finishes nothing.
+    entry.new_install
+        // A DLC's progress isn't in the base game's flags.
+        && !entry.is_dlc
+        && manifest.state_flags == Some(4)
+        && manifest.last_updated > entry.updated_at
 }
 
 #[cfg(test)]

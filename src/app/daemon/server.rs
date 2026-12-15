@@ -311,6 +311,7 @@ async fn auto_resume_installs() {
     if !auto {
         return;
     }
+    super::stage_sweep::forget_steam_finished().await;
     let ids = match backlog::load() {
         Ok(entries) => backlog::auto_resumable(&entries),
         Err(e) => {
