@@ -18,7 +18,8 @@ pub enum SteamMode {
 }
 
 /// Resolve the Steam-integration mode, reconciling the `--steam` flag with the
-/// configurable [`SteamWinePolicy`] and which Steam installs are present.
+/// configurable [`SteamWinePolicy`](crate::core::models::SteamWinePolicy) and
+/// which Steam installs are present.
 ///
 /// The policy is the authoritative knob, resolved per-game first
 /// (`aurelia config game <id> --steam-wine …`) and, when that is `Auto`, from the
