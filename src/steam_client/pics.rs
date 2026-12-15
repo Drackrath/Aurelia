@@ -81,14 +81,42 @@ pub(crate) fn installed_depot_platform(
         .filter(|row| depots::dlc_app(row, app_id).is_none())
         .filter_map(depots::depot_oslist)
         .collect();
-    let fits: Vec<DepotPlatform> = DepotPlatform::ALL
-        .into_iter()
-        .filter(|&p| oslists.iter().all(|&os| should_keep_depot(Some(os), p)))
-        .collect();
-    match fits[..] {
+    match platforms_keeping(&oslists)[..] {
         [platform] => Some(platform),
         _ => None,
     }
+}
+
+/// [`installed_depot_platform`] read from raw appinfo.
+pub(crate) fn installed_platform_in(
+    buffer: &[u8],
+    app_id: u32,
+    installed: &HashMap<u64, u64>,
+) -> Option<DepotPlatform> {
+    let vdf = find_vdf_in_pics(buffer).ok()?;
+    let rows = pics_depots_value(&vdf)?.as_obj()?;
+    installed_depot_platform(rows, app_id, installed)
+}
+
+/// Platforms that install all of `depots`.
+pub(crate) fn platforms_of_depots(
+    rows: &steam_vdf_parser::Obj<'_>,
+    depots: &[u32],
+) -> Vec<DepotPlatform> {
+    let oslists: Vec<&str> = depots
+        .iter()
+        .filter_map(|depot| rows.get(&depot.to_string()))
+        .filter_map(depots::depot_oslist)
+        .collect();
+    platforms_keeping(&oslists)
+}
+
+/// Platforms every one of `oslists` fits.
+fn platforms_keeping(oslists: &[&str]) -> Vec<DepotPlatform> {
+    DepotPlatform::ALL
+        .into_iter()
+        .filter(|&p| oslists.iter().all(|&os| should_keep_depot(Some(os), p)))
+        .collect()
 }
 
 /// Platforms some depot's oslist names, in `ALL` order. `[Windows]` when none does.
