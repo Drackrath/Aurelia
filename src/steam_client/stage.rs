@@ -33,7 +33,7 @@ pub(super) fn steam_downloading_while(manifest_path: &Path, running: impl Fn() -
 }
 
 /// `appid`'s appmanifest in `manifest_path`'s library and in each of `roots`.
-pub(crate) fn steam_records(manifest_path: &Path, appid: u32, roots: &[PathBuf]) -> Vec<PathBuf> {
+pub fn steam_records(manifest_path: &Path, appid: u32, roots: &[PathBuf]) -> Vec<PathBuf> {
     let file = format!("appmanifest_{appid}.acf");
     let others = roots.iter().map(|root| root.join("steamapps").join(&file));
     std::iter::once(manifest_path.to_path_buf())

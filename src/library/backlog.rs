@@ -224,14 +224,24 @@ pub fn deletable_dir(entry: &BacklogEntry) -> Option<PathBuf> {
     if dir.parent() != Some(common.as_path()) || !crate::core::paths::is_safe_dir_name(name) {
         return None;
     }
-    let manifest = Path::new(&entry.library)
-        .join("steamapps")
-        .join(format!("appmanifest_{}.acf", entry.app_id));
     // A finished install owns it.
-    if manifest.exists() {
+    if manifest_path(entry).exists() {
         return None;
     }
     Some(dir.clone())
+}
+
+/// The appmanifest `entry` installs.
+pub fn manifest_path(entry: &BacklogEntry) -> PathBuf {
+    Path::new(&entry.library)
+        .join("steamapps")
+        .join(format!("appmanifest_{}.acf", entry.app_id))
+}
+
+/// Steam finished `entry`'s install itself, per its appmanifest `manifest`.
+pub fn steam_finished(entry: &BacklogEntry, manifest: &crate::core::acf::AppManifest) -> bool {
+    // A DLC's progress isn't in the base game's flags.
+    !entry.is_dlc && manifest.state_flags == Some(4) && manifest.last_updated > entry.updated_at
 }
 
 #[cfg(test)]
