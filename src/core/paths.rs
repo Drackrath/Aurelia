@@ -266,23 +266,6 @@ pub fn game_save_prefix(
     steam_wineprefix_for_game(config, app_id, user_configs, install_path)
 }
 
-/// Like [`game_save_prefix`], but for right before the game starts. On a first launch Proton
-/// hasn't made `pfx/drive_c` yet, so that picks the `WINEPREFIX` the game never reads and the
-/// cloud restore lands in the wrong place. Proton merges into an existing prefix, so just use
-/// the compat one.
-pub fn launch_save_prefix(
-    config: &crate::core::config::LauncherConfig,
-    app_id: u32,
-    user_configs: &crate::core::models::UserConfigStore,
-    install_path: Option<&Path>,
-    via_proton: bool,
-) -> std::path::PathBuf {
-    if via_proton {
-        return proton_compat_prefix(config, app_id, install_path);
-    }
-    game_save_prefix(config, app_id, user_configs, install_path)
-}
-
 /// Resolve `rel` under `base`, ignoring case.
 ///
 /// Exact component matches win; `None` if missing. Names come from the directory

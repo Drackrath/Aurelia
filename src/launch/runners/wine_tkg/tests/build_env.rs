@@ -5,7 +5,7 @@ use crate::steam_client::{LaunchInfo, LaunchTarget};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-fn mock_context() -> LaunchContext {
+pub(super) fn mock_context() -> LaunchContext {
     LaunchContext {
         app: LibraryGame {
             app_id: 123,
