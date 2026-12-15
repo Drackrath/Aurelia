@@ -104,6 +104,8 @@ pub struct PipelineContext {
     pub steam_enabled: bool,
     /// `play --skip-shaders`: no replay.
     pub skip_shaders: bool,
+    /// Stops the shader replay.
+    pub shader_cancel: crate::launch::shaders::ShaderCancel,
     /// Shader replay progress for the caller.
     pub on_shader_event: Option<crate::launch::shaders::ShaderProgressFn>,
     /// Runtime events for the caller.
@@ -228,6 +230,7 @@ impl PipelineContext {
             linux_runtime: None,
             steam_enabled: false,
             skip_shaders: false,
+            shader_cancel: Default::default(),
             on_shader_event: None,
             on_runtime_event: None,
             resolved_install_dir: None,

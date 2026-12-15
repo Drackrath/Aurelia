@@ -195,7 +195,8 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
         .map(|(k, v)| (k.to_string(), std::env::var(k).unwrap_or(v)))
         .collect();
     let reporter = shader_reporter(json, false);
-    let outcome = shaders::precache(&dir, &env, force, Some(&reporter)).await?;
+    let outcome =
+        shaders::precache(&dir, &env, force, Some(&reporter), &Default::default()).await?;
     let (status, done, total, reason) = match &outcome {
         ShaderEvent::Finished { done, total } => ("processed", *done, *total, None),
         ShaderEvent::Skipped(reason) => ("skipped", 0, 0, Some(reason.as_str())),
@@ -880,6 +881,7 @@ pub(crate) async fn cmd_play(
                 shaders: aurelia::launch::shaders::ShaderLaunch {
                     skip: wait.skip_shaders,
                     on_event: Some(shader_reporter(json, true)),
+                    cancel: Default::default(),
                 },
                 on_runtime: Some(runtime_reporter(json)),
                 on_cloud: None,

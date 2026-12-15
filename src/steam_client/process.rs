@@ -689,6 +689,7 @@ NoSavePersonalInfo=1
         ctx.steam_enabled = steam_enabled;
         ctx.skip_shaders = shaders.skip;
         ctx.on_shader_event = shaders.on_event;
+        ctx.shader_cancel = shaders.cancel;
         ctx.on_runtime_event = on_runtime;
 
         if let Ok(config_dir) = crate::core::config::config_dir() {

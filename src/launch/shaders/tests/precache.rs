@@ -113,6 +113,8 @@ fn replayer_override_wins() {
             Some(PathBuf::from("/opt/fossilize_replay"))
         );
     }
+    // Other tests set the override.
+    let _env = EnvGuard::set(&[("AURELIA_FOSSILIZE_REPLAY", None)]);
     let tmp = tempfile::tempdir().unwrap();
     touch(&tmp.path().join("ubuntu12_64/fossilize_replay"), b"");
     assert_eq!(
@@ -124,9 +126,15 @@ fn replayer_override_wins() {
 #[tokio::test]
 async fn nothing_to_replay_is_skipped() {
     let tmp = tempfile::tempdir().unwrap();
-    let out = precache(tmp.path(), &HashMap::new(), false, None)
-        .await
-        .unwrap();
+    let out = precache(
+        tmp.path(),
+        &HashMap::new(),
+        false,
+        None,
+        &ShaderCancel::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(out, ShaderEvent::Skipped(_)));
 }
 
@@ -142,7 +150,9 @@ async fn replays_a_real_cache() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = events.clone();
     let cb: ShaderProgressFn = Arc::new(move |e| sink.lock().unwrap().push(e));
-    let first = precache(&dir, &env, true, Some(&cb)).await.unwrap();
+    let first = precache(&dir, &env, true, Some(&cb), &ShaderCancel::default())
+        .await
+        .unwrap();
     let ShaderEvent::Finished { done, total } = first else {
         panic!("{first:?}");
     };
@@ -159,7 +169,9 @@ async fn replays_a_real_cache() {
             || dir.join("mesa_shader_cache_db").exists()
     );
     // Unchanged inputs: no second replay.
-    let second = precache(&dir, &env, false, None).await.unwrap();
+    let second = precache(&dir, &env, false, None, &ShaderCancel::default())
+        .await
+        .unwrap();
     assert_eq!(
         second,
         ShaderEvent::Skipped("shaders already processed".into())
