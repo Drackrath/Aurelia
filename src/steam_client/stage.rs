@@ -606,6 +606,31 @@ pub fn find_stages(roots: &[PathBuf]) -> Vec<FoundStage> {
                 });
             }
         }
+        // Left by Steam's uninstall: no appmanifest.
+        let staging = steamapps.join("aurelia-staging");
+        let Ok(entries) = std::fs::read_dir(&staging) else {
+            continue;
+        };
+        let mut orphans = HashSet::new();
+        for entry in entries.flatten() {
+            // `<id>`, `<id>.old` or `<id>.target`.
+            let name = entry.file_name();
+            let Some(app_id) = name
+                .to_str()
+                .and_then(|n| n.split('.').next())
+                .and_then(|n| n.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let manifest_path = steamapps.join(format!("appmanifest_{app_id}.acf"));
+            if !manifest_path.exists() && orphans.insert(app_id) {
+                found.push(FoundStage {
+                    app_id,
+                    dir: staging.join(app_id.to_string()),
+                    manifest_path,
+                });
+            }
+        }
     }
     found
 }
@@ -636,8 +661,11 @@ pub(super) fn stage_obsolete(
 
 /// Drop `stage` once no update needs it.
 pub async fn drop_stage_if_unneeded(client: Option<&SteamClient>, stage: &FoundStage) -> bool {
-    let Ok(raw) = std::fs::read_to_string(&stage.manifest_path) else {
-        return false;
+    let raw = match std::fs::read_to_string(&stage.manifest_path) {
+        Ok(raw) => raw,
+        // Uninstalled outside Aurelia.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return remove_stage(stage).await,
+        Err(_) => return false,
     };
     let manifest = acf::parse_app_manifest(&raw);
     // Steam's update pending, running or unqueued.
@@ -670,6 +698,11 @@ pub async fn drop_stage_if_unneeded(client: Option<&SteamClient>, stage: &FoundS
     if !stage_obsolete(&target, &installed, remote.as_ref(), steam_updated_since) {
         return false;
     }
+    remove_stage(stage).await
+}
+
+/// Remove `stage`; always true.
+async fn remove_stage(stage: &FoundStage) -> bool {
     tracing::info!(
         "No update needs the stage for {}; removing {}",
         stage.app_id,

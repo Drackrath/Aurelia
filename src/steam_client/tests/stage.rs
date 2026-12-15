@@ -585,6 +585,31 @@ fn applying_waits_while_steam_downloads_the_game() {
     assert!(stage::refuse_to_apply(&manifest_path, "Game is downloaded", || true).is_ok());
 }
 
+#[tokio::test]
+async fn a_stage_steam_uninstalled_goes() {
+    let library = tempfile::tempdir().unwrap();
+    let steamapps = library.path().join("steamapps");
+    // No appmanifest: Steam uninstalled the game.
+    let (_, dir) = stamped_stage(&steamapps);
+    std::fs::create_dir_all(dir.with_extension("old")).unwrap();
+    let found = stage::find_stages(&[library.path().to_path_buf()]);
+    assert_eq!(found.len(), 1);
+    assert!(stage::drop_stage_if_unneeded(None, &found[0]).await);
+    assert!(!dir.exists());
+    assert!(!dir.with_extension("old").exists());
+    assert!(!dir.with_extension("target").exists());
+}
+
+#[test]
+fn a_stage_crash_leftover_is_found_without_the_stage() {
+    let library = tempfile::tempdir().unwrap();
+    let staging = library.path().join("steamapps/aurelia-staging");
+    std::fs::create_dir_all(staging.join("10.old")).unwrap();
+    let found = stage::find_stages(&[library.path().to_path_buf()]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].app_id, 10);
+}
+
 #[test]
 fn steam_records_cover_every_library_once() {
     let target = PathBuf::from("/a/steamapps/appmanifest_10.acf");
