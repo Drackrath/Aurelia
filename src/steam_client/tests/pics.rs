@@ -194,3 +194,20 @@ fn ea_url_entry_is_a_windows_build() {
         [LaunchTarget::WindowsProton]
     );
 }
+
+#[test]
+fn depot_platforms_are_those_all_depots_fit() {
+    use DepotPlatform::{Linux, Macos, Windows};
+    let appinfo = br#""appinfo" { "depots" {
+        "11" { "config" { "oslist" "windows" } }
+        "12" { "config" { "oslist" "windows,linux" } }
+        "13" { "config" { "oslist" "linux" } }
+        "14" { "manifests" { } }
+    } }"#;
+    let of = |depots: &[u32]| SteamClient::depot_platforms(appinfo, depots);
+    assert_eq!(of(&[11]), [Windows]);
+    assert_eq!(of(&[12, 13, 14]), [Linux]);
+    assert!(of(&[11, 13]).is_empty());
+    // Shared and unlisted depots fit any.
+    assert_eq!(of(&[14, 99]), [Windows, Linux, Macos]);
+}

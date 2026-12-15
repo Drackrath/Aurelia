@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::output::table::Table;
+use aurelia::steam_client::PlatformOverride;
 
 pub(crate) async fn cmd_available(app_id: u32, json: bool) -> Result<()> {
     // `is_game_available` only reads the local appmanifest and checks the files on
@@ -183,29 +184,37 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         .await?
         .with_steam_restart(args.restart_steam);
 
-    // Auto-detect the platform for the non-pinned depots; overridden depots are
-    // force-included by install_game regardless of platform.
-    let (platforms, cached_vdf) = client
+    // Pinned depots ignore the platform.
+    let (available, cached_vdf) = client
         .get_available_platforms(args.app_id)
         .await
         .context("failed to detect available platforms")?;
-    let platform = match args.platform {
-        Some(platform) => platform.into(),
-        None => client
-            .installed_platform(args.app_id, &cached_vdf)
-            .await
-            .unwrap_or_else(|| auto_select_platform(&platforms, DepotPlatform::host())),
-    };
+    let pinned_depots: Vec<u32> = overrides.keys().copied().collect();
+    let installed = client.installed_platform(args.app_id, &cached_vdf).await;
+    let platform = downgrade_platform(
+        args.platform.map(Into::into),
+        installed,
+        &available,
+        &SteamClient::depot_platforms(&cached_vdf, &pinned_depots),
+        DepotPlatform::host(),
+    )?;
 
     let library = match args.library.clone() {
-        Some(library) => Some(library),
-        None => Some(
-            client
-                .install_library_root(args.app_id)
-                .await?
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        Some(library) => library,
+        None => client
+            .install_library_root(args.app_id)
+            .await?
+            .to_string_lossy()
+            .into_owned(),
+    };
+
+    // Same build: Steam may stay open.
+    let same_build = installed == Some(platform) && appmanifest(&library, args.app_id).exists();
+    let (platform_override, mapping) = if same_build {
+        (PlatformOverride::Keep, None)
+    } else {
+        let is_dlc = client.resolve_dlc_parent(args.app_id).await.is_some();
+        windows_build::plan_build(&client, args.app_id, platform, &available, is_dlc)?
     };
 
     if !json {
@@ -219,19 +228,36 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         for (d, m) in pairs {
             cli_println!("  depot {d} -> manifest {m}");
         }
+        if let Some(installed) = installed.filter(|&p| p != platform) {
+            cli_println!(
+                "Switching it from the {} build to the {} build.",
+                installed.as_str(),
+                platform.as_str()
+            );
+        }
     }
 
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(args.app_id, Arc::clone(&state))?;
+    // Steam swaps builds until recorded.
+    let mapping_lease = match &mapping {
+        Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
+        None => None,
+    };
+    let applied = mapping
+        .as_ref()
+        .map(|pending| windows_build::apply_mapping(pending, args.app_id, json))
+        .unwrap_or_default();
     let rx = client
         .install_game(
             args.app_id,
             platform,
             InstallOptions {
                 cached_vdf: Some(cached_vdf),
-                library_override: library,
+                library_override: Some(library),
                 manifest_overrides: Some(overrides.clone()),
                 branch: args.branch.clone(),
+                platform_override,
                 ..Default::default()
             },
             Arc::clone(&state),
@@ -265,12 +291,16 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
                 )
             })?;
     }
+    drop(mapping_lease);
     client.steam_restarted()?;
 
     if json {
         print_json(&serde_json::json!({
             "app_id": args.app_id,
             "status": "downgraded",
+            "platform": platform.as_str(),
+            "compat_tool": applied.added,
+            "compat_tool_removed": applied.removed,
             "pinned": pinned,
             "manifests": manifests_json(&overrides),
         }));

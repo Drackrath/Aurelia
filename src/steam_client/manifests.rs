@@ -54,9 +54,18 @@ impl SteamClient {
     /// The installed build's platform when its depots name one.
     pub async fn installed_platform(&self, appid: u32, buffer: &[u8]) -> Option<DepotPlatform> {
         let (installed, _) = self.local_manifest_info_for_appid(appid).await.ok()?;
-        let vdf = find_vdf_in_pics(buffer).ok()?;
-        let rows = pics_depots_value(&vdf)?.as_obj()?;
-        pics::installed_depot_platform(rows, appid, &installed)
+        pics::installed_platform_in(buffer, appid, &installed)
+    }
+
+    /// Platforms fitting all `depots`.
+    pub fn depot_platforms(buffer: &[u8], depots: &[u32]) -> Vec<DepotPlatform> {
+        find_vdf_in_pics(buffer)
+            .ok()
+            .and_then(|vdf| {
+                let rows = pics_depots_value(&vdf)?.as_obj()?;
+                Some(pics::platforms_of_depots(rows, depots))
+            })
+            .unwrap_or_else(|| DepotPlatform::ALL.to_vec())
     }
 
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {

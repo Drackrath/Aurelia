@@ -508,9 +508,7 @@ impl SteamClient {
 
     fn installed_depot_platform(&self, app: &LibraryGame, buffer: &[u8]) -> Option<DepotPlatform> {
         let (installed, ..) = self.local_manifest_info(app).ok()?;
-        let vdf = find_vdf_in_pics(buffer).ok()?;
-        let rows = pics_depots_value(&vdf)?.as_obj()?;
-        pics::installed_depot_platform(rows, app.app_id, &installed)
+        pics::installed_platform_in(buffer, app.app_id, &installed)
     }
 }
 

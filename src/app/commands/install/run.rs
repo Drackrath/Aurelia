@@ -1,7 +1,7 @@
 //! Install, dry run, resume and backlog.
 
 use super::*;
-use aurelia::steam_client::{DlcSelection, PlatformOverride};
+use aurelia::steam_client::DlcSelection;
 
 /// Prefer the Windows depot off a Mac; Proton runs it on Linux.
 ///
@@ -28,6 +28,52 @@ pub(super) fn auto_select_platform(
         .copied()
         .find(|p| platforms.contains(p))
         .unwrap_or(DepotPlatform::Windows)
+}
+
+/// A downgrade's platform, fitting `pinned`'s platforms.
+pub(super) fn downgrade_platform(
+    requested: Option<DepotPlatform>,
+    installed: Option<DepotPlatform>,
+    available: &[DepotPlatform],
+    pinned: &[DepotPlatform],
+    host: DepotPlatform,
+) -> Result<DepotPlatform> {
+    let names = |platforms: &[DepotPlatform]| {
+        let names: Vec<&str> = platforms.iter().map(|p| p.as_str()).collect();
+        names.join(", ")
+    };
+    let refuse = |message: String| Err(TypedError::new(ErrorKind::InvalidInput, message).into());
+    let Some(wanted) = requested else {
+        let auto = auto_select_platform(available, host);
+        return match installed
+            .into_iter()
+            .chain([auto])
+            .chain(available.iter().copied())
+            .find(|p| pinned.contains(p))
+        {
+            Some(platform) => Ok(platform),
+            None => refuse(
+                "the chosen depots belong to different platforms, so installing them \
+                 together would mix builds; downgrade one platform's depots"
+                    .to_string(),
+            ),
+        };
+    };
+    if !available.contains(&wanted) {
+        return refuse(format!(
+            "this app has no {} build (available: {})",
+            wanted.as_str(),
+            names(available)
+        ));
+    }
+    if !pinned.contains(&wanted) {
+        return refuse(format!(
+            "a chosen depot is not part of the {} build, so installing it would mix \
+             builds; choose that build's depots or another --platform",
+            wanted.as_str()
+        ));
+    }
+    Ok(wanted)
 }
 
 /// `aurelia install <app>` options.
@@ -94,7 +140,7 @@ pub(crate) struct InstallRequest {
 }
 
 /// `app_id`'s appmanifest in `library`.
-fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
+pub(super) fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
     library
         .as_ref()
         .join("steamapps")
@@ -161,7 +207,6 @@ pub(crate) async fn install_with(
             (chosen, Some(buffer), Some(platforms))
         }
     };
-    // Steam swaps dual-platform builds on start.
     let host = DepotPlatform::host();
     if host == DepotPlatform::Linux && !is_dlc && platforms.is_none() {
         let (found, buffer) = client
@@ -173,19 +218,7 @@ pub(crate) async fn install_with(
     }
     let available = platforms.as_deref().unwrap_or_default();
     let (platform_override, pending_mapping) =
-        if windows_build::steam_prefers_linux(host, platform, available, is_dlc) {
-            (
-                PlatformOverride::WindowsOnLinux,
-                windows_build::plan_mapping(client, app_id)?,
-            )
-        } else if windows_build::native_with_windows_twin(host, platform, available, is_dlc) {
-            (
-                PlatformOverride::Clear,
-                windows_build::plan_unmapping(client, app_id)?,
-            )
-        } else {
-            (PlatformOverride::Keep, None)
-        };
+        windows_build::plan_build(client, app_id, platform, available, is_dlc)?;
 
     // Fail before any download.
     let language = match language {
