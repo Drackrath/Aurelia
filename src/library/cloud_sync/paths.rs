@@ -404,20 +404,6 @@ fn resolve_native_root_token(token: RootToken) -> Option<PathBuf> {
     }
 }
 
-fn replace_ignore_ascii_case(haystack: &str, needle: &str, with: &str) -> String {
-    let lower = haystack.to_ascii_lowercase();
-    let needle = needle.to_ascii_lowercase();
-    let mut out = String::with_capacity(haystack.len());
-    let mut last = 0;
-    for (at, _) in lower.match_indices(&needle) {
-        out.push_str(&haystack[last..at]);
-        out.push_str(with);
-        last = at + needle.len();
-    }
-    out.push_str(&haystack[last..]);
-    out
-}
-
 pub fn default_cloud_root(steam_id: u64, appid: u32) -> Result<PathBuf> {
     let home = crate::core::config::home_dir()?;
     let account_id = steam_id as u32;
