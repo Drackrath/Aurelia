@@ -31,7 +31,7 @@ impl AppManifest {
         self.state_flags.is_some_and(|flags| flags & 2 != 0)
     }
 
-    /// Flags 256 or 1024, not 512.
+    /// 512: removed from queue, not paused.
     pub fn steam_downloading(&self) -> bool {
         self.state_flags
             .is_some_and(|flags| flags & (256 | 1024) != 0 && flags & 512 == 0)

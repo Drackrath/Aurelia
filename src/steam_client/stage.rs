@@ -296,7 +296,7 @@ impl Stage {
             && buildid.and_then(|b| b.parse().ok()) == Some(acf::parse_app_manifest(&raw).build_id)
     }
 
-    /// Steam's takeover since staging; pauses aren't.
+    /// Steam's takeover since staging; unqueueing isn't.
     pub(crate) fn steam_takeover(&self) -> Option<SteamTakeover> {
         if steam_downloading_while(&self.manifest_path, self.steam_running) {
             return Some(SteamTakeover::Downloading);
@@ -631,7 +631,7 @@ pub async fn drop_stage_if_unneeded(client: Option<&SteamClient>, stage: &FoundS
         return false;
     };
     let manifest = acf::parse_app_manifest(&raw);
-    // Steam's update pending, running or paused.
+    // Steam's update pending, running or unqueued.
     let busy = manifest
         .state_flags
         .is_none_or(|flags| flags & 4 == 0 || flags & (2 | 256 | 512 | 1024) != 0);

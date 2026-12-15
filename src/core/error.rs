@@ -96,8 +96,8 @@ impl ErrorKind {
                 "re-run with --unify to keep the destination copy, or --unify=source to replace it",
             ),
             Self::SteamDownloading => Some(
-                "let Steam finish, or pause its download, then run the command again; \
-                 Aurelia continues from what Steam installed",
+                "let Steam finish, or close Steam and keep it closed, then run the command \
+                 again; pausing the download in Steam is not enough",
             ),
             _ => None,
         }

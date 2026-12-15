@@ -189,7 +189,7 @@ fn commit_refuses_once_steam_changed_the_game() {
 }
 
 #[test]
-fn commit_goes_ahead_over_a_steam_update_paused_before_staging() {
+fn commit_goes_ahead_over_a_steam_update_unqueued_before_staging() {
     let (steamapps, files) = update();
     std::fs::create_dir_all(steamapps.path().join("downloading/10")).unwrap();
     let stage = downloaded(steamapps.path(), &files, 1540);
@@ -305,7 +305,7 @@ fn steam_finishing_an_update_is_a_takeover() {
 }
 
 #[test]
-fn steam_downloading_is_a_takeover_but_paused_is_not() {
+fn steam_downloading_is_a_takeover_but_unqueued_is_not() {
     let (steamapps, files) = update();
     let stage = staged_for_200(steamapps.path(), &files);
     let manifest_path = steamapps.path().join("appmanifest_10.acf");
@@ -317,7 +317,7 @@ fn steam_downloading_is_a_takeover_but_paused_is_not() {
     assert_eq!(stage.steam_takeover(), Some(SteamTakeover::Downloading));
     std::fs::write(&manifest_path, acf(4 | 256, 100)).unwrap();
     assert_eq!(stage.steam_takeover(), Some(SteamTakeover::Downloading));
-    // Paused.
+    // Removed from the queue.
     std::fs::write(&manifest_path, acf(1542, 100)).unwrap();
     assert_eq!(stage.steam_takeover(), None);
 }
@@ -334,7 +334,7 @@ fn a_closed_steams_download_record_is_no_takeover() {
 }
 
 #[test]
-fn cancelling_a_paused_steam_download_is_no_takeover() {
+fn cancelling_an_unqueued_steam_download_is_no_takeover() {
     let (steamapps, files) = update();
     let manifest_path = steamapps.path().join("appmanifest_10.acf");
     std::fs::write(&manifest_path, acf(1542, 100)).unwrap();
