@@ -51,7 +51,14 @@ impl PipelineStage for PrecacheShadersStage {
             return Ok(());
         }
         let env = spec.env.clone();
-        let outcome = shaders::precache(&dir, &env, false, ctx.on_shader_event.as_ref()).await;
+        let outcome = shaders::precache(
+            &dir,
+            &env,
+            false,
+            ctx.on_shader_event.as_ref(),
+            &ctx.shader_cancel,
+        )
+        .await;
         match outcome {
             Ok(ShaderEvent::Skipped(reason)) => {
                 tracing::info!(app_id = ctx.app_id, "shader pre-caching skipped: {reason}");

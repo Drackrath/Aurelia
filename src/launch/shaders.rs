@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 
@@ -38,12 +39,63 @@ pub enum ShaderPrecache {
 /// Callback for [`ShaderEvent`]s.
 pub type ShaderProgressFn = Arc<dyn Fn(ShaderEvent) + Send + Sync>;
 
+/// Stops a replay; clones share it.
+///
+/// The game launches anyway.
+#[derive(Clone, Default)]
+pub struct ShaderCancel(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: tokio::sync::watch::Sender<bool>,
+    replaying: AtomicBool,
+}
+
+/// Marks a replay as running.
+struct Replaying<'a>(&'a AtomicBool);
+
+impl Drop for Replaying<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl ShaderCancel {
+    /// Kill the replay, running or upcoming.
+    pub fn cancel(&self) {
+        self.0.cancelled.send_replace(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.0.cancelled.borrow()
+    }
+
+    /// Whether a replay runs right now.
+    pub fn is_replaying(&self) -> bool {
+        self.0.replaying.load(Ordering::SeqCst)
+    }
+
+    fn replaying(&self) -> Replaying<'_> {
+        self.0.replaying.store(true, Ordering::SeqCst);
+        Replaying(&self.0.replaying)
+    }
+
+    /// Resolves once cancelled.
+    async fn cancelled(&self) {
+        // The sender outlives this borrow.
+        let mut cancelled = self.0.cancelled.subscribe();
+        let _ = cancelled.wait_for(|cancelled| *cancelled).await;
+    }
+}
+
 /// Per-launch shader options.
 #[derive(Clone, Default)]
 pub struct ShaderLaunch {
     /// Skip the replay this time.
     pub skip: bool,
     pub on_event: Option<ShaderProgressFn>,
+    /// Keep a clone to cancel.
+    pub cancel: ShaderCancel,
 }
 
 /// `<steamapps>/shadercache/<appid>` for an install.
@@ -213,14 +265,105 @@ pub fn parse_progress(line: &str) -> Option<(u64, u64)> {
     Some((done.trim().parse().ok()?, total.trim().parse().ok()?))
 }
 
+/// A replay leading its process group.
+struct Replay {
+    child: tokio::process::Child,
+    /// Ends the spawning thread on drop.
+    _spawner: std::sync::mpsc::Sender<()>,
+}
+
+impl Replay {
+    /// Start `cmd` in its own group.
+    async fn spawn(mut cmd: tokio::process::Command) -> std::io::Result<Self> {
+        cmd.kill_on_drop(true);
+        // The replayer forks its workers.
+        #[cfg(unix)]
+        cmd.process_group(0);
+        // Ctrl+C misses it: die with Aurelia.
+        #[cfg(target_os = "linux")]
+        // SAFETY: prctl is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                }
+            });
+        }
+        // Death signals follow the spawning thread.
+        // Tokio retires threads; keep our own.
+        let (spawner, replay_gone) = std::sync::mpsc::channel();
+        let (tx, spawned) = tokio::sync::oneshot::channel();
+        let runtime = tokio::runtime::Handle::current();
+        std::thread::Builder::new()
+            .name("shader-replay".into())
+            .spawn(move || {
+                let _runtime = runtime.enter();
+                let _ = tx.send(cmd.spawn());
+                // Errors once the replay drops.
+                let _ = replay_gone.recv();
+            })?;
+        let child = spawned.await.map_err(std::io::Error::other)??;
+        Ok(Self {
+            child,
+            _spawner: spawner,
+        })
+    }
+
+    /// Kill the replayer and its workers.
+    fn kill(&mut self) {
+        // None once reaped: pid reusable.
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id() {
+            // SAFETY: unreaped leader pins the group.
+            unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        #[cfg(not(unix))]
+        let _ = self.child.start_kill();
+    }
+
+    /// Report progress until it exits.
+    async fn run(
+        &mut self,
+        emit: impl Fn(ShaderEvent),
+    ) -> std::io::Result<(std::process::ExitStatus, (u64, u64))> {
+        // Read inline: keeps output context.
+        let mut last = (0, 0);
+        if let Some(stderr) = self.child.stderr.take() {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Some(line) = lines.next_line().await.unwrap_or(None) {
+                if let Some(progress) = parse_progress(&line)
+                    && progress != last
+                {
+                    last = progress;
+                    emit(ShaderEvent::Progress {
+                        done: progress.0,
+                        total: progress.1,
+                    });
+                }
+            }
+        }
+        Ok((self.child.wait().await?, last))
+    }
+}
+
+impl Drop for Replay {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 /// Replay a game's pipelines into caches.
 ///
 /// `env`: the game's cache variables.
+/// `cancel`: ends as [`ShaderEvent::Skipped`].
 pub async fn precache(
     dir: &Path,
     env: &HashMap<String, String>,
     force: bool,
     on_event: Option<&ShaderProgressFn>,
+    cancel: &ShaderCancel,
 ) -> Result<ShaderEvent> {
     let emit = |e: ShaderEvent| {
         if let Some(cb) = on_event {
@@ -242,6 +385,10 @@ pub async fn precache(
     if !force && is_up_to_date(dir, &fp) {
         return Ok(ShaderEvent::Skipped("shaders already processed".into()));
     }
+    let cancelled = || ShaderEvent::Skipped("cancelled".into());
+    if cancel.is_cancelled() {
+        return Ok(cancelled());
+    }
     ensure_cache_dirs(dir).context("failed creating shader cache folders")?;
 
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -253,38 +400,31 @@ pub async fn precache(
         .envs(env)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(std::process::Stdio::piped());
     tracing::info!(
         "replaying {} pipeline database(s) with {}",
         dbs.len(),
         replayer.display()
     );
-    let mut child = cmd
-        .spawn()
+    let mut replay = Replay::spawn(cmd)
+        .await
         .with_context(|| format!("failed starting {}", replayer.display()))?;
+    let _replaying = cancel.replaying();
     emit(ShaderEvent::Started {
         databases: dbs.len(),
     });
 
-    // Read inline: keeps output context.
-    let mut last = (0, 0);
-    if let Some(stderr) = child.stderr.take() {
-        use tokio::io::AsyncBufReadExt;
-        let mut lines = tokio::io::BufReader::new(stderr).lines();
-        while let Some(line) = lines.next_line().await.unwrap_or(None) {
-            if let Some(progress) = parse_progress(&line)
-                && progress != last
-            {
-                last = progress;
-                emit(ShaderEvent::Progress {
-                    done: progress.0,
-                    total: progress.1,
-                });
-            }
-        }
-    }
-    let status = child.wait().await.context("fossilize_replay wait failed")?;
+    let finished = tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        run = replay.run(emit) => Some(run),
+    };
+    let Some(run) = finished else {
+        replay.kill();
+        let _ = replay.child.wait().await;
+        return Ok(cancelled());
+    };
+    let (status, last) = run.context("fossilize_replay wait failed")?;
     if !status.success() {
         bail!("fossilize_replay exited with {status}");
     }

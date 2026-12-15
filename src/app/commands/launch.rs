@@ -4,6 +4,7 @@ use crate::app::output::table::Table;
 use aurelia::compat::proc_admin;
 
 use crate::app::commands::common::*;
+use crate::app::commands::replays::ReplayGuard;
 
 use crate::app::cli::{PlatformArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
@@ -117,7 +118,11 @@ fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventF
     })
 }
 
-fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::ShaderProgressFn {
+fn shader_reporter(
+    json: bool,
+    app_id: u32,
+    in_play: bool,
+) -> aurelia::launch::shaders::ShaderProgressFn {
     use aurelia::launch::shaders::ShaderEvent;
     // Four updates a second at most.
     let last = std::sync::Mutex::new(None::<std::time::Instant>);
@@ -154,9 +159,9 @@ fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::Shade
                 "Processing Vulkan shaders ({databases} pipeline cache{}){}",
                 if databases == 1 { "" } else { "s" },
                 if in_play {
-                    " — use --skip-shaders to skip"
+                    format!(" — skip with `aurelia shaders {app_id} --skip`")
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             ShaderEvent::Progress { done, total } => cli_eprint!(
@@ -194,8 +199,9 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
         .into_iter()
         .map(|(k, v)| (k.to_string(), std::env::var(k).unwrap_or(v)))
         .collect();
-    let reporter = shader_reporter(json, false);
-    let outcome = shaders::precache(&dir, &env, force, Some(&reporter)).await?;
+    let reporter = shader_reporter(json, app_id, false);
+    let (_replay, cancel) = ReplayGuard::register(app_id);
+    let outcome = shaders::precache(&dir, &env, force, Some(&reporter), &cancel).await?;
     let (status, done, total, reason) = match &outcome {
         ShaderEvent::Finished { done, total } => ("processed", *done, *total, None),
         ShaderEvent::Skipped(reason) => ("skipped", 0, 0, Some(reason.as_str())),
@@ -210,6 +216,8 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
             "reason": reason,
             "cache": dir.to_string_lossy(),
         }));
+    } else if cancel.is_cancelled() && reason.is_some() {
+        cli_println!("Stopped processing shaders for {}.", game.name);
     } else if let Some(reason) = reason {
         cli_println!("Nothing to do for {}: {reason}.", game.name);
     }
@@ -861,6 +869,7 @@ pub(crate) async fn cmd_play(
             None if cfg!(target_os = "macos") => cli_println!("Platform: native macOS"),
             None => cli_println!("Platform: native Linux"),
         };
+    let (_replay, shader_cancel) = ReplayGuard::register(app_id);
     client
         .play_game(
             &game,
@@ -879,7 +888,8 @@ pub(crate) async fn cmd_play(
                 prefer_native_target: prefers_linux,
                 shaders: aurelia::launch::shaders::ShaderLaunch {
                     skip: wait.skip_shaders,
-                    on_event: Some(shader_reporter(json, true)),
+                    on_event: Some(shader_reporter(json, app_id, true)),
+                    cancel: shader_cancel,
                 },
                 on_runtime: Some(runtime_reporter(json)),
                 on_cloud: None,

@@ -323,6 +323,10 @@ pub(crate) enum Command {
         /// Replay again even if nothing changed since the last run.
         #[arg(short, long)]
         force: bool,
+        /// Stop the replay running for this game. A `play` waiting for it then
+        /// starts the game, like Steam's "Skip".
+        #[arg(short = 'k', long, conflicts_with = "force")]
+        skip: bool,
     },
     /// List the ways an installed game can be launched: each installed build
     /// (native Linux, native macOS or Windows) in each available Steam mode, with the
