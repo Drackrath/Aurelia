@@ -648,6 +648,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::PlatformSwitchInstall { mode } => {
                 cmd_config_platform_switch_install(mode, json).await
             }
+            ConfigCommand::UpdateStaging { mode } => cmd_config_update_staging(mode, json).await,
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
             ConfigCommand::DaemonIdleTimeout { minutes } => {
                 cmd_config_daemon_idle_timeout(minutes, json).await

@@ -1,7 +1,8 @@
 //! `SteamClient` methods: play/launch, update/verify, download driver.
 //!
 //! Shares the parent's imports via `use super::*`.
-use super::stage::Stage;
+use super::in_place::{UpdateTarget, prepare_update};
+use super::stage::{Stage, SteamTakeover, steam_downloading};
 use super::*;
 use crate::core::acf;
 
@@ -817,6 +818,11 @@ impl SteamClient {
             Some(name) => name,
             None => self.resolve_install_game_name(appid).await,
         };
+        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
+        // Steam may have caught up meanwhile.
+        if !verify_mode {
+            super::stage::drop_stage_if_steam_installed(&manifest_path);
+        }
         tokio::task::spawn(async move {
             // `on_manifest` fills the total per-depot.
             if let Ok(mut state) = shared_state_clone.write() {
@@ -912,21 +918,22 @@ impl SteamClient {
                 return;
             }
 
-            // An update stages while Steam runs. Verify repairs in place against
-            // the recorded manifests and leaves the record alone.
-            let stage = match &resolved {
-                Some(resolved) if !verify_mode => match Stage::prepare(
+            // An update stages while Steam runs, or overwrites the install per
+            // config. Verify repairs in place and leaves the record alone.
+            let (stage, mut in_place) = match &resolved {
+                Some(resolved) if !verify_mode => match prepare_update(
                     &client_clone,
                     &manifest_path,
                     appid,
                     &install_root,
-                    &[],
+                    &game_name,
                     &mut selections,
                     resolved,
                 )
                 .await
                 {
-                    Ok(stage) => Some(stage),
+                    Ok(UpdateTarget::Staged(stage)) => (Some(*stage), None),
+                    Ok(UpdateTarget::InPlace(in_place)) => (None, Some(in_place)),
                     Err(err) => {
                         emit_failed_err(&tx, "staging the update", &err).await;
                         if let Ok(mut state) = shared_state_clone.write() {
@@ -935,7 +942,7 @@ impl SteamClient {
                         return;
                     }
                 },
-                _ => None,
+                _ => (None, None),
             };
 
             // Hosts first: fail before reporter spawns.
@@ -946,6 +953,16 @@ impl SteamClient {
                 }
                 return;
             };
+
+            if let Some(in_place) = &mut in_place
+                && let Err(err) = in_place.begin(&shared_state_clone)
+            {
+                if let Ok(mut state) = shared_state_clone.write() {
+                    state.finish("Operation failed or paused");
+                }
+                emit_failed_err(&tx, "update", &err).await;
+                return;
+            }
 
             // Periodically forward the live byte counters over the channel.
             spawn_progress_reporter(
@@ -958,29 +975,46 @@ impl SteamClient {
                 },
             );
 
+            let ctx = DepotLoopCtx {
+                client: &client_clone,
+                connection: &connection,
+                tx: &tx,
+                shared_state: &shared_state_clone,
+            };
             // Zero grand total: per-depot accumulation.
-            let Some(successful_depots) = run_depot_loop(
-                &DepotLoopCtx {
-                    client: &client_clone,
-                    connection: &connection,
-                    tx: &tx,
-                    shared_state: &shared_state_clone,
-                },
+            let opts = DepotLoopOpts {
+                verify_mode,
+                grand_total_bytes: 0,
+                depot_sizes: HashMap::new(),
+                trusted_files: Arc::default(),
+                only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
+                quiet_abort: Arc::default(),
+                manifests: stage.as_ref().map(|stage| &stage.manifests),
+            };
+            let dest = stage.as_ref().map_or(&install_root, |stage| &stage.dir);
+            let (downloaded, takeover) = run_depot_loop_watched(
+                &ctx,
                 appid,
                 selections,
-                stage.as_ref().map_or(&install_root, |stage| &stage.dir),
+                dest,
                 &hosts,
-                &DepotLoopOpts {
-                    verify_mode,
-                    grand_total_bytes: 0,
-                    depot_sizes: HashMap::new(),
-                    trusted_files: Arc::default(),
-                    only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
-                    manifests: stage.as_ref().map(|stage| &stage.manifests),
+                &opts,
+                || match &stage {
+                    Some(stage) => stage.steam_takeover(),
+                    None => steam_downloading(&manifest_path).then_some(SteamTakeover::Downloading),
                 },
             )
-            .await
-            else {
+            .await;
+            // Checked again: Steam closes next.
+            let takeover = match &stage {
+                Some(stage) if takeover.is_none() && downloaded.is_some() => stage.steam_takeover(),
+                _ => takeover,
+            };
+            if let Some(takeover) = takeover {
+                steam_took_over(stage, takeover, &game_name, &tx, &shared_state_clone).await;
+                return;
+            }
+            let Some(successful_depots) = downloaded else {
                 if let Ok(mut state) = shared_state_clone.write() {
                     state.finish("Operation failed or paused");
                 }
@@ -992,10 +1026,10 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            let Some(stage) = stage else {
+            if stage.is_none() && in_place.is_none() {
                 emit_completed(&tx, "verify completed").await;
                 return;
-            };
+            }
             let installdir = install_root
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -1005,19 +1039,31 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
-            if stage.current(build_id.as_deref()) {
-                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
-                emit_completed(&tx, "update completed").await;
-                return;
-            }
-            // Steam closes only now, to apply the update.
-            let what = format!("The update of {game_name}");
-            let lease = match stage.apply(&client_clone, &what, &successful_depots).await {
-                Ok(lease) => lease,
-                Err(err) => {
-                    emit_failed_err(&tx, "update", &err).await;
-                    return;
+            let (lease, stage) = match (stage, in_place) {
+                (Some(stage), _) => {
+                    if stage.current(build_id.as_deref()) {
+                        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                        emit_completed(&tx, "update completed").await;
+                        return;
+                    }
+                    // Steam closes only now, to apply the update.
+                    let what = format!("The update of {game_name}");
+                    match stage.apply(&client_clone, &what, &successful_depots).await {
+                        Ok(lease) => (lease, Some(stage)),
+                        Err(err) => {
+                            emit_failed_err(&tx, "update", &err).await;
+                            return;
+                        }
+                    }
                 }
+                (None, Some(in_place)) => match in_place.finish(&install_root) {
+                    Ok(lease) => (lease, None),
+                    Err(err) => {
+                        emit_failed_err(&tx, "update", &err).await;
+                        return;
+                    }
+                },
+                (None, None) => return,
             };
             let spec = AppManifestSpec {
                 appid,
@@ -1036,10 +1082,55 @@ impl SteamClient {
             }) {
                 tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
             }
-            stage.finish(lease).await;
+            match stage {
+                Some(stage) => stage.finish(lease).await,
+                None => lease.finish(),
+            }
             emit_completed(&tx, "update completed").await;
         });
 
         Ok(rx)
+    }
+}
+
+/// Report Steam's takeover; downloads keep stage.
+async fn steam_took_over(
+    stage: Option<Stage>,
+    takeover: SteamTakeover,
+    game_name: &str,
+    tx: &tokio::sync::mpsc::Sender<DownloadProgress>,
+    shared_state: &Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
+) {
+    tracing::info!("Steam took over {game_name} ({takeover:?})");
+    if let Ok(mut state) = shared_state.write() {
+        state.finish("Stopped for Steam");
+    }
+    if takeover != SteamTakeover::Downloading
+        && let Some(stage) = stage
+    {
+        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+    }
+    match takeover {
+        SteamTakeover::Downloading => {
+            let err = super::stage::steam_downloading_error(
+                game_name,
+                "Aurelia stopped its own download and keeps what it has",
+            );
+            emit_failed_err(tx, "update", &err).await;
+        }
+        SteamTakeover::Installed => {
+            emit_completed(tx, "update completed: Steam installed the same build").await;
+        }
+        SteamTakeover::InstalledOther => {
+            emit_failed(
+                tx,
+                format!(
+                    "Steam updated {game_name} to another build while Aurelia was \
+                     downloading; Aurelia dropped its download and changed nothing. \
+                     Run the update again if it still needs one"
+                ),
+            )
+            .await;
+        }
     }
 }

@@ -54,6 +54,8 @@ pub(crate) struct DepotLoopOpts<'a> {
     pub trusted_files: Arc<HashSet<String>>,
     /// The only files to write, when set.
     pub only_files: Option<Arc<HashSet<String>>>,
+    /// Abort without reporting it.
+    pub quiet_abort: Arc<std::sync::atomic::AtomicBool>,
     /// Manifests already read, not fetched again.
     pub manifests: Option<&'a platform_switch::Manifests>,
 }
@@ -238,7 +240,9 @@ pub(crate) async fn run_depot_loop(
             Err(e) => {
                 if download_aborted(shared_state) {
                     // Else a stop looked like success.
-                    emit_cancelled(tx).await;
+                    if !opts.quiet_abort.load(std::sync::atomic::Ordering::SeqCst) {
+                        emit_cancelled(tx).await;
+                    }
                     return None;
                 }
                 let context = format!("Failed to {fail_verb} depot {}", selection.depot_id);
@@ -340,4 +344,41 @@ pub(crate) fn spawn_progress_reporter(
             }
         }
     })
+}
+
+/// Steam record poll interval.
+const STEAM_WATCH: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`run_depot_loop`], stopped on `takeover`.
+pub(crate) async fn run_depot_loop_watched<T>(
+    ctx: &DepotLoopCtx<'_>,
+    appid: u32,
+    selections: Vec<ManifestSelection>,
+    dest: &Path,
+    hosts: &[ContentHost],
+    opts: &DepotLoopOpts<'_>,
+    takeover: impl Fn() -> Option<T>,
+) -> (Option<Vec<(u32, u64, u64)>>, Option<T>) {
+    let depot_loop = run_depot_loop(ctx, appid, selections, dest, hosts, opts);
+    let watch = async {
+        loop {
+            tokio::time::sleep(STEAM_WATCH).await;
+            if let Some(taken) = takeover() {
+                opts.quiet_abort
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Ok(state) = ctx.shared_state.read() {
+                    state
+                        .abort_signal
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                return taken;
+            }
+        }
+    };
+    tokio::pin!(depot_loop);
+    tokio::select! {
+        downloaded = &mut depot_loop => (downloaded, None),
+        // The abort winds the loop down.
+        taken = watch => (depot_loop.await, Some(taken)),
+    }
 }

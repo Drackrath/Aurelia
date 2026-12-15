@@ -319,6 +319,19 @@ fn render_appmanifest_records_the_account_when_no_owner_is_known() {
 }
 
 #[test]
+fn marking_an_update_keeps_the_install_flag() {
+    let raw = "\"AppState\"\n{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\"4\"\n}\n";
+    let marked = manifests::with_update_required(raw, true);
+    assert_eq!(
+        marked,
+        "\"AppState\"\n{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\"6\"\n}\n"
+    );
+    assert_eq!(manifests::with_update_required(&marked, true), marked);
+    assert!(acf::parse_app_manifest(&marked).fully_installed());
+    assert_eq!(manifests::with_update_required(&marked, false), raw);
+}
+
+#[test]
 fn library_root_of_strips_steamapps_and_file() {
     let manifest = std::path::Path::new("/mnt/games/SteamLibrary/steamapps/appmanifest_620.acf");
     assert_eq!(
@@ -333,4 +346,58 @@ fn library_root_of_rejects_bare_file() {
         manifests::library_root_of(std::path::Path::new("appmanifest_620.acf")),
         None
     );
+}
+
+#[test]
+fn same_choices_ignores_order_and_progress_only() {
+    let raw = |flags: u32, auto: u32, config: &str, updated: u32| {
+        format!(
+            "\"AppState\"\n{{\n\t\"LastUpdated\"\t\t\"{updated}\"\n\t\"AutoUpdateBehavior\"\t\t\"{auto}\"\n\
+             \t\"StateFlags\"\t\t\"{flags}\"\n\t\"UserConfig\"\n\t{{\n{config}\t}}\n}}\n"
+        )
+    };
+    let english = "\t\t\"language\"\t\t\"english\"\n\t\t\"DisabledDLC\"\t\t\"7\"\n";
+    let reordered = "\t\t\"DisabledDLC\"\t\t\"7\"\n\t\t\"language\"\t\t\"english\"\n";
+    let old = raw(4, 0, english, 1);
+    assert!(manifests::same_choices(&old, &raw(4, 0, reordered, 2)));
+    // Update pending, pin, language, DLC choice.
+    let german = english.replace("english", "german");
+    let enabled = "\t\t\"language\"\t\t\"english\"\n";
+    for changed in [
+        raw(6, 0, english, 1),
+        raw(4, 1, english, 1),
+        raw(4, 0, &german, 1),
+        raw(4, 0, enabled, 1),
+    ] {
+        assert!(!manifests::same_choices(&old, &changed), "{changed}");
+    }
+}
+
+#[test]
+fn rendering_an_unchanged_install_keeps_its_choices() {
+    let render = |old: Option<&str>, pin_updates, language| {
+        manifests::render_appmanifest(
+            old,
+            AppManifestSpec {
+                appid: 10,
+                game_name: "Game",
+                installdir: "Game",
+                installed_depots: vec![(11, 100, 5)],
+                buildid: Some("7"),
+                fully_installed: true,
+                pin_updates,
+                language,
+                platform_override: PlatformOverride::Keep,
+                owner: None,
+            },
+        )
+    };
+    let old = render(None, false, Some("english"));
+    let same = |new: String| manifests::same_choices(&old, &new);
+    assert!(same(render(Some(&old), false, Some("english"))));
+    assert!(!same(render(Some(&old), true, Some("english"))));
+    // A missing language gets recorded.
+    let unset = render(None, false, None);
+    let filled = render(Some(&unset), false, Some("german"));
+    assert!(!manifests::same_choices(&unset, &filled));
 }

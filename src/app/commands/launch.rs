@@ -461,6 +461,7 @@ async fn ensure_pinned_build(
         language: None,
         steam_deck: false,
         dlcs: aurelia::steam_client::DlcSelection::All,
+        state: std::sync::Arc::default(),
     };
     let mut installer = client.clone().with_steam_restart(true);
     let installed =

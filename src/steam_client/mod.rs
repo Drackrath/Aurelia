@@ -138,6 +138,9 @@ mod platform_switch;
 
 mod stage;
 
+mod in_place;
+pub use stage::{FoundStage, drop_stage_if_steam_installed, drop_stage_if_unneeded, find_stages};
+
 mod launch;
 
 mod library;

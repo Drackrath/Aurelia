@@ -134,6 +134,19 @@ pub enum PlatformSwitchInstall {
     Switch,
 }
 
+/// `config update-staging` modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStaging {
+    /// Stage; in place when out of room.
+    #[default]
+    Auto,
+    /// Always stage beside the install.
+    Stage,
+    /// Overwrite the install, Steam closed.
+    InPlace,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherConfig {
     pub steam_library_path: String,
@@ -196,6 +209,9 @@ pub struct LauncherConfig {
     /// When a newly pinned platform downloads.
     #[serde(default)]
     pub platform_switch_install: PlatformSwitchInstall,
+    /// Where updates download.
+    #[serde(default)]
+    pub update_staging: UpdateStaging,
     /// Vulkan shader pre-caching before launch.
     #[serde(default)]
     pub shader_precache: crate::launch::shaders::ShaderPrecache,
@@ -325,6 +341,7 @@ impl Default for LauncherConfig {
             steam_wine_policy: crate::core::models::SteamWinePolicy::default(),
             install_resume: crate::library::backlog::InstallResume::default(),
             platform_switch_install: PlatformSwitchInstall::default(),
+            update_staging: UpdateStaging::default(),
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
             hide_uninstalled_launch_options: true,
             anticheat_auto_install: true,
