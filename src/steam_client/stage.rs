@@ -8,6 +8,55 @@ use crate::core::error::{ErrorKind, classify};
 use crate::core::fsutil::same_volume;
 use crate::library::depot_browser::{EntryKind, entry_kind, sha1_file};
 
+/// Steam took over Aurelia's download.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SteamTakeover {
+    /// Steam's download queued or running.
+    Downloading,
+    /// Steam installed the staged build.
+    Installed,
+    /// Steam installed another build.
+    InstalledOther,
+}
+
+/// Steam queued or runs its download.
+pub(crate) fn steam_downloading(manifest_path: &Path) -> bool {
+    steam_downloading_while(manifest_path, SteamClient::steam_is_running)
+}
+
+/// Recorded download, and `running` Steam.
+pub(super) fn steam_downloading_while(manifest_path: &Path, running: impl Fn() -> bool) -> bool {
+    // Closed Steam leaves stale flags.
+    std::fs::read_to_string(manifest_path)
+        .is_ok_and(|raw| acf::parse_app_manifest(&raw).steam_downloading())
+        && running()
+}
+
+/// Refuse while Steam downloads `game`.
+pub(crate) fn refuse_while_steam_downloads(manifest_path: &Path, game: &str) -> Result<()> {
+    refuse_while(manifest_path, game, SteamClient::steam_is_running)
+}
+
+/// [`refuse_while_steam_downloads`] with a `running` probe.
+pub(super) fn refuse_while(
+    manifest_path: &Path,
+    game: &str,
+    running: impl Fn() -> bool,
+) -> Result<()> {
+    if steam_downloading_while(manifest_path, running) {
+        return Err(steam_downloading_error(game, "nothing was started"));
+    }
+    Ok(())
+}
+
+/// Steam downloads `game`; `outcome` follows.
+pub(crate) fn steam_downloading_error(game: &str, outcome: &str) -> anyhow::Error {
+    anyhow!(crate::core::error::TypedError::new(
+        ErrorKind::SteamDownloading,
+        format!("Steam is downloading {game} itself, so {outcome}"),
+    ))
+}
+
 /// A new build staged beside the live install.
 pub(crate) struct Stage {
     /// The new build's changed files, folders and symlinks, laid out like the install.
@@ -29,6 +78,8 @@ pub(crate) struct Stage {
     dirs: Vec<String>,
     /// Paths only the old build had.
     pub(super) removed: Vec<String>,
+    /// Whether the Steam client runs.
+    pub(super) steam_running: fn() -> bool,
     /// The staged depots' manifests, read while staging.
     pub(super) manifests: Manifests,
 }
@@ -76,29 +127,8 @@ impl Stage {
         resolved: &depots::ResolvedDepots,
     ) -> Result<Self> {
         let base = ManifestSnapshot::read(manifest_path);
-        let replaced =
-            |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
-        let (old, mut kept): (Vec<Depot>, Vec<Depot>) = base
-            .depots
-            .iter()
-            .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
-            .partition(|&(_, depot, _)| replaced(depot));
-        // Kept files only spare old ones from removal.
-        if old.is_empty() {
-            kept.clear();
-        }
-        let new: Vec<Depot> = selections
-            .iter()
-            .map(|s| (s.app_id, s.depot_id, s.manifest_id))
-            .collect();
-        let (files, manifests) = client.switch_files(&old, &new, &kept, |_| {}).await?;
-        if files.old_unread && !dropped.is_empty() {
-            bail!(
-                "could not read the file list of a depot being removed, so its files would \
-                 stay with no record of them; run the command again"
-            );
-        }
-        skip_unreadable(selections, &files.unknown, appid)?;
+        let (files, manifests) =
+            plan_files(client, &base.depots, appid, dropped, selections, resolved).await?;
         let mut target: Vec<_> = selections
             .iter()
             .map(|s| (s.depot_id, s.manifest_id))
@@ -134,6 +164,9 @@ impl Stage {
             let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&stamp, wanted));
         }
         let old = OldContent::index(&root, &files.old, &files.new);
+        let steam_download = steam_download_dir(&manifest_path);
+        // Steam's finished files, copied after planning.
+        let mut steam_copies = Vec::new();
         let (mut changed, mut links, mut dirs) = (HashSet::new(), Vec::new(), Vec::new());
         // Plan first, write later.
         let mut seeds = Vec::new();
@@ -177,6 +210,16 @@ impl Stage {
                 .filter(|m| m.is_file())
                 .map(|m| m.len());
             needed += f.raw.size.saturating_sub(held.unwrap_or(0));
+            // Steam's own download may have it.
+            if held != Some(f.raw.size)
+                && let Some(steam) = steam_download
+                    .as_deref()
+                    .and_then(|d| super::language::confined_path(d, &f.raw.path))
+                && steam_finished(&steam, f.raw.size, content)
+            {
+                steam_copies.push((f, steam, live, staged, held.is_none()));
+                continue;
+            }
             if held.is_none() {
                 seeds.push((f, live, staged));
             }
@@ -187,6 +230,16 @@ impl Stage {
             return Err(NoRoom { needed, free });
         }
 
+        let mut from_steam = 0u64;
+        for (f, steam, live, staged, unheld) in steam_copies {
+            if copy_from_steam(&steam, &staged) {
+                from_steam += f.raw.size;
+            } else if unheld {
+                // Seed it from the install instead.
+                let _ = std::fs::remove_file(&staged);
+                seeds.push((f, live, staged));
+            }
+        }
         let mut found = 0;
         for (f, live, staged) in &seeds {
             match rebuild(staged, live, f, &old.chunks) {
@@ -198,7 +251,8 @@ impl Stage {
             }
         }
         tracing::info!(
-            "Staging {} changed file(s), {found} byte(s) of them found in the install",
+            "Staging {} changed file(s), {found} byte(s) of them found in the install, \
+             {from_steam} in Steam's own download",
             changed.len()
         );
 
@@ -218,6 +272,7 @@ impl Stage {
             links,
             dirs,
             removed,
+            steam_running: SteamClient::steam_is_running,
             manifests: Manifests::new(),
         })
     }
@@ -239,6 +294,36 @@ impl Stage {
             && self.dirs.iter().chain(&self.links).all(present)
             && recorded == self.target
             && buildid.and_then(|b| b.parse().ok()) == Some(acf::parse_app_manifest(&raw).build_id)
+    }
+
+    /// Steam's takeover since staging; unqueueing isn't.
+    pub(crate) fn steam_takeover(&self) -> Option<SteamTakeover> {
+        if steam_downloading_while(&self.manifest_path, self.steam_running) {
+            return Some(SteamTakeover::Downloading);
+        }
+        let now = ManifestSnapshot::read(&self.manifest_path);
+        // Fully installed, nothing else.
+        if now == self.base || now.downloading || now.flags != Some(4) {
+            return None;
+        }
+        // Cancels and DLC toggles leave targets.
+        let untouched = |&(depot, _): &(u32, u64)| {
+            let depot = u64::from(depot);
+            now.depots.get(&depot) == self.base.depots.get(&depot)
+        };
+        if self.target.iter().all(untouched) {
+            return None;
+        }
+        let same = !self.target.is_empty()
+            && self
+                .target
+                .iter()
+                .all(|&(depot, manifest)| now.depots.get(&u64::from(depot)) == Some(&manifest));
+        Some(if same {
+            SteamTakeover::Installed
+        } else {
+            SteamTakeover::InstalledOther
+        })
     }
 
     /// Close Steam and move the build in once every staged depot is `downloaded`.
@@ -375,6 +460,258 @@ impl Stage {
     }
 }
 
+/// Both builds' file lists, from `installed` to `selections`.
+async fn plan_files(
+    client: &SteamClient,
+    installed: &HashMap<u64, u64>,
+    appid: u32,
+    dropped: &[u32],
+    selections: &mut Vec<ManifestSelection>,
+    resolved: &depots::ResolvedDepots,
+) -> Result<(SwitchFiles, Manifests)> {
+    let replaced =
+        |depot: u32| dropped.contains(&depot) || selections.iter().any(|s| s.depot_id == depot);
+    let (old, mut kept): (Vec<Depot>, Vec<Depot>) = installed
+        .iter()
+        .map(|(&depot, &manifest)| (resolved.source_app(depot as u32), depot as u32, manifest))
+        .partition(|&(_, depot, _)| replaced(depot));
+    // Kept files only spare old ones from removal.
+    if old.is_empty() {
+        kept.clear();
+    }
+    let new: Vec<Depot> = selections
+        .iter()
+        .map(|s| (s.app_id, s.depot_id, s.manifest_id))
+        .collect();
+    let (files, manifests) = client.switch_files(&old, &new, &kept, |_| {}).await?;
+    if files.old_unread && !dropped.is_empty() {
+        bail!(
+            "could not read the file list of a depot being removed, so its files would \
+             stay with no record of them; run the command again"
+        );
+    }
+    skip_unreadable(selections, &files.unknown, appid)?;
+    Ok((files, manifests))
+}
+
+/// Paths an in-place update to `selections` deletes.
+pub(crate) async fn in_place_removals(
+    client: &SteamClient,
+    manifest_path: &Path,
+    appid: u32,
+    selections: &mut Vec<ManifestSelection>,
+    resolved: &depots::ResolvedDepots,
+) -> Result<Vec<String>> {
+    let raw = std::fs::read_to_string(manifest_path).unwrap_or_default();
+    let installed = acf::installed_depots(&raw);
+    let (files, _) = plan_files(client, &installed, appid, &[], selections, resolved).await?;
+    // Unknown depots may use any path.
+    Ok(if files.unknown.is_empty() {
+        files.old_only()
+    } else {
+        Vec::new()
+    })
+}
+
+/// Drop stages Steam installed; keep partials.
+pub fn drop_stage_if_steam_installed(manifest_path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(manifest_path) else {
+        return false;
+    };
+    let manifest = acf::parse_app_manifest(&raw);
+    let (Some(appid), Some(installdir), Some(steamapps)) = (
+        manifest.app_id,
+        manifest.install_dir.as_deref(),
+        manifest_path.parent(),
+    ) else {
+        return false;
+    };
+    if !manifest.fully_installed() || manifest.steam_downloading() {
+        return false;
+    }
+    let root = steamapps.join("common").join(installdir);
+    let dir = location(manifest_path, appid, &root);
+    let Ok(stamp) = std::fs::read_to_string(dir.with_extension("target")) else {
+        return false;
+    };
+    let target = stamped_target(&stamp);
+    let installed = acf::installed_depots(&raw);
+    let same = !target.is_empty()
+        && target
+            .iter()
+            .all(|&(depot, manifest)| installed.get(&depot) == Some(&manifest));
+    if same {
+        tracing::info!("Steam installed the build staged for {appid}; dropping the stage");
+        remove_at(&dir);
+    }
+    same
+}
+
+/// A stage left beside a game.
+#[derive(Debug)]
+pub struct FoundStage {
+    pub app_id: u32,
+    pub dir: PathBuf,
+    manifest_path: PathBuf,
+}
+
+/// Stages beside games in `roots`.
+pub fn find_stages(roots: &[PathBuf]) -> Vec<FoundStage> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for root in roots {
+        let steamapps = root.join("steamapps");
+        // Roots may alias one library.
+        let Ok(real) = steamapps.canonicalize() else {
+            continue;
+        };
+        if !seen.insert(real) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&steamapps) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let manifest_path = entry.path();
+            let is_manifest = manifest_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("appmanifest_") && n.ends_with(".acf"));
+            if !is_manifest {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+                continue;
+            };
+            let manifest = acf::parse_app_manifest(&raw);
+            let (Some(app_id), Some(installdir)) = (manifest.app_id, manifest.install_dir) else {
+                continue;
+            };
+            let install = steamapps.join("common").join(installdir);
+            let dir = location(&manifest_path, app_id, &install);
+            if dir.is_dir() {
+                found.push(FoundStage {
+                    app_id,
+                    dir,
+                    manifest_path,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Whether `target` holds nothing still wanted.
+pub(super) fn stage_obsolete(
+    target: &[(u64, u64)],
+    installed: &HashMap<u64, u64>,
+    remote: Option<&HashMap<u64, u64>>,
+    steam_updated_since: bool,
+) -> bool {
+    let mut superseded = false;
+    for (depot, manifest) in target {
+        match installed.get(depot) {
+            Some(have) if have == manifest => {}
+            // A depot switch, not an update.
+            None => return false,
+            Some(_) => match remote {
+                // That update is still due.
+                Some(remote) if remote.get(depot) != Some(manifest) => superseded = true,
+                _ => return false,
+            },
+        }
+    }
+    // Else maybe a stopped downgrade.
+    !target.is_empty() && (!superseded || steam_updated_since)
+}
+
+/// Drop `stage` once no update needs it.
+pub async fn drop_stage_if_unneeded(client: Option<&SteamClient>, stage: &FoundStage) -> bool {
+    let Ok(raw) = std::fs::read_to_string(&stage.manifest_path) else {
+        return false;
+    };
+    let manifest = acf::parse_app_manifest(&raw);
+    // Steam's update pending, running or unqueued.
+    let busy = manifest
+        .state_flags
+        .is_none_or(|flags| flags & 4 == 0 || flags & (2 | 256 | 512 | 1024) != 0);
+    if busy {
+        return false;
+    }
+    let target_file = stage.dir.with_extension("target");
+    let Ok(stamp) = std::fs::read_to_string(&target_file) else {
+        return false;
+    };
+    let target = stamped_target(&stamp);
+    let installed = acf::installed_depots(&raw);
+    let remote = match client {
+        Some(client) if !client.is_offline() => client
+            .remote_manifest_ids(stage.app_id, &manifest.active_branch)
+            .await
+            .ok()
+            .filter(|remote| !remote.is_empty()),
+        _ => None,
+    };
+    let stamped_at = std::fs::metadata(&target_file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(u64::MAX, |t| t.as_secs());
+    let steam_updated_since = manifest.last_updated > stamped_at;
+    if !stage_obsolete(&target, &installed, remote.as_ref(), steam_updated_since) {
+        return false;
+    }
+    tracing::info!(
+        "No update needs the stage for {}; removing {}",
+        stage.app_id,
+        stage.dir.display()
+    );
+    let dir = stage.dir.clone();
+    let _ = tokio::task::spawn_blocking(move || remove_at(&dir)).await;
+    true
+}
+
+/// A stage stamp's `(depot, manifest)` pairs.
+pub(super) fn stamped_target(stamp: &str) -> Vec<(u64, u64)> {
+    let numbers: Vec<u64> = stamp
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    if !numbers.len().is_multiple_of(2) {
+        return Vec::new();
+    }
+    numbers.chunks(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// Steam's download folder for the game.
+fn steam_download_dir(manifest_path: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let appid = acf::parse_app_manifest(&raw).app_id?;
+    let dir = manifest_path
+        .with_file_name("downloading")
+        .join(appid.to_string());
+    dir.is_dir().then_some(dir)
+}
+
+/// Steam finished writing `file`.
+fn steam_finished(file: &Path, size: u64, sha: &[u8]) -> bool {
+    // Steam preallocates: size alone proves nothing.
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == size)
+        && sha1_file(file).is_ok_and(|got| got == hex::encode(sha))
+}
+
+/// Copy Steam's finished file into stage.
+fn copy_from_steam(from: &Path, to: &Path) -> bool {
+    to.parent()
+        .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+        && std::fs::copy(from, to).is_ok()
+}
+
+/// Remove `appid`'s stage, wherever it sits.
+pub(super) fn discard_at(manifest_path: &Path, appid: u32, root: &Path) {
+    remove_at(&location(manifest_path, appid, root));
+}
+
 /// Remove the stage `appid` left beside its install in `steamapps`, if any.
 pub(super) fn remove(steamapps: &Path, appid: u32) {
     remove_at(&steamapps.join("aurelia-staging").join(appid.to_string()));
@@ -494,12 +831,31 @@ pub(super) fn skip_unreadable(
     Ok(())
 }
 
+/// Never close Steam mid-download.
+pub(super) fn refuse_to_apply(
+    manifest_path: &Path,
+    download: &str,
+    running: impl Fn() -> bool,
+) -> Result<()> {
+    if steam_downloading_while(manifest_path, running) {
+        return Err(anyhow!(crate::core::error::TypedError::new(
+            ErrorKind::SteamDownloading,
+            format!(
+                "{download}, but Steam is downloading the game itself, so Aurelia left \
+                 Steam open and changed nothing. Run the command again once Steam is done"
+            ),
+        )));
+    }
+    Ok(())
+}
+
 /// Lease the record to apply a finished `download`, which a refusal says waits.
 pub(crate) async fn lease_to_apply(
     client: &SteamClient,
     manifest_path: &Path,
     download: &str,
 ) -> Result<Lease> {
+    refuse_to_apply(manifest_path, download, SteamClient::steam_is_running)?;
     match client.lease_steam_files(&[manifest_path]).await {
         Err(err) if classify(&err).kind == ErrorKind::SteamRunning => {
             Err(super::steam_running(download))

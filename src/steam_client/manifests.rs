@@ -425,6 +425,31 @@ impl SteamClient {
     }
 }
 
+/// Set or clear update-required (2) in `StateFlags`.
+pub(crate) fn with_update_required(raw: &str, required: bool) -> String {
+    let mut out: String = raw
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if !trimmed.starts_with("\"StateFlags\"") {
+                return format!("{line}\n");
+            }
+            let indent = &line[..line.len() - trimmed.len()];
+            let flags: u32 = trimmed
+                .split('"')
+                .nth(3)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4);
+            let flags = if required { flags | 2 } else { flags & !2 };
+            format!("{indent}\"StateFlags\"\t\t\"{flags}\"\n")
+        })
+        .collect();
+    if !raw.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
 /// The text of a Steam `appmanifest_<appid>.acf` that the desktop client recognises
 /// as a complete, up-to-date install — so opening the Steam launcher does **not**
 /// treat the game as out-of-date and re-download over the files we just wrote.
@@ -847,6 +872,43 @@ pub(crate) fn switch_language_in_manifest(
 ) -> String {
     let out = replace_depots_in_manifest(raw, remove, add, dlc);
     switch_language_tail(out, language)
+}
+
+/// Whether both record the same choices.
+pub(crate) fn same_choices(old: &str, new: &str) -> bool {
+    choices(old) == choices(new)
+}
+
+/// State, config and DLC tags, unordered.
+fn choices(raw: &str) -> std::collections::BTreeSet<(String, String)> {
+    let mut found = std::collections::BTreeSet::new();
+    for (key, value) in block_pairs(raw) {
+        let key = key.to_ascii_lowercase();
+        if ["stateflags", "autoupdatebehavior", "installdir"].contains(&key.as_str()) {
+            found.insert((key, value.to_string()));
+        }
+    }
+    for name in ["UserConfig", "MountedConfig"] {
+        let Some(block) = top_level_block(raw, name) else {
+            continue;
+        };
+        for (key, value) in block_pairs(block) {
+            found.insert((
+                format!("{name}/{}", key.to_ascii_lowercase()),
+                value.to_string(),
+            ));
+        }
+        for (key, start, end) in child_blocks(block) {
+            found.insert((format!("{name}/{key}"), block[start..=end].to_string()));
+        }
+    }
+    let depots = top_level_block(raw, "InstalledDepots").map(depot_entries);
+    for depot in depots.unwrap_or_default() {
+        if let Some(dlc) = depot.dlc {
+            found.insert((format!("depot/{}", depot.id), dlc.to_string()));
+        }
+    }
+    found
 }
 
 /// Tag installed `depots` that `dlc` maps to a DLC with its `dlcappid`.

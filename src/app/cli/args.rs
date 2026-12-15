@@ -139,6 +139,27 @@ impl From<InstallResumeArg> for aurelia::library::backlog::InstallResume {
     }
 }
 
+/// `config update-staging` choices.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum UpdateStagingArg {
+    /// Stage; in place when out of room.
+    Auto,
+    /// Always stage beside the install.
+    Stage,
+    /// Overwrite the install, Steam closed.
+    InPlace,
+}
+
+impl From<UpdateStagingArg> for aurelia::core::config::UpdateStaging {
+    fn from(value: UpdateStagingArg) -> Self {
+        match value {
+            UpdateStagingArg::Auto => Self::Auto,
+            UpdateStagingArg::Stage => Self::Stage,
+            UpdateStagingArg::InPlace => Self::InPlace,
+        }
+    }
+}
+
 /// `--linux-runtime`: per-game Steam Linux Runtime.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum LinuxRuntimeArg {
