@@ -584,3 +584,16 @@ fn applying_waits_while_steam_downloads_the_game() {
     std::fs::write(&manifest_path, acf(4, 100)).unwrap();
     assert!(stage::refuse_to_apply(&manifest_path, "Game is downloaded", || true).is_ok());
 }
+
+#[test]
+fn steam_records_cover_every_library_once() {
+    let target = PathBuf::from("/a/steamapps/appmanifest_10.acf");
+    let roots = [PathBuf::from("/a"), PathBuf::from("/b")];
+    assert_eq!(
+        stage::steam_records(&target, 10, &roots),
+        vec![
+            target.clone(),
+            PathBuf::from("/b/steamapps/appmanifest_10.acf")
+        ]
+    );
+}

@@ -32,6 +32,15 @@ pub(super) fn steam_downloading_while(manifest_path: &Path, running: impl Fn() -
         && running()
 }
 
+/// `appid`'s appmanifest in `manifest_path`'s library and in each of `roots`.
+pub(crate) fn steam_records(manifest_path: &Path, appid: u32, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let file = format!("appmanifest_{appid}.acf");
+    let others = roots.iter().map(|root| root.join("steamapps").join(&file));
+    std::iter::once(manifest_path.to_path_buf())
+        .chain(others.filter(|path| path != manifest_path))
+        .collect()
+}
+
 /// Refuse while Steam downloads `game`.
 pub(crate) fn refuse_while_steam_downloads(manifest_path: &Path, game: &str) -> Result<()> {
     refuse_while(manifest_path, game, SteamClient::steam_is_running)
