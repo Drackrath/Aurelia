@@ -136,6 +136,16 @@ impl UmuRequest {
     }
 }
 
+/// Game is pinned to enabled umu.
+pub fn pinned(config: &crate::core::config::LauncherConfig, app_id: u32) -> bool {
+    cfg!(target_os = "linux")
+        && config.umu_enabled
+        && config
+            .game_configs
+            .get(&app_id)
+            .is_some_and(|g| g.runner == crate::core::config::GameRunner::Umu)
+}
+
 /// Parse one `KEY=VALUE` umu variable.
 pub fn parse_env(arg: &str) -> std::result::Result<(String, String), String> {
     let (key, value) = arg

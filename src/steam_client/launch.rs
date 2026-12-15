@@ -581,9 +581,6 @@ impl SteamClient {
         if cloud_enabled {
             let client = CloudClient::new(self.require_connection_owned()?);
             let remote_root = default_cloud_root(client.steam_id(), app.app_id)?.join("remote");
-            // `%Win*%` cloud roots point inside the game's Proton prefix; without it
-            // every Auto-Cloud save of a Windows game would be silently skipped.
-            let cloud_user_configs = crate::core::config::load_user_configs().await?;
             // UFS rules and overrides; best-effort.
             let ufs = self.fetch_ufs_config(app.app_id).await.unwrap_or_default();
             let target_os = if native_windows {
@@ -591,14 +588,23 @@ impl SteamClient {
             } else {
                 launch_info.target.platform().as_str()
             };
+            // `%Win*%` cloud roots point inside the game's Proton prefix; without it
+            // every Auto-Cloud save of a Windows game would be silently skipped.
             // Native builds have no prefix.
-            let wine_prefix = chosen_proton_path.is_some().then(|| {
-                crate::core::paths::game_save_prefix(
-                    &launcher_config,
-                    app.app_id,
-                    &cloud_user_configs,
-                    app.install_path.as_deref().map(std::path::Path::new),
-                )
+            let wine_prefix = chosen_proton_path.map(|proton| {
+                use crate::launch::runners::wine_tkg::save_prefix;
+                save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+                    config: &launcher_config,
+                    app_id: app.app_id,
+                    install_path: app.install_path.as_deref().map(std::path::Path::new),
+                    user_config,
+                    proton,
+                    steam_enabled,
+                    umu: force_umu
+                        || umu.is_set()
+                        || crate::compat::umu::pinned(&launcher_config, app.app_id),
+                    umu_env: &umu.env,
+                })
             });
             let resolver =
                 CloudPathResolver::new(remote_root, app.install_path.as_ref().map(PathBuf::from))
