@@ -588,10 +588,11 @@ fn applying_waits_while_steam_downloads_the_game() {
 #[tokio::test]
 async fn a_stage_steam_uninstalled_goes() {
     let library = tempfile::tempdir().unwrap();
-    let steamapps = library.path().join("steamapps");
     // No appmanifest: Steam uninstalled the game.
-    let (_, dir) = stamped_stage(&steamapps);
+    let dir = library.path().join("steamapps/aurelia-staging/10");
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::create_dir_all(dir.with_extension("old")).unwrap();
+    std::fs::write(dir.with_extension("target"), "[(11, 200)]").unwrap();
     let found = stage::find_stages(&[library.path().to_path_buf()]);
     assert_eq!(found.len(), 1);
     assert!(stage::drop_stage_if_unneeded(None, &found[0]).await);
