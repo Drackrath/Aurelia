@@ -368,11 +368,11 @@ pub(crate) fn app_common(buffer: &[u8]) -> (Option<String>, Option<String>) {
     (get("name"), get("type"))
 }
 
-/// Name and type per app, batched.
-async fn app_commons(
+/// PICS buffer per app, batched, with access tokens.
+pub(super) async fn app_buffers(
     connection: &Connection,
     app_ids: &[u32],
-) -> Result<HashMap<u32, (Option<String>, Option<String>)>> {
+) -> Result<HashMap<u32, Vec<u8>>> {
     let mut out = HashMap::new();
     let mut gated = Vec::new();
     for chunk in app_ids.chunks(PICS_APP_BATCH) {
@@ -381,7 +381,7 @@ async fn app_commons(
             if missing {
                 gated.push(id);
             } else {
-                out.insert(id, app_common(&buffer));
+                out.insert(id, buffer);
             }
         }
     }
@@ -401,14 +401,10 @@ async fn app_commons(
             continue;
         }
         for (id, _, buffer) in pics_apps(connection, &asked).await? {
-            out.insert(id, app_common(&buffer));
+            out.insert(id, buffer);
         }
     }
-    tracing::debug!(
-        apps = out.len(),
-        gated = gated.len(),
-        "licensed app names resolved"
-    );
+    tracing::debug!(apps = out.len(), gated = gated.len(), "PICS apps resolved");
     Ok(out)
 }
 
@@ -430,7 +426,7 @@ async fn pics_apps(
     let mut out = Vec::new();
     let mut parts = std::pin::pin!(connection.job_multi::<_, PicsReplyPart>(request));
     while let Some(part) = parts.next().await {
-        let part = part.context("failed requesting app info for the licence list")?;
+        let part = part.context("failed requesting PICS app info")?;
         for app in &part.0.apps {
             out.push((app.appid(), app.missing_token(), app.buffer().to_vec()));
         }
@@ -445,11 +441,14 @@ pub(super) async fn licensed_apps(connection: &Connection) -> Result<Vec<License
         .context("Steam sent no licence list for this session")?;
     let ids = licensed_app_ids(&apps);
     let just_ids: Vec<u32> = ids.iter().map(|&(id, _)| id).collect();
-    let mut commons = app_commons(connection, &just_ids).await?;
+    let mut buffers = app_buffers(connection, &just_ids).await?;
     Ok(ids
         .into_iter()
         .map(|(app_id, lender_steamid)| {
-            let (name, app_type) = commons.remove(&app_id).unwrap_or_default();
+            let (name, app_type) = buffers
+                .remove(&app_id)
+                .map(|b| app_common(&b))
+                .unwrap_or_default();
             LicensedApp {
                 app_id,
                 name,
