@@ -31,6 +31,12 @@ impl AppManifest {
         self.state_flags.is_some_and(|flags| flags & 2 != 0)
     }
 
+    /// 512: removed from queue, not paused.
+    pub fn steam_downloading(&self) -> bool {
+        self.state_flags
+            .is_some_and(|flags| flags & (256 | 1024) != 0 && flags & 512 == 0)
+    }
+
     /// Trimmed `name`, `None` when empty.
     pub fn display_name(&self) -> Option<String> {
         let name = self.name.as_deref()?.trim();

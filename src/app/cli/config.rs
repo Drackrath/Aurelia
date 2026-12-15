@@ -96,6 +96,15 @@ pub(crate) enum ConfigCommand {
         /// `play` or `switch`. Omit to print the current setting.
         mode: Option<PlatformSwitchInstallArg>,
     },
+    /// View or set where game updates download. `auto` (default) stages the
+    /// changed files beside the install while Steam runs, and updates in place
+    /// when the drive lacks room for that; `stage` always stages; `in-place`
+    /// overwrites the install directly, which needs no extra space but keeps
+    /// Steam closed for the whole download.
+    UpdateStaging {
+        /// `auto`, `stage` or `in-place`. Omit to print the current setting.
+        mode: Option<UpdateStagingArg>,
+    },
     /// View or set the global download limit.
     ///
     /// Caps all game downloads together, in kbit/s (8000 = 1 MB/s). `0` or `off`

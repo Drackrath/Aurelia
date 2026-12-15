@@ -112,6 +112,8 @@ enum Target {
     Held(Lease),
     /// Beside the install, with Steam open until the stage moves in.
     Staged(Box<Stage>),
+    /// Over the install, Steam closed throughout.
+    InPlace(super::in_place::InPlace),
     /// Into the install with Steam open until it is recorded: a new or
     /// interrupted install, whose appmanifest lists no build yet.
     Resumed,
@@ -323,6 +325,8 @@ impl SteamClient {
                 .join(format!("appmanifest_{appid}.acf"));
             (dir, mp, installdir)
         };
+
+        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
 
         // Same language source order as Steam.
         let manifest_language = std::fs::read_to_string(&manifest_path)
@@ -582,7 +586,7 @@ impl SteamClient {
                 build_id = Some(bid);
             }
 
-            let target = if switch.is_some() {
+            let mut target = if switch.is_some() {
                 match client_clone.lease_steam_files(&[&manifest_path]).await {
                     Ok(lease) => Target::Held(lease),
                     Err(err) => {
@@ -593,18 +597,21 @@ impl SteamClient {
             } else if let Some(resolved) = &resolved_depots
                 && !recorded.is_empty()
             {
-                match Stage::prepare(
+                match super::in_place::prepare_update(
                     &client_clone,
                     &manifest_path,
                     appid,
                     &install_dir,
-                    &[],
+                    &game_name,
                     &mut selections,
                     resolved,
                 )
                 .await
                 {
-                    Ok(stage) => Target::Staged(Box::new(stage)),
+                    Ok(super::in_place::UpdateTarget::Staged(stage)) => Target::Staged(stage),
+                    Ok(super::in_place::UpdateTarget::InPlace(in_place)) => {
+                        Target::InPlace(in_place)
+                    }
                     Err(err) => {
                         emit_failed_err(&tx, "staging the download", &err).await;
                         if let Ok(mut state) = shared_state_clone.write() {
@@ -734,7 +741,16 @@ impl SteamClient {
             // 2-3. Shared content-server + depot loop.
             let outcome = match fetch_content_hosts(&client_clone, &connection, &tx, appid).await {
                 Some(hosts) => {
-                    run_depot_loop(
+                    if let Target::InPlace(in_place) = &mut target
+                        && let Err(err) = in_place.begin(&shared_state_clone)
+                    {
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Download failed");
+                        }
+                        emit_failed_err(&tx, "install", &err).await;
+                        return;
+                    }
+                    let (downloaded, steam) = run_depot_loop_watched(
                         &DepotLoopCtx {
                             client: &client_clone,
                             connection: &connection,
@@ -754,10 +770,26 @@ impl SteamClient {
                                 .map(|s| Arc::clone(&s.in_place))
                                 .unwrap_or_default(),
                             only_files: target.stage().map(|stage| Arc::clone(&stage.changed)),
+                            quiet_abort: Arc::default(),
                             manifests: target.stage().map(|stage| &stage.manifests),
                         },
+                        || super::stage::steam_downloading(&manifest_path).then_some(()),
                     )
-                    .await
+                    .await;
+                    // Downloaded files stay for resume.
+                    if steam.is_some() {
+                        let err = super::stage::steam_downloading_error(
+                            &game_name,
+                            "Aurelia stopped its own download and keeps what it has",
+                        );
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Stopped for Steam");
+                        }
+                        // Even a finished download: never apply.
+                        emit_failed_err(&tx, "install", &err).await;
+                        return;
+                    }
+                    downloaded
                 }
                 None => None,
             };
@@ -773,10 +805,51 @@ impl SteamClient {
                 state.status_text = "Download complete".to_string();
             }
 
+            let owner = client_clone.steam_id();
+            let record = |old: Option<&str>| -> Result<String> {
+                if dlc_appid.is_some() {
+                    // Register the DLC's depots into the base game's manifest (enable it).
+                    let old = old.context("the file is missing")?;
+                    return super::manifests::enable_dlc_text(old, appid, &successful_depots);
+                }
+                let spec = AppManifestSpec {
+                    appid,
+                    game_name: &game_name,
+                    installdir: &installdir,
+                    installed_depots: successful_depots.clone(),
+                    buildid: build_id.as_deref(),
+                    fully_installed: true,
+                    pin_updates,
+                    language: recorded_language.as_deref(),
+                    platform_override,
+                    owner,
+                };
+                let rendered = super::manifests::render_appmanifest(old, spec);
+                let tagged =
+                    super::manifests::tag_dlc_depots(&rendered, &successful_depots, &dlc_tags);
+                // A chosen set: Steam honours it.
+                Ok(if dlcs.is_all() {
+                    tagged
+                } else {
+                    super::dlc::record_dlc_choice(&tagged, &skipped_dlcs, &kept_dlcs)
+                })
+            };
+
             // A staged or resumed download closes Steam only now, to apply it.
             let (lease, stage) = match target {
                 Target::Held(lease) => (Ok(lease), None),
+                Target::InPlace(in_place) => (in_place.finish(&install_dir), None),
                 Target::Staged(stage) => {
+                    // Choices can change without files.
+                    let recorded = std::fs::read_to_string(&manifest_path).is_ok_and(|old| {
+                        record(Some(&old))
+                            .is_ok_and(|new| super::manifests::same_choices(&old, &new))
+                    });
+                    if recorded && stage.current(build_id.as_deref()) {
+                        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                        emit_completed(&tx, "completed: already installed").await;
+                        return;
+                    }
                     let applied = stage.apply(&client_clone, &game_name, &successful_depots);
                     (applied.await, Some(stage))
                 }
@@ -795,36 +868,7 @@ impl SteamClient {
                 }
             };
 
-            let manifest_result = if dlc_appid.is_some() {
-                // Register the DLC's depots into the base game's manifest (enable it).
-                lease.edit(&manifest_path, |raw| {
-                    super::manifests::enable_dlc_text(raw, appid, &successful_depots)
-                })
-            } else {
-                let spec = AppManifestSpec {
-                    appid,
-                    game_name: &game_name,
-                    installdir: &installdir,
-                    installed_depots: successful_depots.clone(),
-                    buildid: build_id.as_deref(),
-                    fully_installed: true,
-                    pin_updates,
-                    language: recorded_language.as_deref(),
-                    platform_override,
-                    owner: client_clone.steam_id(),
-                };
-                lease.rewrite(&manifest_path, |old| {
-                    let rendered = super::manifests::render_appmanifest(old, spec);
-                    let tagged =
-                        super::manifests::tag_dlc_depots(&rendered, &successful_depots, &dlc_tags);
-                    // A chosen set: Steam honours it.
-                    Ok(if dlcs.is_all() {
-                        tagged
-                    } else {
-                        super::dlc::record_dlc_choice(&tagged, &skipped_dlcs, &kept_dlcs)
-                    })
-                })
-            };
+            let manifest_result = lease.rewrite(&manifest_path, record);
             let manifest_result = manifest_result.and_then(|()| match &switch {
                 Some(switch) => {
                     switch.finish(&lease, &install_dir, &manifest_path, &successful_depots)

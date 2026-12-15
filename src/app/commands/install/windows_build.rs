@@ -2,6 +2,7 @@
 
 use super::*;
 use aurelia::compat::mapping::{self, MappingWrite};
+use aurelia::steam_client::PlatformOverride;
 
 /// Steam Play change still to write.
 pub(super) enum PendingMapping {
@@ -57,6 +58,28 @@ pub(super) fn native_with_windows_twin(
         && platforms.contains(&DepotPlatform::Windows)
 }
 
+/// Plan keeping Steam on `platform`.
+pub(super) fn plan_build(
+    client: &SteamClient,
+    app_id: u32,
+    platform: DepotPlatform,
+    available: &[DepotPlatform],
+    is_dlc: bool,
+) -> Result<(PlatformOverride, Option<PendingMapping>)> {
+    // Steam swaps dual-platform builds on start.
+    let host = DepotPlatform::host();
+    Ok(if steam_prefers_linux(host, platform, available, is_dlc) {
+        (
+            PlatformOverride::WindowsOnLinux,
+            plan_mapping(client, app_id)?,
+        )
+    } else if native_with_windows_twin(host, platform, available, is_dlc) {
+        (PlatformOverride::Clear, plan_unmapping(client, app_id)?)
+    } else {
+        (PlatformOverride::Keep, None)
+    })
+}
+
 /// Steam root with a config.vdf.
 fn steam_config_root() -> Option<PathBuf> {
     aurelia::core::config::detect_steam_path()
@@ -72,7 +95,7 @@ fn mapped_tool(root: &std::path::Path, app_id: u32) -> Option<String> {
 }
 
 /// Plan mapping. Refuses now, before any download, if Steam would undo it.
-pub(super) fn plan_mapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
+fn plan_mapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
     let Some(root) = steam_config_root() else {
         return Ok(None);
     };
@@ -91,7 +114,7 @@ pub(super) fn plan_mapping(client: &SteamClient, app_id: u32) -> Result<Option<P
 }
 
 /// Plan unmapping. Refuses now, before any download, if Steam would undo it.
-pub(super) fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
+fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMapping>> {
     let Some(root) = steam_config_root() else {
         return Ok(None);
     };

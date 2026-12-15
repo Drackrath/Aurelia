@@ -90,6 +90,12 @@ impl SteamClient {
         super::licence_list::licensed_apps(connection).await
     }
 
+    /// PICS app buffer per app, batched, with access tokens.
+    pub async fn fetch_app_info_buffers(&self, app_ids: &[u32]) -> Result<HashMap<u32, Vec<u8>>> {
+        let connection = self.require_connection()?;
+        super::licence_list::app_buffers(connection, app_ids).await
+    }
+
     /// Fetch games available to this account through Steam Family Sharing that the
     /// account does **not** itself own. Returns an empty list if the account is not
     /// part of a family group. These may or may not be installed locally.
@@ -508,9 +514,7 @@ impl SteamClient {
 
     fn installed_depot_platform(&self, app: &LibraryGame, buffer: &[u8]) -> Option<DepotPlatform> {
         let (installed, ..) = self.local_manifest_info(app).ok()?;
-        let vdf = find_vdf_in_pics(buffer).ok()?;
-        let rows = pics_depots_value(&vdf)?.as_obj()?;
-        pics::installed_depot_platform(rows, app.app_id, &installed)
+        pics::installed_platform_in(buffer, app.app_id, &installed)
     }
 }
 

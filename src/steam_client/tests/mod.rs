@@ -4,6 +4,7 @@ mod categories;
 mod connection;
 mod dlc;
 mod download;
+mod in_place;
 mod install_dir;
 mod launch;
 mod launch_command;
