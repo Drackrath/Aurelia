@@ -585,12 +585,19 @@ impl SteamClient {
                 launch_info.target.platform().as_str()
             };
             // Native builds have no prefix.
-            let wine_prefix = chosen_proton_path.is_some().then(|| {
-                crate::core::paths::game_save_prefix(
+            let wine_prefix = chosen_proton_path.map(|proton| {
+                let library_root = std::path::Path::new(&launcher_config.steam_library_path);
+                let via_proton = crate::core::runner::resolve_runner_opt(proton, library_root)
+                    .is_some_and(|dir| {
+                        crate::core::runner::classify_runner(&dir)
+                            == crate::core::runner::RunnerKind::Proton
+                    });
+                crate::core::paths::launch_save_prefix(
                     &launcher_config,
                     app.app_id,
                     &cloud_user_configs,
                     app.install_path.as_deref().map(std::path::Path::new),
+                    via_proton,
                 )
             });
             let resolver =

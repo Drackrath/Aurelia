@@ -55,6 +55,23 @@ fn bare_compatdata_dir_is_not_enough() {
 }
 
 #[test]
+fn launch_prefix_is_the_compat_prefix_before_proton_creates_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = config_with_library(tmp.path());
+    let store = crate::core::models::UserConfigStore::new();
+
+    assert_eq!(
+        launch_save_prefix(&config, 42, &store, None, true),
+        proton_compat_prefix(&config, 42, None),
+    );
+    // bare wine keeps the WINEPREFIX
+    assert_eq!(
+        launch_save_prefix(&config, 42, &store, None, false),
+        steam_wineprefix_for_game(&config, 42, &store, None),
+    );
+}
+
+#[test]
 fn proton_compat_prefix_matches_steam_compat_data_path() {
     // Must stay in step with the STEAM_COMPAT_DATA_PATH the runner exports, or
     // saves land beside the prefix the game actually uses.
