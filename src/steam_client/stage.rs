@@ -868,7 +868,12 @@ pub(super) fn skip_unreadable(
     let required = selections.iter().any(|s| s.required);
     selections.retain(|s| !unreadable.contains_key(&s.depot_id));
     if required && !selections.iter().any(|s| s.required) {
-        bail!("Steam denies every required depot of app {appid}, so there is nothing to stage");
+        bail!(crate::core::error::TypedError::new(
+            ErrorKind::AccessDenied,
+            format!(
+                "Steam denies every required depot of app {appid}, so there is nothing to stage"
+            ),
+        ));
     }
     Ok(())
 }
