@@ -2,6 +2,7 @@
 
 use crate::app::cli::*;
 use crate::app::commands::common::*;
+use crate::app::output::table::Table;
 
 use anyhow::{Context, Result};
 use aurelia::core::config::load_launcher_config;
@@ -594,10 +595,23 @@ pub(crate) async fn cmd_config_download_region(
         return Ok(());
     }
     if list {
+        let mut table = Table::new()
+            .right("Id")
+            .left("Key")
+            .left("Region")
+            .left("City")
+            .left("Selected");
         for region in REGIONS {
-            let mark = if region.id == current { "*" } else { " " };
-            cli_println!("{mark} {:<18} {}", region.key, region.name());
+            let star = if region.id == current { "*" } else { "" };
+            table.row([
+                region.id.to_string(),
+                region.key.to_string(),
+                region.area(),
+                region.city().unwrap_or_default(),
+                star.to_string(),
+            ]);
         }
+        table.print();
         return Ok(());
     }
     let label = match by_id(current) {
