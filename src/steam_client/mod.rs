@@ -195,7 +195,9 @@ pub mod ident;
 
 mod profile;
 
-pub use profile::UserProfile;
+pub use profile::{
+    EquippedItem, ProfileCustomization, ProfileItems, Showcase, ShowcaseSlot, UserProfile,
+};
 
 mod categories;
 
