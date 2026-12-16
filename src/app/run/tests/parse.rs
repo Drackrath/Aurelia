@@ -123,6 +123,23 @@ fn download_limit_parses_numbers_and_off() {
 }
 
 #[test]
+fn download_region_takes_area_and_city() {
+    use crate::app::commands::config::parse_download_region;
+    let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+    assert_eq!(parse_download_region(&words("DE Hamburg")).unwrap(), 89);
+    assert_eq!(parse_download_region(&words("de_hamburg")).unwrap(), 89);
+    assert_eq!(parse_download_region(&words("AUTO")).unwrap(), 0);
+    let error = parse_download_region(&words("Atlantis")).unwrap_err();
+    assert!(error.to_string().contains("--list"), "{error}");
+
+    let name = "download-region";
+    assert!(Cli::try_parse_from(["aurelia", "config", name]).is_ok());
+    assert!(Cli::try_parse_from(["aurelia", "config", name, "US", "New York"]).is_ok());
+    assert!(Cli::try_parse_from(["aurelia", "config", name, "--list"]).is_ok());
+    assert!(Cli::try_parse_from(["aurelia", "config", name, "Guam", "--list"]).is_err());
+}
+
+#[test]
 fn idle_minutes_parse_numbers_and_off() {
     use crate::app::cli::parse_idle_minutes;
     assert_eq!(parse_idle_minutes("30"), Ok(30));

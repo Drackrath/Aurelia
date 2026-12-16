@@ -653,6 +653,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
             ConfigCommand::UpdateStaging { mode } => cmd_config_update_staging(mode, json).await,
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DownloadRegion { region, list } => {
+                cmd_config_download_region(&region, list, json).await
+            }
             ConfigCommand::DaemonIdleTimeout { minutes } => {
                 cmd_config_daemon_idle_timeout(minutes, json).await
             }

@@ -454,6 +454,7 @@ Commands:
   platform-switch-install          View or set when a game switched to another platform with `config game --platform` downloads that build (Linux). `play` (default) downloads it on the next `play`; `switch` downloads it as soon as the platform is set
   update-staging                   View or set where game updates download. `auto` (default) stages the changed files beside the install while Steam runs, and updates in place when the drive lacks room for that; `stage` always stages; `in-place` overwrites the install directly, which needs no extra space but keeps Steam closed for the whole download
   download-limit                   View or set the global download limit
+  download-region                  View or set the region games download from
   daemon-idle-timeout              View or set the daemon idle timeout
   shader-precache                  View or set Vulkan shader pre-caching before `play` (Linux). `auto` (default) replays the game's Steam pipeline cache with `fossilize_replay` and points the driver caches at `steamapps/shadercache/<appid>`, like Steam; `off` leaves shaders to the game
   hide-uninstalled-launch-options  View or set whether `launch-options` hides entries whose executable isn't installed, for installed games. `on` (default) lists only entries `play` can start; `off` lists every entry, with `installed` in `--json`
@@ -586,6 +587,30 @@ Arguments:
           kbit/s, or `off`. Omit to print
 
 Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+===== aurelia config download-region =====
+View or set the region games download from.
+
+Same list as Steam's "Download region" setting. `auto` (default) uses the region Steam picks for your connection. Applies to the next download.
+
+Usage: aurelia config download-region [OPTIONS] [REGION]...
+
+Arguments:
+  [REGION]...
+          Key such as `de_hamburg`, a city, a cell id, or `auto`. Omit to print the current setting
+
+Options:
+      --list
+          List every region
+
   -j, --json
           Emit output (and errors) as JSON. Works with every command
 

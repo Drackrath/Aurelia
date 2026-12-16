@@ -547,6 +547,71 @@ pub(crate) async fn cmd_config_download_limit(kbit: Option<u64>, json: bool) -> 
     Ok(())
 }
 
+/// Cell id for the given words; 0 is automatic.
+pub(crate) fn parse_download_region(words: &[String]) -> Result<u32> {
+    let query = words.join(" ");
+    if query.trim().eq_ignore_ascii_case("auto") {
+        return Ok(0);
+    }
+    aurelia::core::regions::find(&query)
+        .map(|r| r.id)
+        .map_err(|e| anyhow::anyhow!("{e}; see `aurelia config download-region --list`"))
+}
+
+/// JSON form of a download region.
+fn region_json(region: &aurelia::core::regions::Region) -> serde_json::Value {
+    serde_json::json!({
+        "id": region.id,
+        "key": region.key,
+        "name": region.name(),
+        "region": region.area(),
+        "city": region.city(),
+    })
+}
+
+/// `config download-region [<region>|auto] [--list]`.
+pub(crate) async fn cmd_config_download_region(
+    words: &[String],
+    list: bool,
+    json: bool,
+) -> Result<()> {
+    use aurelia::core::regions::{REGIONS, by_id};
+    let wanted = (!words.is_empty())
+        .then(|| parse_download_region(words))
+        .transpose()?;
+    let (config, changed) = view_or_set(wanted, |c, id| c.download_region = id).await?;
+    let current = config.download_region;
+    if json {
+        // Hand-edited ids may be unknown
+        let selected = (current != 0).then(|| {
+            by_id(current).map_or_else(|| serde_json::json!({ "id": current }), region_json)
+        });
+        let mut out = serde_json::json!({ "download_region": selected });
+        if list {
+            out["regions"] = REGIONS.iter().map(region_json).collect();
+        }
+        print_json(&out);
+        return Ok(());
+    }
+    if list {
+        for region in REGIONS {
+            let mark = if region.id == current { "*" } else { " " };
+            cli_println!("{mark} {:<18} {}", region.key, region.name());
+        }
+        return Ok(());
+    }
+    let label = match by_id(current) {
+        Some(region) => format!("{} ({})", region.name(), region.key),
+        None if current == 0 => "auto (the region Steam picks)".to_string(),
+        None => format!("unknown region {current}"),
+    };
+    cli_println!("Download region: {label}");
+    if changed {
+        cli_println!("Saved. Applies to the next download.");
+    }
+    Ok(())
+}
+
 /// Idle timeout as text.
 pub(crate) fn describe_idle_timeout(minutes: u64) -> String {
     match minutes {

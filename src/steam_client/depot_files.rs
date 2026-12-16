@@ -121,8 +121,7 @@ impl SteamClient {
 
     /// Live content hosts for pooling.
     async fn browser_hosts(&self) -> Result<Vec<ContentHost>> {
-        let cell_id = self.require_connection()?.cell_id();
-        self.get_content_servers(cell_id).await
+        self.get_content_servers().await
     }
 
     /// CDN client over one pool.

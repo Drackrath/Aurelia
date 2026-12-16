@@ -967,8 +967,7 @@ impl SteamClient {
             };
 
             // Hosts first: fail before reporter spawns.
-            let Some(hosts) = fetch_content_hosts(&client_clone, &connection, &tx, appid).await
-            else {
+            let Some(hosts) = fetch_content_hosts(&client_clone, &tx, appid).await else {
                 if let Ok(mut state) = shared_state_clone.write() {
                     state.finish("Operation failed or paused");
                 }
