@@ -73,6 +73,14 @@ impl WebSession {
             // Retry once with new cookies.
             resp = self.send_get(url).await?;
         }
+        for _ in 0..MAX_REDIRECTS {
+            let Some(next) =
+                redirect_location(&resp).and_then(|l| same_host_target(resp.url(), &l))
+            else {
+                break;
+            };
+            resp = self.send_get(&next).await?;
+        }
         read_checked(resp).await
     }
 
@@ -152,6 +160,20 @@ fn eligibility_target(base: &reqwest::Url, location: &str) -> Option<Result<Stri
         return Some(Err(ineligible_error()));
     }
     Some(Ok(url.to_string()))
+}
+
+/// Redirects `get_text` follows, e.g. `/profiles/<id64>/` → `/id/<vanity>/`.
+const MAX_REDIRECTS: usize = 5;
+
+/// Redirect URL on the same host over https; login and eligibility are left to `read_checked`.
+fn same_host_target(base: &reqwest::Url, location: &str) -> Option<String> {
+    if location.contains("eligibilitycheck") {
+        return None;
+    }
+    let url = base.join(location).ok()?;
+    let login = url.path().split('/').nth(1) == Some("login");
+    (url.scheme() == "https" && url.host_str() == base.host_str() && !login)
+        .then(|| url.to_string())
 }
 
 /// Typed "market not available" error.

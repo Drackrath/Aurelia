@@ -61,3 +61,27 @@ fn eligibility_redirect_stays_on_steam_https() {
     }
     assert!(eligibility_target(&base, "/market/listings/").is_none());
 }
+
+#[test]
+fn follows_only_same_host_https_redirects() {
+    let base =
+        reqwest::Url::parse("https://steamcommunity.com/profiles/76561197960287930/").unwrap();
+    assert_eq!(
+        same_host_target(&base, "https://steamcommunity.com/id/gabelogannewell/").as_deref(),
+        Some("https://steamcommunity.com/id/gabelogannewell/")
+    );
+    assert_eq!(
+        same_host_target(&base, "/id/x/").as_deref(),
+        Some("https://steamcommunity.com/id/x/")
+    );
+    assert!(same_host_target(&base, "/id/loginking/").is_some());
+    for no in [
+        "https://store.steampowered.com/",
+        "http://steamcommunity.com/id/x/",
+        "//evil.example/id/x/",
+        "https://steamcommunity.com/login/home/?goto=x",
+        "/market/eligibilitycheck/",
+    ] {
+        assert!(same_host_target(&base, no).is_none(), "{no}");
+    }
+}
