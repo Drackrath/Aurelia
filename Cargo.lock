@@ -351,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-cdn"
-version = "5.4.0"
+version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b36074e0bca7feca753e9fd4908b5cb385d4a3ddf8ecddb07dea3b0aff7ecbd"
+checksum = "cc57372fe1cc0e85837136871de45294089af34c272c39042609f575ec9ccadf"
 dependencies = [
  "aes 0.9.4",
  "aurelia-steam-vent",
