@@ -138,6 +138,20 @@ Grab the `.deb` for your architecture from the
 sudo apt install ./aurelia_*_amd64.deb
 ```
 
+### Fedora and derivatives (Terra)
+
+First add the Terra package repository (see https://docs.terrapkg.com/usage/installing/):
+
+```bash
+sudo dnf install --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release terra-gpg-keys
+```
+
+Then install Aurelia with
+
+```bash
+sudo dnf install aurelia
+```
+
 ### Prebuilt binaries (Linux, Windows, macOS)
 
 Every release ships static-ish binaries for `linux_x86_64`, `linux_arm64`,
