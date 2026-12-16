@@ -39,7 +39,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", 
 tokio-stream = "0.1" # Consume steam-vent's notification broadcast streams (friend chat events)
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
-walkdir = "2"
+walkdir = "3"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Deflate only: Steam zips nothing else.
 tar = "0.4" # Extract downloaded Proton/Wine-GE runtime tarballs (.tar.gz/.tar.xz)
 hex = "0.4"
