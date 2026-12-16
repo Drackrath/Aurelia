@@ -570,24 +570,54 @@ fn region_json(region: &aurelia::core::regions::Region) -> serde_json::Value {
     })
 }
 
+/// JSON for a cell, listed or not.
+fn cell_json(cell: u32) -> serde_json::Value {
+    aurelia::core::regions::by_id(cell)
+        .map_or_else(|| serde_json::json!({ "id": cell }), region_json)
+}
+
+/// Readable name for a cell.
+fn cell_label(cell: u32) -> String {
+    match aurelia::core::regions::by_id(cell) {
+        Some(region) => format!("{} ({})", region.name(), region.key),
+        None => format!("unknown region {cell}"),
+    }
+}
+
+/// Setting text; `automatic` is Steam's pick.
+pub(crate) fn describe_download_region(current: u32, automatic: Option<u32>) -> String {
+    match (current, automatic) {
+        (0, Some(cell)) => format!("auto, currently {}", cell_label(cell)),
+        (0, None) => "auto (Steam picks it at login; no Steam session now)".to_string(),
+        (cell, _) => cell_label(cell),
+    }
+}
+
 /// `config download-region [<region>|auto] [--list]`.
 pub(crate) async fn cmd_config_download_region(
     words: &[String],
     list: bool,
     json: bool,
 ) -> Result<()> {
-    use aurelia::core::regions::{REGIONS, by_id};
+    use aurelia::core::regions::REGIONS;
     let wanted = (!words.is_empty())
         .then(|| parse_download_region(words))
         .transpose()?;
     let (config, changed) = view_or_set(wanted, |c, id| c.download_region = id).await?;
     let current = config.download_region;
+    // Pinned regions need no session.
+    let automatic = if current == 0 || list {
+        restored_client().await.ok().and_then(|c| c.cell_id())
+    } else {
+        None
+    };
     if json {
-        // Hand-edited ids may be unknown
-        let selected = (current != 0).then(|| {
-            by_id(current).map_or_else(|| serde_json::json!({ "id": current }), region_json)
+        let mut out = serde_json::json!({
+            "download_region": (current != 0).then(|| cell_json(current)),
         });
-        let mut out = serde_json::json!({ "download_region": selected });
+        if current == 0 || list {
+            out["automatic_region"] = automatic.map(cell_json).into();
+        }
         if list {
             out["regions"] = REGIONS.iter().map(region_json).collect();
         }
@@ -602,24 +632,28 @@ pub(crate) async fn cmd_config_download_region(
             .left("City")
             .left("Selected");
         for region in REGIONS {
-            let star = if region.id == current { "*" } else { "" };
+            let mark = if region.id == current {
+                "*"
+            } else if current == 0 && automatic == Some(region.id) {
+                "auto"
+            } else {
+                ""
+            };
             table.row([
                 region.id.to_string(),
                 region.key.to_string(),
                 region.area(),
                 region.city().unwrap_or_default(),
-                star.to_string(),
+                mark.to_string(),
             ]);
         }
         table.print();
         return Ok(());
     }
-    let label = match by_id(current) {
-        Some(region) => format!("{} ({})", region.name(), region.key),
-        None if current == 0 => "auto (the region Steam picks)".to_string(),
-        None => format!("unknown region {current}"),
-    };
-    cli_println!("Download region: {label}");
+    cli_println!(
+        "Download region: {}",
+        describe_download_region(current, automatic)
+    );
     if changed {
         cli_println!("Saved. Applies to the next download.");
     }
