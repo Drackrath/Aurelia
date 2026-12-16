@@ -11,6 +11,7 @@ pub mod models;
 pub mod net;
 pub mod nixos;
 pub mod paths;
+pub mod regions;
 pub mod runner;
 pub mod secret;
 pub mod session_crypto;

@@ -97,6 +97,16 @@ fn launcher_config_without_download_limit_is_unlimited() {
 }
 
 #[test]
+fn download_region_replaces_the_automatic_cell() {
+    let legacy = r#"{ "steam_library_path": "/x", "proton_version": "experimental",
+        "enable_cloud_sync": true }"#;
+    let mut cfg: LauncherConfig = serde_json::from_str(legacy).unwrap();
+    assert_eq!(cfg.download_cell(5), 5);
+    cfg.download_region = 89;
+    assert_eq!(cfg.download_cell(5), 89);
+}
+
+#[test]
 fn download_limit_converts_kbit_to_bytes() {
     assert_eq!(kbit_to_bytes(8000), 1_000_000);
     assert_eq!(kbit_to_bytes(1), 125);

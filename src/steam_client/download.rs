@@ -64,12 +64,11 @@ pub(crate) struct DepotLoopOpts<'a> {
 /// Content-server hosts; `None` after reporting failure.
 pub(crate) async fn fetch_content_hosts(
     client: &SteamClient,
-    connection: &Connection,
     tx: &tokio::sync::mpsc::Sender<DownloadProgress>,
     appid: u32,
 ) -> Option<Vec<ContentHost>> {
     tracing::info!("Fetching Content Servers for AppID: {}...", appid);
-    match client.get_content_servers(connection.cell_id()).await {
+    match client.get_content_servers().await {
         Ok(h) => Some(h),
         Err(e) => {
             emit_failed_err(tx, "Failed to fetch content servers", &e).await;

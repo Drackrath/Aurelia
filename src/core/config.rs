@@ -244,6 +244,9 @@ pub struct LauncherConfig {
     /// Global download limit in kbit/s; 0 is unlimited.
     #[serde(default)]
     pub download_limit_kbit: u64,
+    /// Steam cell id to download from; 0 automatic.
+    #[serde(default)]
+    pub download_region: u32,
     /// Seconds a DLC list stays cached.
     #[serde(default = "default_dlc_list_cache_secs")]
     pub dlc_list_cache_secs: u64,
@@ -292,6 +295,14 @@ impl LauncherConfig {
         self.game_configs
             .get(&app_id)
             .and_then(|g| g.prefix_dir.as_deref())
+    }
+
+    /// Cell to download from, given Steam's pick.
+    pub fn download_cell(&self, automatic: u32) -> u32 {
+        match self.download_region {
+            0 => automatic,
+            cell => cell,
+        }
     }
 
     /// Download limit in bytes/s; 0 is unlimited.
@@ -351,6 +362,7 @@ impl Default for LauncherConfig {
             encrypt_session: false,
             persona_wait_secs: DEFAULT_PERSONA_WAIT_SECS,
             download_limit_kbit: 0,
+            download_region: 0,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,
             dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,
             daemon_idle_timeout_mins: 0,

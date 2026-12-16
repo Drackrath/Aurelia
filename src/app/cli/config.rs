@@ -114,6 +114,19 @@ pub(crate) enum ConfigCommand {
         #[arg(value_parser = parse_download_limit)]
         kbit: Option<u64>,
     },
+    /// View or set the region games download from.
+    ///
+    /// Same list as Steam's "Download region" setting. `auto` (default) uses the
+    /// region Steam picks for your connection. Applies to the next download.
+    DownloadRegion {
+        /// Key such as `de_hamburg`, a city, a cell id, or `auto`.
+        /// Omit to print the current setting.
+        #[arg(num_args = 0.., conflicts_with = "list")]
+        region: Vec<String>,
+        /// List every region.
+        #[arg(long)]
+        list: bool,
+    },
     /// View or set the daemon idle timeout.
     ///
     /// The session daemon exits after this many idle minutes; the next command

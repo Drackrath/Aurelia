@@ -746,7 +746,7 @@ impl SteamClient {
             );
 
             // 2-3. Shared content-server + depot loop.
-            let outcome = match fetch_content_hosts(&client_clone, &connection, &tx, appid).await {
+            let outcome = match fetch_content_hosts(&client_clone, &tx, appid).await {
                 Some(hosts) => {
                     if let Target::InPlace(in_place) = &mut target
                         && let Err(err) = in_place.begin(&shared_state_clone)
@@ -926,7 +926,7 @@ impl SteamClient {
     ) -> anyhow::Result<u64> {
         let connection = self.require_connection_owned()?;
 
-        let hosts = self.get_content_servers(connection.cell_id()).await?;
+        let hosts = self.get_content_servers().await?;
         let key = self
             .get_depot_key(app_id, depot_id)
             .await

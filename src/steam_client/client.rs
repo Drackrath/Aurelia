@@ -146,6 +146,14 @@ impl SteamClient {
             .map(|connection| u64::from(connection.steam_id()))
     }
 
+    /// Download region Steam assigned at login.
+    pub fn cell_id(&self) -> Option<u32> {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.cell_id())
+            .filter(|&cell| cell != 0)
+    }
+
     /// Revoke a refresh token at Steam.
     pub async fn revoke_refresh_token(&mut self, token: &str) -> Result<()> {
         use steam_vent_proto::steammessages_auth_steamclient::{
