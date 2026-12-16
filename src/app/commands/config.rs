@@ -691,8 +691,14 @@ pub(crate) async fn cmd_config_update_staging(
 ) -> Result<()> {
     use aurelia::core::config::UpdateStaging;
     let (config, changed) = view_or_set(mode, |c, m| c.update_staging = m.into()).await?;
+    // The spelling `config update-staging` accepts, not the stored `in_place`.
+    let name = match config.update_staging {
+        UpdateStaging::Auto => "auto",
+        UpdateStaging::Stage => "stage",
+        UpdateStaging::InPlace => "in-place",
+    };
     if json {
-        print_json(&serde_json::json!({ "update_staging": config.update_staging }));
+        print_json(&serde_json::json!({ "update_staging": name }));
         return Ok(());
     }
     let label = match config.update_staging {
