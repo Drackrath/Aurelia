@@ -17,6 +17,8 @@ pub mod secret;
 pub mod session_crypto;
 pub mod shutdown;
 pub mod steam_host;
+#[cfg(windows)]
+pub(crate) mod steam_registry;
 pub mod sysinfo;
 pub mod time;
 pub mod vdf_text;
