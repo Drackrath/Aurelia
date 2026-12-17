@@ -257,7 +257,8 @@ fn unreadable_selections_skip_only_where_the_download_would() {
 
     // Not once every required depot is denied.
     let mut selections = vec![selection(12, true, false), selection(14, false, false)];
-    assert!(skip_unreadable(&mut selections, &unreadable, 10).is_err());
+    let err = skip_unreadable(&mut selections, &unreadable, 10).unwrap_err();
+    assert_eq!(classify(&err).kind, ErrorKind::AccessDenied);
 
     // Nor when the user pinned it.
     let mut selections = vec![selection(11, true, false), selection(13, false, true)];

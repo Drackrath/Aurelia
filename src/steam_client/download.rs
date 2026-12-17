@@ -255,11 +255,13 @@ pub(crate) async fn run_depot_loop(
         required_selected,
         required_successful,
     ) {
-        emit_failed(
-            tx,
-            format!("No accessible base-game content installed for app {appid}"),
-        )
-        .await;
+        let mut failed = DownloadProgress::failed(format!(
+            "No accessible base-game content installed for app {appid}"
+        ));
+        // Required depots are only skipped when denied.
+        failed.error_kind =
+            required_selected.then_some(crate::core::error::ErrorKind::AccessDenied);
+        let _ = tx.send(failed).await;
         return None;
     }
     Some(successful_depots)
