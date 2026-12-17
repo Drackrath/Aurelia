@@ -691,8 +691,14 @@ pub(crate) async fn cmd_config_update_staging(
 ) -> Result<()> {
     use aurelia::core::config::UpdateStaging;
     let (config, changed) = view_or_set(mode, |c, m| c.update_staging = m.into()).await?;
+    // CLI spelling, not stored one.
+    let name = match config.update_staging {
+        UpdateStaging::Auto => "auto",
+        UpdateStaging::Stage => "stage",
+        UpdateStaging::InPlace => "in-place",
+    };
     if json {
-        print_json(&serde_json::json!({ "update_staging": config.update_staging }));
+        print_json(&serde_json::json!({ "update_staging": name }));
         return Ok(());
     }
     let label = match config.update_staging {
@@ -1130,6 +1136,12 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
     let runtime_pick =
         aurelia::launch::linux_runtime::native_pick(entry.linux_runtime, cfg.linux_runtime, app_id)
             .await;
+    // CLI spellings, not stored ones.
+    let steam_wine_name = match ua.steam_wine_policy {
+        SteamWinePolicy::Auto => "auto",
+        SteamWinePolicy::Enabled => "on",
+        SteamWinePolicy::Disabled => "off",
+    };
     let prefix_mode_label = match ua.steam_prefix_mode {
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
@@ -1142,8 +1154,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "platform_installed": platform_installed,
             "runner": entry.runner,
             "launch_script": entry.launch_script,
-            "steam_wine_policy": ua.steam_wine_policy,
-            "steam_prefix_mode": ua.steam_prefix_mode,
+            "steam_wine_policy": steam_wine_name,
+            "steam_prefix_mode": prefix_mode_label,
             "launch_options": ua.launch_options,
             "cloud_sync": entry.cloud_sync,
             "cloud_sync_effective": cloud_sync_effective,
