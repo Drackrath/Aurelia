@@ -5,6 +5,9 @@ use steam_vent_proto::steammessages_clientserver_friends::{
 };
 use steam_vent_proto::steammessages_player_steamclient::{
     CPlayer_GetPlayerLinkDetails_Request, CPlayer_GetPlayerLinkDetails_Response,
+    CPlayer_GetProfileCustomization_Request, CPlayer_GetProfileCustomization_Response,
+    CPlayer_GetProfileItemsEquipped_Request, CPlayer_GetProfileItemsEquipped_Response,
+    ProfileCustomizationSlot, ProfileItem,
 };
 use tokio_stream::StreamExt;
 
@@ -65,6 +68,111 @@ pub struct PersonaSummary {
     pub avatar_url: Option<String>,
 }
 
+/// An equipped profile item. URLs are absolute.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct EquippedItem {
+    pub communityitemid: u64,
+    pub name: Option<String>,
+    pub item_title: Option<String>,
+    pub item_description: Option<String>,
+    /// `ECommunityItemClass`.
+    pub item_class: u32,
+    pub appid: u32,
+    pub image_small: Option<String>,
+    pub image_large: Option<String>,
+    pub movie_webm: Option<String>,
+    pub movie_mp4: Option<String>,
+    pub movie_webm_small: Option<String>,
+    pub movie_mp4_small: Option<String>,
+    /// Flag 1: full-page background.
+    pub equipped_flags: u32,
+}
+
+/// Equipped items; `None` when empty.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ProfileItems {
+    pub background: Option<EquippedItem>,
+    pub mini_background: Option<EquippedItem>,
+    pub avatar_frame: Option<EquippedItem>,
+    pub animated_avatar: Option<EquippedItem>,
+    pub modifier: Option<EquippedItem>,
+}
+
+/// One showcase slot.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ShowcaseSlot {
+    pub slot: u32,
+    pub appid: u32,
+    pub publishedfileid: u64,
+    pub item_assetid: u64,
+    pub item_contextid: u64,
+    pub notes: String,
+    pub title: String,
+    pub accountid: u32,
+    pub badgeid: u32,
+    pub border_color: u32,
+    pub item_classid: u64,
+    pub item_instanceid: u64,
+}
+
+/// One profile showcase.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Showcase {
+    /// `EProfileCustomizationType`.
+    pub customization_type: i32,
+    /// `EProfileCustomizationStyle`.
+    pub customization_style: i32,
+    pub large: bool,
+    pub slots: Vec<ShowcaseSlot>,
+}
+
+/// A user's showcases and theme.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ProfileCustomization {
+    pub showcases: Vec<Showcase>,
+    pub theme_id: Option<String>,
+}
+
+fn item_url(path: &str) -> Option<String> {
+    (!path.is_empty())
+        .then(|| format!("https://shared.fastly.steamstatic.com/community_assets/images/{path}"))
+}
+
+pub(super) fn equipped_item(i: &ProfileItem) -> Option<EquippedItem> {
+    (i.communityitemid() != 0).then(|| EquippedItem {
+        communityitemid: i.communityitemid(),
+        name: nonempty(i.name()),
+        item_title: nonempty(i.item_title()),
+        item_description: nonempty(i.item_description()),
+        item_class: i.item_class(),
+        appid: i.appid(),
+        image_small: item_url(i.image_small()),
+        image_large: item_url(i.image_large()),
+        movie_webm: item_url(i.movie_webm()),
+        movie_mp4: item_url(i.movie_mp4()),
+        movie_webm_small: item_url(i.movie_webm_small()),
+        movie_mp4_small: item_url(i.movie_mp4_small()),
+        equipped_flags: i.equipped_flags(),
+    })
+}
+
+fn showcase_slot(s: &ProfileCustomizationSlot) -> ShowcaseSlot {
+    ShowcaseSlot {
+        slot: s.slot(),
+        appid: s.appid(),
+        publishedfileid: s.publishedfileid(),
+        item_assetid: s.item_assetid(),
+        item_contextid: s.item_contextid(),
+        notes: s.notes().to_string(),
+        title: s.title().to_string(),
+        accountid: s.accountid(),
+        badgeid: s.badgeid(),
+        border_color: s.border_color(),
+        item_classid: s.item_classid(),
+        item_instanceid: s.item_instanceid(),
+    }
+}
+
 /// Steam IDs per `GetPlayerLinkDetails` call.
 const LINK_DETAILS_BATCH: usize = 100;
 
@@ -99,6 +207,52 @@ impl SteamClient {
             }
         }
         Ok(out)
+    }
+
+    /// Equipped profile items (`Player.GetProfileItemsEquipped`).
+    pub async fn profile_items_equipped(&self, steam_id: u64) -> Result<ProfileItems> {
+        let connection = self.require_connection()?;
+        let mut request = CPlayer_GetProfileItemsEquipped_Request::new();
+        request.set_steamid(steam_id);
+        let resp: CPlayer_GetProfileItemsEquipped_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling Player.GetProfileItemsEquipped")?;
+        let item = |i: &protobuf::MessageField<ProfileItem>| i.as_ref().and_then(equipped_item);
+        Ok(ProfileItems {
+            background: item(&resp.profile_background),
+            mini_background: item(&resp.mini_profile_background),
+            avatar_frame: item(&resp.avatar_frame),
+            animated_avatar: item(&resp.animated_avatar),
+            modifier: item(&resp.profile_modifier),
+        })
+    }
+
+    /// Showcases and theme (`Player.GetProfileCustomization`).
+    pub async fn profile_customization(&self, steam_id: u64) -> Result<ProfileCustomization> {
+        let connection = self.require_connection()?;
+        let mut request = CPlayer_GetProfileCustomization_Request::new();
+        request.set_steamid(steam_id);
+        let resp: CPlayer_GetProfileCustomization_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling Player.GetProfileCustomization")?;
+        Ok(ProfileCustomization {
+            showcases: resp
+                .customizations
+                .iter()
+                .map(|c| Showcase {
+                    customization_type: c.customization_type.map_or(0, |t| t.value()),
+                    customization_style: c.customization_style.map_or(0, |s| s.value()),
+                    large: c.large(),
+                    slots: c.slots.iter().map(showcase_slot).collect(),
+                })
+                .collect(),
+            theme_id: resp
+                .profile_theme
+                .as_ref()
+                .and_then(|t| nonempty(t.theme_id())),
+        })
     }
 
     /// Merge link details, profile info and persona state.
