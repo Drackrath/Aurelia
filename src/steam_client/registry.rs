@@ -1,59 +1,87 @@
-//! Windows registry lookups for Steam.
+//! Read Steam's per-user registry values without spawning a console process.
+use std::path::PathBuf;
+use std::ptr::null_mut;
+use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 
-#[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
-use super::*;
+const STEAM: &str = r"Software\Valve\Steam";
+const ACTIVE: &str = r"Software\Valve\Steam\ActiveProcess";
 
-/// Read a value from `HKCU\Software\Valve\Steam` via `reg query` (Windows).
-#[cfg(target_os = "windows")]
-pub(super) fn read_steam_registry(value: &str) -> Option<String> {
-    read_registry(r"HKCU\Software\Valve\Steam", value)
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
 }
 
-/// Parse `reg query` DWORD data: `0x1a2b` (how REG_DWORD prints) or decimal.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn parse_reg_dword(data: &str) -> Option<u32> {
-    let data = data.trim();
-    data.strip_prefix("0x")
-        .map(|h| u32::from_str_radix(h, 16).ok())
-        .unwrap_or_else(|| data.parse().ok())
+pub(super) fn steam_pid() -> Option<u32> {
+    read_dword(ACTIVE, "pid").or_else(|| read_dword(STEAM, "SteamPID"))
 }
 
-/// Read a registry value's data via `reg query` (Windows).
-#[cfg(target_os = "windows")]
-pub(super) fn read_registry(key: &str, value: &str) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+pub(super) fn active_user() -> Option<u32> {
+    read_dword(ACTIVE, "ActiveUser")
+}
 
-    // The detached daemon has no console for reg.exe to inherit during Steam polling.
-    let output = Command::new("reg")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["query", key, "/v", value])
-        .output()
-        .ok()?;
-    if !output.status.success() {
+fn read_dword(key: &str, name: &str) -> Option<u32> {
+    let mut value = 0u32;
+    let mut bytes = size_of::<u32>() as u32;
+    // SAFETY: Both strings are NUL-terminated and the buffer is one writable DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut value).cast(),
+            &mut bytes,
+        )
+    };
+    (status == ERROR_SUCCESS && bytes as usize == size_of::<u32>()).then_some(value)
+}
+
+fn read_string(key: &str, name: &str) -> Option<String> {
+    let key = wide(key);
+    let name = wide(name);
+    let mut bytes = 0;
+    // SAFETY: A null data pointer requests only the size in bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS || bytes == 0 {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with(value) {
-            // Line looks like: `SteamExe    REG_SZ    c:/program files (x86)/steam/steam.exe`
-            if let Some(pos) = line.find("REG_") {
-                let mut parts = line[pos..].splitn(2, char::is_whitespace);
-                let _ty = parts.next();
-                if let Some(data) = parts.next() {
-                    return Some(data.trim().to_string());
-                }
-            }
-        }
+    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
+    // SAFETY: The buffer holds at least the requested byte count. If the value
+    // grew, RegGetValueW returns an error and we discard the buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS || !bytes.is_multiple_of(2) {
+        return None;
     }
-    None
+    let data = buf.get(..bytes as usize / 2)?;
+    String::from_utf16(data.strip_suffix(&[0])?).ok()
 }
 
 /// Resolve the path to `steam.exe` (Windows).
-#[cfg(target_os = "windows")]
 pub(super) fn steam_exe_path() -> Option<PathBuf> {
-    if let Some(raw) = read_steam_registry("SteamExe") {
+    if let Some(raw) = read_string(STEAM, "SteamExe") {
         let path = PathBuf::from(raw.replace('/', "\\"));
         if path.exists() {
             return Some(path);
@@ -62,3 +90,7 @@ pub(super) fn steam_exe_path() -> Option<PathBuf> {
     let fallback = PathBuf::from(r"C:\Program Files (x86)\Steam\steam.exe");
     fallback.exists().then_some(fallback)
 }
+
+#[cfg(test)]
+#[path = "tests/registry.rs"]
+mod tests;
