@@ -304,6 +304,29 @@ where
     }
 }
 
+/// Why the installed game wants Steam.
+pub(crate) async fn steam_wanted(game: &LibraryGame) -> Option<&'static str> {
+    let dir = std::path::PathBuf::from(game.install_path.clone()?);
+    tokio::task::spawn_blocking(move || aurelia::steam_client::steam_wanted_reason(&dir))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Steam by default: wanted and installed.
+pub(crate) async fn steam_by_default(game: &LibraryGame) -> Option<&'static str> {
+    let reason = steam_wanted(game).await?;
+    aurelia::core::steam_host::host_steam_client_path().map(|_| reason)
+}
+
+/// What a want-Steam reason means.
+pub(crate) fn steam_wanted_text(reason: &str) -> &'static str {
+    match reason {
+        "steamstub" => "SteamStub DRM",
+        _ => "the Steamworks API",
+    }
+}
+
 /// Refuse games this account can't play.
 pub(crate) async fn require_licence(client: &SteamClient, game: &mut LibraryGame) -> Result<()> {
     let app_id = game.app_id;

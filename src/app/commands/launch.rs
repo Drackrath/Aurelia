@@ -78,12 +78,29 @@ fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventF
             }
             *last = Some(now);
         }
+        if let RuntimeEvent::Host { reason } = event {
+            let text = aurelia::launch::linux_runtime::host_reason_text(reason);
+            if json {
+                eprint_json_line(&serde_json::json!({
+                    "event": "linux_runtime",
+                    "state": "host",
+                    "reason": reason,
+                    "message": text,
+                }));
+            } else {
+                cli_eprintln!(
+                    "Running on the host, not in a Steam Linux Runtime container: {text}"
+                );
+            }
+            return;
+        }
         let (state, runtime) = match &event {
             RuntimeEvent::Installing(r) => ("installing", *r),
             RuntimeEvent::Progress { runtime, .. } => ("progress", *runtime),
             RuntimeEvent::Installed(r) => ("installed", *r),
             RuntimeEvent::InstallFailed { runtime, .. } => ("install_failed", *runtime),
             RuntimeEvent::Applied(r) => ("applied", *r),
+            RuntimeEvent::Host { .. } => return,
         };
         if json {
             let mut value = serde_json::json!({
@@ -114,6 +131,7 @@ fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventF
                 cli_eprintln!("Could not install {name}: {error}")
             }
             RuntimeEvent::Applied(_) => cli_eprintln!("Running in {name}"),
+            RuntimeEvent::Host { .. } => {}
         }
     })
 }
@@ -257,10 +275,12 @@ pub(crate) fn launch_targets_json(
 
 pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> Result<()> {
     let mut client = authed_client().await?;
-    let game = find_game(&mut client, app_id).await?;
+    let mut game = find_game(&mut client, app_id).await?;
     if !game.is_installed {
         bail!("{} is not installed", game.name);
     }
+    // Same ownership answer as `play`.
+    require_licence(&client, &mut game).await?;
     let (options, installed) = client
         .get_product_info(&game)
         .await
@@ -284,7 +304,9 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     .map(|e| e.target);
 
     let user_configs = load_user_configs().await?;
-    let steam = steam || aurelia::steam_client::forced_steam_reason(&game).is_some();
+    let steam = steam
+        || aurelia::steam_client::forced_steam_reason(&game).is_some()
+        || steam_by_default(&game).await.is_some();
     let (default_mode, _) = aurelia::launch::runners::wine_tkg::steam_mode::resolve_steam_mode_for(
         user_configs.get(&app_id),
         &launcher_config,
@@ -784,6 +806,34 @@ pub(crate) async fn cmd_play(
                     tracing::warn!("pre-launch update failed ({e:#}); launching current version")
                 }
             }
+        }
+    }
+
+    // Steamworks games default to Steam.
+    let wanted = if target.steam_mode.is_none() && !steam {
+        steam_wanted(&game).await
+    } else {
+        None
+    };
+    let host_steam = aurelia::core::steam_host::host_steam_client_path().is_some();
+    let steam = steam || (wanted.is_some() && host_steam);
+    if let Some(reason) = wanted {
+        let what = steam_wanted_text(reason);
+        let message = if host_steam {
+            format!(
+                "{} uses {what}; starting Steam for it (`--steam-mode none` launches without)",
+                game.name
+            )
+        } else {
+            format!(
+                "{} uses {what} and may need the Steam client, which is not installed",
+                game.name
+            )
+        };
+        tracing::info!(appid = app_id, reason, "{message}");
+        if !json {
+            let mark = if host_steam { "Steam:" } else { "⚠" };
+            cli_println!("{mark} {message}");
         }
     }
 
