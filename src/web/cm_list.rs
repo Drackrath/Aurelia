@@ -28,7 +28,8 @@ pub async fn get_cm_endpoints() -> Vec<SocketAddr> {
     }
 }
 
-async fn fetch_dynamic_cm_list() -> Result<Vec<SocketAddr>> {
+/// `GetCMListForConnect` servers, uncached.
+pub async fn fetch_dynamic_cm_list() -> Result<Vec<SocketAddr>> {
     let url =
         "https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&maxcount=20";
     let payload = reqwest::get(url)
