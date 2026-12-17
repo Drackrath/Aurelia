@@ -21,7 +21,12 @@ pub(super) fn parse_reg_dword(data: &str) -> Option<u32> {
 /// Read a registry value's data via `reg query` (Windows).
 #[cfg(target_os = "windows")]
 pub(super) fn read_registry(key: &str, value: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    // The detached daemon has no console for reg.exe to inherit during Steam polling.
     let output = Command::new("reg")
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["query", key, "/v", value])
         .output()
         .ok()?;
