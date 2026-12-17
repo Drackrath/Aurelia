@@ -16,7 +16,6 @@ mod pics;
 mod platform_switch;
 mod pools;
 mod profile;
-mod registry;
 mod stage;
 #[cfg(unix)]
 mod stage_convergence;
