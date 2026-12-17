@@ -43,6 +43,17 @@ fn luxtorpeda(ctx: &PipelineContext) -> bool {
         .is_some_and(|r| r.name() == "Luxtorpeda")
 }
 
+/// Tell the caller it runs uncontained.
+fn report_host(ctx: &PipelineContext, reason: &'static str) {
+    tracing::info!(
+        "running on the host: {}",
+        linux_runtime::host_reason_text(reason)
+    );
+    if let Some(report) = &ctx.on_runtime_event {
+        report(linux_runtime::RuntimeEvent::Host { reason });
+    }
+}
+
 /// Find `runtime`, or explain why not.
 fn find(
     runtime: Runtime,
@@ -92,37 +103,55 @@ impl PipelineStage for ResolveLinuxRuntimeStage {
         };
         let libraries = crate::library::all_library_roots().await;
         ctx.linux_runtime = find(runtime, choice != RuntimeChoice::Auto, &libraries)?;
+        if ctx.linux_runtime.is_none() {
+            report_host(ctx, "not-installed");
+        }
         Ok(())
     }
 }
 
 /// Runtime a compat tool's toolmanifest requires.
-async fn tool_runtime(ctx: &PipelineContext) -> Option<(Runtime, PathBuf)> {
-    if !enabled(ctx) || choice(ctx) == RuntimeChoice::None {
-        return None;
-    }
-    let spec = ctx.command_spec.as_ref()?;
+///
+/// `Err(Some(_))`: a Wine launch left uncontained.
+async fn tool_runtime(ctx: &PipelineContext) -> Result<(Runtime, PathBuf), Option<&'static str>> {
+    let spec = ctx.command_spec.as_ref().ok_or(None)?;
     if luxtorpeda(ctx) {
-        let root = tool_root(&spec.program)?;
-        let runtime = linux_runtime::proton_runtime(&root)?;
-        return Some((runtime, root));
+        if !enabled(ctx) || choice(ctx) == RuntimeChoice::None {
+            return Err(None);
+        }
+        let root = tool_root(&spec.program).ok_or(None)?;
+        let runtime = linux_runtime::proton_runtime(&root).ok_or(None)?;
+        return Ok((runtime, root));
     }
-    if spec.program.file_name().is_none_or(|n| n != "proton") {
-        return None;
-    }
+    let windows = ctx
+        .launch_info
+        .as_ref()
+        .is_some_and(|i| i.target == LaunchTarget::WindowsProton);
     // In-Wine Steam uses the master prefix.
-    let launcher = ctx.launcher_config.as_ref()?;
+    let launcher = ctx.launcher_config.as_ref().ok_or(None)?;
     let (mode, _) = crate::launch::runners::wine_tkg::steam_mode::resolve_steam_mode_for(
         ctx.user_config.as_ref(),
         launcher,
         ctx.steam_enabled,
     );
     if mode == crate::launch::runners::wine_tkg::steam_mode::SteamMode::InWineSteam {
-        return None;
+        return Err(None);
     }
-    let root = spec.program.parent()?.to_path_buf();
-    let runtime = linux_runtime::proton_runtime(&root)?;
-    Some((runtime, root))
+    // Only Wine launches get a reason.
+    let host = |reason| Err(windows.then_some(reason));
+    if !enabled(ctx) || choice(ctx) == RuntimeChoice::None {
+        return host("disabled");
+    }
+    if spec.program.file_name().is_none_or(|n| n != "proton") {
+        return host("runner-not-proton");
+    }
+    let Some(root) = spec.program.parent().map(std::path::Path::to_path_buf) else {
+        return host("no-toolmanifest");
+    };
+    match linux_runtime::proton_runtime(&root) {
+        Some(runtime) => Ok((runtime, root)),
+        None => host("no-toolmanifest"),
+    }
 }
 
 /// Nearest folder holding a toolmanifest.
@@ -164,11 +193,19 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         let (located, extra_tools) = match ctx.linux_runtime.clone() {
             Some(located) => (located, Vec::new()),
             None => match tool_runtime(ctx).await {
-                Some((runtime, root)) => match find(runtime, false, &libraries)? {
+                Ok((runtime, root)) => match find(runtime, false, &libraries)? {
                     Some(located) => (located, vec![root]),
-                    None => return Ok(()),
+                    None => {
+                        report_host(ctx, "not-installed");
+                        return Ok(());
+                    }
                 },
-                None => return Ok(()),
+                Err(reason) => {
+                    if let Some(reason) = reason {
+                        report_host(ctx, reason);
+                    }
+                    return Ok(());
+                }
             },
         };
         let env = ContainerEnv {

@@ -131,6 +131,7 @@ pub(crate) async fn cmd_doctor(json: bool, verbose: bool) -> Result<()> {
         region().await,
         daemon_state().await,
         steam_wine().await,
+        linux_runtime().await,
     ];
 
     if json {
@@ -719,6 +720,83 @@ async fn daemon_state() -> Section {
     section.push(check);
     section
 }
+
+/// Proton's container: on and installed.
+async fn linux_runtime() -> Section {
+    use aurelia::launch::linux_runtime::{Runtime, locate_all};
+    const CAT: &str = "linux_runtime";
+    let mut section = Section::new("Steam Linux Runtime");
+    if !cfg!(target_os = "linux") {
+        section.push(Check::new(
+            CAT,
+            "Container",
+            Outcome::Skip,
+            "Linux only".to_string(),
+        ));
+        return section;
+    }
+    let config = load_launcher_config().await.ok();
+    let enabled = config.as_ref().is_none_or(|c| c.linux_runtime);
+    let auto_install = config.as_ref().is_none_or(|c| c.linux_runtime_auto_install);
+    if !enabled {
+        section.summary = Some("off".to_string());
+        section.push(
+            Check::new(
+                CAT,
+                "Container",
+                Outcome::Warn,
+                "turned off; Proton runs on host libraries".to_string(),
+            )
+            .hint(HOST_LIBS_HINT),
+        );
+        return section;
+    }
+    let libraries = aurelia::library::all_library_roots().await;
+    // Current Proton needs sniper.
+    let check = match locate_all(Runtime::Sniper, &libraries) {
+        Ok(located) => {
+            section.summary = Some(Runtime::Sniper.name().to_string());
+            Check::new(
+                CAT,
+                "Container",
+                Outcome::Ok,
+                format!(
+                    "{} at {}",
+                    Runtime::Sniper.display_name(),
+                    located.entry_point.display()
+                ),
+            )
+        }
+        Err(_) if auto_install => Check::new(
+            CAT,
+            "Container",
+            Outcome::Ok,
+            format!(
+                "{} not installed yet; the first Proton launch installs it",
+                Runtime::Sniper.display_name()
+            ),
+        ),
+        Err(_) => Check::new(
+            CAT,
+            "Container",
+            Outcome::Warn,
+            format!(
+                "{} not installed and auto-install is off",
+                Runtime::Sniper.display_name()
+            ),
+        )
+        .hint(format!(
+            "Install it with `aurelia install {}`. {HOST_LIBS_HINT}",
+            Runtime::Sniper.app_id()
+        )),
+    };
+    section.push(check);
+    section
+}
+
+/// Host-library hint for uncontained Wine.
+const HOST_LIBS_HINT: &str =
+    "Without it, Wine needs host 32- and 64-bit FreeType, GnuTLS, Vulkan and OpenGL libraries.";
 
 /// Steam-Wine runner resolves to Wine.
 async fn steam_wine() -> Section {

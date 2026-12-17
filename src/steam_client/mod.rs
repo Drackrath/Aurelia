@@ -150,6 +150,10 @@ mod library;
 
 mod manage;
 
+mod steam_required;
+
+pub use steam_required::steam_wanted_reason;
+
 pub use launch::{
     CloudSyncFn, LaunchFlags, LaunchTargetChoice, PinnedBuild, TargetCallback, build_not_installed,
     check_launch_option_target, find_launch_option, forced_steam_reason,

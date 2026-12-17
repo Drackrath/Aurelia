@@ -20,6 +20,7 @@ mod registry;
 mod stage;
 #[cfg(unix)]
 mod stage_convergence;
+mod steam_required;
 mod store_mapping;
 mod ticket;
 mod ufs;
