@@ -260,6 +260,7 @@ aurelia play <appid>              # launch it (--proton <runner>, --steam for DR
 aurelia proton install <runner>   # Linux: get a Proton or GE build
 aurelia cloud sync <appid>        # sync Steam Cloud saves
 aurelia config show               # inspect the configuration
+aurelia doctor                    # check servers, login, libraries, proxy (-v for details)
 ```
 
 Add `--json` to any command for machine-readable output, including errors; `aurelia --json

@@ -331,6 +331,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     absolutize_path_args(&mut cli.command);
 
     let json = cli.json;
+    let verbose = cli.verbose > 0;
     match cli.command {
         Command::Login(args) => cmd_login(args, json).await,
         Command::Logout => cmd_logout(json).await,
@@ -447,6 +448,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
         },
         Command::Libraries => cmd_libraries(json).await,
+        Command::Doctor => cmd_doctor(json, verbose).await,
         Command::Uninstall {
             app_id,
             delete_prefix,

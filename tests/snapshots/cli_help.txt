@@ -21,6 +21,7 @@ Commands:
   similar         Games similar to a given app
   install         Download and install a game
   libraries       List the Steam library folders games can be installed into (one per drive/location). Use `--json` for tooling
+  doctor          Check what Aurelia needs: Steam servers, login, web endpoints, libraries, proxy, language and region, the daemon and the Steam-Wine runner. `-v` shows every detail; `--json` prints the checks as an array. Exits 1 when a network check fails
   update          List installed games with an update available, or update one by app id
   play            Launch a game and wait for it to exit
   shaders         Pre-compile a game's Vulkan shaders from its Steam pipeline cache (`steamapps/shadercache/<appid>`), as Steam's "Processing Vulkan shaders" does. `play` does this automatically unless `config shader-precache off`
@@ -1230,6 +1231,16 @@ Arguments:
 Options:
       --all         Also list retired DLC
       --no-cache    Skip the DLC cache
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
+===== aurelia doctor =====
+Check what Aurelia needs: Steam servers, login, web endpoints, libraries, proxy, language and region, the daemon and the Steam-Wine runner. `-v` shows every detail; `--json` prints the checks as an array. Exits 1 when a network check fails
+
+Usage: aurelia doctor [OPTIONS]
+
+Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help

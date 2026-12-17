@@ -86,6 +86,33 @@ async fn connect_or_spawn() -> Option<impl AsyncRead + AsyncWrite + Unpin + Send
     None
 }
 
+/// What a non-spawning connect found.
+pub(crate) enum DaemonProbe {
+    /// Nothing listening.
+    Unreachable,
+    /// Same binary as this one.
+    Current { pid: u32 },
+    /// Older build; next command replaces.
+    Stale { pid: Option<u32>, version: String },
+}
+
+/// Look for a daemon; never spawn.
+pub(crate) async fn probe() -> DaemonProbe {
+    if transport::connect().await.is_err() {
+        return DaemonProbe::Unreachable;
+    }
+    let info = super::read_daemon_info();
+    match info {
+        Some(info) if !daemon_needs_restart(Some(&info), aurelia::core::version::NUMBER) => {
+            DaemonProbe::Current { pid: info.pid }
+        }
+        other => DaemonProbe::Stale {
+            pid: other.as_ref().map(|i| i.pid),
+            version: other.map_or("unknown".to_string(), |i| i.version),
+        },
+    }
+}
+
 /// Ask our daemon to drain.
 ///
 /// Returns its pid once it accepted.
