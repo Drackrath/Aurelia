@@ -71,6 +71,12 @@ pub struct PersonaSummary {
 /// An equipped profile item. URLs are absolute.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct EquippedItem {
+    pub communityitemid: u64,
+    pub name: Option<String>,
+    pub item_title: Option<String>,
+    pub item_description: Option<String>,
+    /// `ECommunityItemClass`.
+    pub item_class: u32,
     pub appid: u32,
     pub image_small: Option<String>,
     pub image_large: Option<String>,
@@ -78,11 +84,11 @@ pub struct EquippedItem {
     pub movie_mp4: Option<String>,
     pub movie_webm_small: Option<String>,
     pub movie_mp4_small: Option<String>,
-    /// Bit 1: the background covers the whole page.
+    /// Flag 1: full-page background.
     pub equipped_flags: u32,
 }
 
-/// A user's equipped items; `None` for an empty slot.
+/// Equipped items; `None` when empty.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct ProfileItems {
     pub background: Option<EquippedItem>,
@@ -134,6 +140,11 @@ fn item_url(path: &str) -> Option<String> {
 
 pub(super) fn equipped_item(i: &ProfileItem) -> Option<EquippedItem> {
     (i.communityitemid() != 0).then(|| EquippedItem {
+        communityitemid: i.communityitemid(),
+        name: nonempty(i.name()),
+        item_title: nonempty(i.item_title()),
+        item_description: nonempty(i.item_description()),
+        item_class: i.item_class(),
         appid: i.appid(),
         image_small: item_url(i.image_small()),
         image_large: item_url(i.image_large()),
@@ -217,7 +228,7 @@ impl SteamClient {
         })
     }
 
-    /// Showcases in page order and the theme (`Player.GetProfileCustomization`).
+    /// Showcases and theme (`Player.GetProfileCustomization`).
     pub async fn profile_customization(&self, steam_id: u64) -> Result<ProfileCustomization> {
         let connection = self.require_connection()?;
         let mut request = CPlayer_GetProfileCustomization_Request::new();
