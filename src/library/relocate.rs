@@ -170,7 +170,8 @@ fn copy_tree(
             }
         } else if file_type.is_dir() {
             std::fs::create_dir_all(&target)?;
-            dirs.push((target, entry.metadata()?.permissions()));
+            let perms = std::fs::symlink_metadata(entry.path())?.permissions();
+            dirs.push((target, perms));
         } else if file_type.is_file() {
             copy_file_chunked(entry.path(), &target, copied, buf, on_progress)?;
         }
