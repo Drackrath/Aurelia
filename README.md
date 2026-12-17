@@ -140,13 +140,15 @@ sudo apt install ./aurelia_*_amd64.deb
 
 ### Fedora and derivatives (Terra)
 
-First add the Terra package repository (see https://docs.terrapkg.com/usage/installing/):
+Packaged by [Terra](https://terra.fyralabs.com/); report packaging problems
+[there](https://github.com/terrapkg/packages/issues). First add the Terra repository
+(see the [Terra docs](https://docs.terrapkg.com/usage/installing/)):
 
 ```bash
 sudo dnf install --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release terra-gpg-keys
 ```
 
-Then install Aurelia with
+Then install Aurelia:
 
 ```bash
 sudo dnf install aurelia
