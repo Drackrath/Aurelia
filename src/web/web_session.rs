@@ -33,9 +33,7 @@ impl WebSession {
         let http = reqwest::Client::builder()
             .user_agent("aurelia")
             .timeout(std::time::Duration::from_secs(20))
-            // Don't follow redirects: an unauthenticated request bounces to the login
-            // page, so a 30x is a definitive "session rejected" signal rather than a
-            // confusing redirect loop or a login-page body parsed as data.
+            // `get_text` follows safe redirects itself.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("failed to build HTTP client")?;
@@ -162,10 +160,10 @@ fn eligibility_target(base: &reqwest::Url, location: &str) -> Option<Result<Stri
     Some(Ok(url.to_string()))
 }
 
-/// Redirects `get_text` follows, e.g. `/profiles/<id64>/` → `/id/<vanity>/`.
+/// Redirect hops `get_text` follows.
 const MAX_REDIRECTS: usize = 5;
 
-/// Redirect URL on the same host over https; login and eligibility are left to `read_checked`.
+/// Same-host https target, not login.
 fn same_host_target(base: &reqwest::Url, location: &str) -> Option<String> {
     if location.contains("eligibilitycheck") {
         return None;
