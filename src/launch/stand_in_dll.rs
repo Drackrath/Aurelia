@@ -443,6 +443,7 @@ pub async fn prepare(req: Request<'_>) -> Result<(CommandSpec, Session), LaunchE
     let mut out = spec.clone();
     out.env.insert(DAEMON_TCP_ENV.into(), lease.addr.clone());
     out.env.insert(TOKEN_ENV.into(), lease.token.clone());
+    crate::launch::stand_in_lib::add_steam_launch_env(&mut out.env);
     if let Some(log) = log {
         out.env.insert(LOG_ENV.into(), dos_path(log));
     }

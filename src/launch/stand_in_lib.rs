@@ -11,6 +11,20 @@ pub const ENTRY_SYMBOL: &str = "CreateInterface";
 /// Name cargo gives the cdylib.
 const CARGO_LIB: &str = "libsteamclient.so";
 
+/// Variables Valve's client gives games.
+///
+/// Some games use them to tell a Steam launch. Values already set win.
+pub fn add_steam_launch_env(env: &mut std::collections::HashMap<String, String>) {
+    let game = env.get("SteamGameId").or_else(|| env.get("SteamAppId"));
+    let Some(game) = game.cloned() else { return };
+    env.entry("SteamGameId".into())
+        .or_insert_with(|| game.clone());
+    env.entry("SteamOverlayGameId".into()).or_insert(game);
+    for flag in ["SteamClientLaunch", "SteamEnv"] {
+        env.entry(flag.into()).or_insert_with(|| "1".into());
+    }
+}
+
 /// Architecture of an ELF library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElfArch {

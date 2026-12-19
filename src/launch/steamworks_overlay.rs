@@ -410,9 +410,9 @@ pub fn wrap_command(spec: &CommandSpec, plan: &OverlayPlan) -> CommandSpec {
     args.extend(spec.args.iter().cloned());
 
     let mut env = spec.env.clone();
-    let id = plan.app_id.to_string();
-    env.entry("SteamAppId".into()).or_insert_with(|| id.clone());
-    env.entry("SteamGameId".into()).or_insert(id);
+    env.entry("SteamAppId".into())
+        .or_insert_with(|| plan.app_id.to_string());
+    crate::launch::stand_in_lib::add_steam_launch_env(&mut env);
     // Proton must keep lsteamclient enabled.
     env.remove("PROTON_DISABLE_LSTEAMCLIENT");
     if let Some(socket) = &plan.daemon_socket {

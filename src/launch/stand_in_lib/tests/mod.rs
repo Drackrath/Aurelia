@@ -286,3 +286,20 @@ fn known_sha256() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+#[test]
+fn steam_launch_env_fills_gaps_only() {
+    let mut env = std::collections::HashMap::from([
+        ("SteamAppId".to_string(), "480".to_string()),
+        ("SteamEnv".to_string(), "0".to_string()),
+    ]);
+    add_steam_launch_env(&mut env);
+    assert_eq!(env["SteamGameId"], "480");
+    assert_eq!(env["SteamOverlayGameId"], "480");
+    assert_eq!(env["SteamClientLaunch"], "1");
+    assert_eq!(env["SteamEnv"], "0", "user value wins");
+
+    let mut no_app = std::collections::HashMap::new();
+    add_steam_launch_env(&mut no_app);
+    assert!(no_app.is_empty());
+}

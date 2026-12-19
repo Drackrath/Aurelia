@@ -221,6 +221,9 @@ fn wrap_command_execs_original_after_wrapper() {
 
     assert_eq!(wrapped.env["SteamAppId"], "480");
     assert_eq!(wrapped.env["SteamGameId"], "480");
+    assert_eq!(wrapped.env["SteamOverlayGameId"], "480");
+    assert_eq!(wrapped.env["SteamClientLaunch"], "1");
+    assert_eq!(wrapped.env["SteamEnv"], "1");
     assert_eq!(wrapped.env["FOO"], "bar");
     assert!(!wrapped.env.contains_key("PROTON_DISABLE_LSTEAMCLIENT"));
 }
@@ -233,6 +236,7 @@ fn wrap_command_keeps_existing_app_ids() {
     let wrapped = wrap_command(&original, &plan(Path::new("/h"), None, Vec::new()));
     assert_eq!(wrapped.env["SteamAppId"], "1");
     assert_eq!(wrapped.env["SteamGameId"], "2");
+    assert_eq!(wrapped.env["SteamOverlayGameId"], "2");
 }
 
 #[test]
