@@ -43,9 +43,15 @@ pub mod cmd {
     pub const FOLLOWER_COUNT: u8 = 191;
     pub const IS_FOLLOWING: u8 = 192;
     pub const FOLLOWING: u8 = 193;
+    pub const FRIEND_LEVEL: u8 = 194;
+    pub const USER_NAME: u8 = 195;
+    pub const CLAN_OFFICERS: u8 = 196;
+    pub const CLAN_ACTIVITY: u8 = 197;
+    pub const PLAYED_WITH: u8 = 198;
+    pub const PLAYED_WITH_LIST: u8 = 199;
 
     pub fn is_call(command: u8) -> bool {
-        (STEAM_LEVEL..=199).contains(&command)
+        (STEAM_LEVEL..=PLAYED_WITH_LIST).contains(&command)
     }
 }
 
@@ -217,6 +223,12 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
         cmd::FOLLOWER_COUNT => GameCall::FollowerCount(f.u64()?),
         cmd::IS_FOLLOWING => GameCall::IsFollowing(f.u64()?),
         cmd::FOLLOWING => GameCall::Following(f.u32()?),
+        cmd::FRIEND_LEVEL => GameCall::FriendLevel(f.u64()?),
+        cmd::USER_NAME => GameCall::UserName(f.u64()?),
+        cmd::CLAN_OFFICERS => GameCall::ClanOfficers(f.u64()?),
+        cmd::CLAN_ACTIVITY => GameCall::ClanActivity(ids(f)?),
+        cmd::PLAYED_WITH => GameCall::PlayedWith(f.u64()?),
+        cmd::PLAYED_WITH_LIST => GameCall::PlayedWithList,
         _ => return None,
     };
     reader.rest().is_empty().then_some(call)
@@ -224,7 +236,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
 
 /// Known command numbers.
 pub fn known(command: u8) -> bool {
-    (cmd::STEAM_LEVEL..=cmd::FOLLOWING).contains(&command)
+    (cmd::STEAM_LEVEL..=cmd::PLAYED_WITH_LIST).contains(&command)
 }
 
 fn put_len(out: &mut Vec<u8>, n: usize) {
@@ -286,6 +298,23 @@ pub fn reply_body(eresult: i32, reply: &GameReply) -> Vec<u8> {
             put_len(&mut out, ids.len());
             for id in ids {
                 out.extend_from_slice(&id.to_le_bytes());
+            }
+        }
+        GameReply::ClanActivity(clans) => {
+            put_len(&mut out, clans.len());
+            for c in clans {
+                out.extend_from_slice(&c.clan.to_le_bytes());
+                for v in [c.online, c.in_game, c.chatting] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        GameReply::PlayedWith(users) => {
+            put_len(&mut out, users.len());
+            for u in users {
+                out.extend_from_slice(&u.steam_id.to_le_bytes());
+                out.extend_from_slice(&u.time.to_le_bytes());
+                out.extend_from_slice(&u.app_id.to_le_bytes());
             }
         }
     }

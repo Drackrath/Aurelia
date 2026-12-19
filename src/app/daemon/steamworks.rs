@@ -2637,7 +2637,8 @@ impl Backend for DaemonBackend {
             state: own.and_then(|f| f.persona_state).unwrap_or(configured),
             friends: roster
                 .into_iter()
-                .filter(|f| f.steam_id != me && f.relationship != 0)
+                // Strangers too, for their names.
+                .filter(|f| f.steam_id != me)
                 .collect(),
         })
     }

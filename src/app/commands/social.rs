@@ -26,7 +26,7 @@ pub(crate) async fn cmd_friends(json: bool) -> Result<()> {
             .collect_friends(std::time::Duration::from_secs(3))
             .await?;
         // Match the daemon view: only actual friends (relationship 3).
-        all.retain(|f| f.relationship == 3);
+        all.retain(|f| f.is_friend());
         all
     };
 

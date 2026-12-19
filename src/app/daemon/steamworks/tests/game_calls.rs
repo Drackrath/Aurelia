@@ -1,6 +1,8 @@
 use super::*;
 use calls::cmd as call;
 
+use aurelia::steam_client::clans::ClanCounts;
+use aurelia::steam_client::coplay::Coplay;
 use aurelia::steam_client::game_calls::{CloudItem, GameReply};
 use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 
@@ -61,7 +63,7 @@ async fn bad_bodies_never_reach_steam() {
         let (code, _) = game.ask(1, command, &body).await;
         assert_eq!(code, status::MALFORMED, "{command}");
     }
-    for unknown in [194, 199] {
+    for unknown in [200, 209] {
         assert_eq!(game.ask(1, unknown, &[]).await.0, status::UNSUPPORTED);
     }
     assert!(fake.game_calls.lock().unwrap().is_empty());
@@ -109,6 +111,37 @@ async fn offline_games_get_no_steam_calls() {
     let (code, _) = game.ask(1, call::STEAM_LEVEL, &[]).await;
     assert_eq!(code, status::NO_SESSION);
     game.hang_up().await;
+}
+
+#[test]
+fn group_and_coplay_calls() {
+    let mut body = 2u32.to_le_bytes().to_vec();
+    body.extend(u64s(&[7, 8]));
+    assert_eq!(
+        calls::parse(call::CLAN_ACTIVITY, &body),
+        Some(GameCall::ClanActivity(vec![7, 8]))
+    );
+    assert_eq!(
+        calls::parse(call::PLAYED_WITH, &u64s(&[9])),
+        Some(GameCall::PlayedWith(9))
+    );
+    let counts = ClanCounts {
+        clan: 7,
+        online: 3,
+        in_game: 2,
+        chatting: 1,
+    };
+    let body = calls::reply_body(1, &GameReply::ClanActivity(vec![counts]));
+    assert_eq!(body.len(), 4 + 4 + 20);
+    assert_eq!(body[16..], [3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]);
+    let user = Coplay {
+        steam_id: 9,
+        app_id: 480,
+        time: 100,
+    };
+    let body = calls::reply_body(1, &GameReply::PlayedWith(vec![user]));
+    assert_eq!(body.len(), 4 + 4 + 16);
+    assert_eq!(body[16..20], 100u32.to_le_bytes());
 }
 
 #[test]

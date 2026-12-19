@@ -446,7 +446,7 @@ impl DaemonState {
                 .read()
                 .unwrap()
                 .values()
-                .any(|f| f.relationship == 3 && f.persona_name.is_none());
+                .any(|f| f.is_friend() && f.persona_name.is_none());
             if !unnamed {
                 break;
             }
@@ -597,7 +597,7 @@ pub async fn shared_roster() -> Vec<Friend> {
     let mut friends: Vec<Friend> = shared_full_roster()
         .await
         .into_iter()
-        .filter(|f| f.relationship == 3)
+        .filter(Friend::is_friend)
         .collect();
     // Stable, predictable ordering for callers/CLI output: by name (unnamed entries —
     // personas not yet received — sort last), tie-broken by the always-present steam id.

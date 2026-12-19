@@ -20,7 +20,7 @@ const SECTIONS: [(&str, u32); 2] = [("favorites", FAVORITE), ("history", HISTORY
 
 /// Text KeyValues, order kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Value {
+pub(super) enum Value {
     Text(String),
     Section(Vec<(String, Value)>),
 }
@@ -73,42 +73,58 @@ impl Reader<'_> {
                 let mut out = String::new();
                 loop {
                     match self.rest.next() {
-                        None => bail!("unterminated string in {LIST_FILE}"),
+                        None => bail!("unterminated string in the list"),
                         Some('"') => return Ok(Token::Text(out)),
                         Some('\\') => match self.rest.next() {
                             Some('n') => out.push('\n'),
                             Some('t') => out.push('\t'),
                             Some(c) => out.push(c),
-                            None => bail!("unterminated string in {LIST_FILE}"),
+                            None => bail!("unterminated string in the list"),
                         },
                         Some(c) => out.push(c),
                     }
                 }
             }
-            Some(c) => bail!("unexpected {c:?} in {LIST_FILE}"),
+            Some(c) => bail!("unexpected {c:?} in the list"),
         }
     }
 
     /// Pairs until the closing brace.
     fn section(&mut self, depth: u8) -> Result<Vec<(String, Value)>> {
         if depth > 8 {
-            bail!("{LIST_FILE} is nested too deeply");
+            bail!("list is nested too deeply");
         }
         let mut out = Vec::new();
         loop {
             let key = match self.next()? {
                 Token::Text(key) => key,
                 Token::Close => return Ok(out),
-                other => bail!("unexpected {other:?} in {LIST_FILE}"),
+                other => bail!("unexpected {other:?} in the list"),
             };
             let value = match self.next()? {
                 Token::Text(text) => Value::Text(text),
                 Token::Open => Value::Section(self.section(depth + 1)?),
-                other => bail!("unexpected {other:?} in {LIST_FILE}"),
+                other => bail!("unexpected {other:?} in the list"),
             };
             out.push((key, value));
         }
     }
+}
+
+/// One named root section, or nothing.
+pub(super) fn read_pairs(text: &str) -> Result<Vec<(String, Value)>> {
+    let mut reader = Reader {
+        rest: text.trim_start_matches('\u{feff}').chars().peekable(),
+    };
+    let name = match reader.next()? {
+        Token::End => return Ok(Vec::new()),
+        Token::Text(name) => name,
+        other => bail!("unexpected {other:?} in the list"),
+    };
+    if reader.next()? != Token::Open {
+        bail!("{name} has no list");
+    }
+    Ok(vec![(name, Value::Section(reader.section(0)?))])
 }
 
 fn escape(text: &str) -> String {
@@ -118,7 +134,7 @@ fn escape(text: &str) -> String {
         .replace('\t', "\\t")
 }
 
-fn write_section(out: &mut String, pairs: &[(String, Value)], depth: usize) {
+pub(super) fn write_section(out: &mut String, pairs: &[(String, Value)], depth: usize) {
     let pad = "\t".repeat(depth);
     for (key, value) in pairs {
         match value {
@@ -138,7 +154,7 @@ fn write_section(out: &mut String, pairs: &[(String, Value)], depth: usize) {
     }
 }
 
-fn text_of<'a>(entry: &'a [(String, Value)], key: &str) -> Option<&'a str> {
+pub(super) fn text_of<'a>(entry: &'a [(String, Value)], key: &str) -> Option<&'a str> {
     entry.iter().find_map(|(k, v)| match v {
         Value::Text(t) if k.eq_ignore_ascii_case(key) => Some(t.as_str()),
         _ => None,

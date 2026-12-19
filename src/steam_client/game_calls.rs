@@ -5,6 +5,8 @@
 
 use std::io::{Read, Write};
 
+use super::clans::ClanCounts;
+use super::coplay::{self, Coplay};
 use super::rich_presence::AppRouted;
 use super::server_favorites::{BROWSER_APP, FavoriteEdit, FavoriteServer, LIST_FILE, ServerList};
 use super::*;
@@ -14,6 +16,7 @@ use steam_vent_proto::steammessages_base::CMsgIPAddress;
 use steam_vent_proto::steammessages_clientserver_2::{
     CMsgClientFSGetFriendsSteamLevels, CMsgClientFSGetFriendsSteamLevelsResponse,
 };
+use steam_vent_proto::steammessages_clientserver_friends::CMsgClientPersonaState;
 use steam_vent_proto::steammessages_clientserver_lbs::{
     CMsgClientLBSSetUGC, CMsgClientLBSSetUGCResponse,
 };
@@ -52,11 +55,16 @@ use steam_vent_proto::steammessages_publishedfile_steamclient::{
     CPublishedFile_Update_Response, CPublishedFile_Vote_Request, CPublishedFile_Vote_Response,
 };
 use steam_vent_proto_common::{RpcMessage, RpcMessageWithKind};
+use tokio_stream::StreamExt;
 
 /// `EResult` OK.
 pub const OK: i32 = 1;
 /// `EResult` fail.
 const FAIL: i32 = 2;
+/// `EResult` timeout.
+const TIMEOUT: i32 = 16;
+/// Longest wait for a user name.
+const NAME_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// App relationship "needs this DLC".
 const APP_DEPENDENCY: u32 = 1;
 /// Items tracked per playtime call.
@@ -162,6 +170,13 @@ pub enum GameCall {
     FollowerCount(u64),
     IsFollowing(u64),
     Following(u32),
+    FriendLevel(u64),
+    /// Name of any user.
+    UserName(u64),
+    ClanOfficers(u64),
+    ClanActivity(Vec<u64>),
+    PlayedWith(u64),
+    PlayedWithList,
 }
 
 /// Switch a call needs.
@@ -238,6 +253,8 @@ pub enum GameReply {
         total: i32,
         ids: Vec<u64>,
     },
+    ClanActivity(Vec<ClanCounts>),
+    PlayedWith(Vec<Coplay>),
 }
 
 /// `EResult` plus the answer.
@@ -427,23 +444,80 @@ fn update_request(app_id: u32, id: u64, changes: CloudItem) -> CPublishedFile_Up
 }
 
 impl SteamClient {
+    /// Steam level of any user.
+    async fn user_level(&self, user: u64) -> Result<Option<u32>> {
+        let account = (user & 0xFFFF_FFFF) as u32;
+        let mut msg = CMsgClientFSGetFriendsSteamLevels::new();
+        msg.accountids.push(account);
+        let reply: CMsgClientFSGetFriendsSteamLevelsResponse = self
+            .require_connection()?
+            .job(msg)
+            .await
+            .context("Steam level request failed")?;
+        Ok(level_from(&reply, account))
+    }
+
+    /// Name once Steam sends it.
+    async fn user_name(&self, user: u64) -> Result<Option<String>> {
+        let connection = self.require_connection_owned()?;
+        let mut states = connection.on::<CMsgClientPersonaState>();
+        self.request_friend_data(&[user]).await?;
+        let wait = async {
+            while let Some(item) = states.next().await {
+                let Ok(state) = item else { continue };
+                let mut found = state.friends.iter().filter(|f| f.friendid() == user);
+                if let Some(f) = found.find(|f| !f.player_name().is_empty()) {
+                    return Some(f.player_name().to_string());
+                }
+            }
+            None
+        };
+        Ok(tokio::time::timeout(NAME_WAIT, wait).await.ok().flatten())
+    }
+
     /// Answers one typed game call.
     pub async fn game_call(&self, app_id: u32, call: GameCall) -> Result<Outcome> {
         let connection = self.require_connection()?;
         let me = u64::from(connection.steam_id());
         match call {
             GameCall::SteamLevel => {
-                let account = (me & 0xFFFF_FFFF) as u32;
-                let mut msg = CMsgClientFSGetFriendsSteamLevels::new();
-                msg.accountids.push(account);
-                let reply: CMsgClientFSGetFriendsSteamLevelsResponse = connection
-                    .job(msg)
-                    .await
-                    .context("Steam level request failed")?;
-                Ok(match level_from(&reply, account) {
-                    Some(level) => (OK, GameReply::Number(u64::from(level))),
-                    None => (FAIL, GameReply::Done),
-                })
+                let level = self.user_level(me).await?;
+                Ok(level.map_or((FAIL, GameReply::Done), |l| {
+                    (OK, GameReply::Number(u64::from(l)))
+                }))
+            }
+            GameCall::FriendLevel(user) => {
+                let level = self.user_level(user).await?;
+                Ok(level.map_or((FAIL, GameReply::Done), |l| {
+                    (OK, GameReply::Number(u64::from(l)))
+                }))
+            }
+            GameCall::UserName(user) => Ok(match self.user_name(user).await? {
+                Some(name) => (OK, GameReply::Text(name)),
+                None => (TIMEOUT, GameReply::Done),
+            }),
+            GameCall::ClanOfficers(clan) => {
+                let (eresult, count) = self.clan_officer_count(clan).await?;
+                Ok((eresult, GameReply::Number(u64::from(count))))
+            }
+            GameCall::ClanActivity(clans) => {
+                let counts = self.clan_counts(&clans).await?;
+                let result = if counts.is_empty() { TIMEOUT } else { OK };
+                Ok((result, GameReply::ClanActivity(counts)))
+            }
+            GameCall::PlayedWith(user) => {
+                let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+                let entry = Coplay {
+                    steam_id: user,
+                    app_id,
+                    time: u32::try_from(now.as_secs()).unwrap_or(0),
+                };
+                coplay::record(&coplay::coplay_path(me)?, entry)?;
+                Ok((OK, GameReply::Done))
+            }
+            GameCall::PlayedWithList => {
+                let users = coplay::load(&coplay::coplay_path(me)?)?;
+                Ok((OK, GameReply::PlayedWith(users)))
             }
             GameCall::AccountFacts => Ok(match account_info::account_facts(me) {
                 Some(facts) => (OK, GameReply::Facts(facts)),

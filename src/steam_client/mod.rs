@@ -69,7 +69,9 @@ use tokio::sync::mpsc::Receiver;
 
 pub mod account_info;
 mod achievements;
+pub mod clans;
 pub mod connection;
+pub mod coplay;
 mod dlc;
 mod download;
 pub mod licence_list;

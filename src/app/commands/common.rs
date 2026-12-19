@@ -96,7 +96,7 @@ pub(crate) async fn resolve_user_ident(client: &SteamClient, input: &str) -> Res
                 let mut all = client
                     .collect_friends(std::time::Duration::from_secs(3))
                     .await?;
-                all.retain(|f| f.relationship == 3);
+                all.retain(|f| f.is_friend());
                 all
             };
             Ok(match_friend_name(&name, &friends)?.steam_id)
