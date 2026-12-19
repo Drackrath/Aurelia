@@ -7,6 +7,7 @@ fn licence_game(is_owned: bool, is_family_shared: bool) -> LibraryGame {
         install_path: None,
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,

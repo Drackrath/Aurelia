@@ -26,7 +26,7 @@ pub(crate) struct Licence {
     pub change_number: i32,
     /// Lender's account id, if borrowed.
     pub lender: Option<u32>,
-    /// Purchase time; 0 when unknown.
+    /// Unix seconds; 0 if unknown.
     pub time_created: u32,
 }
 
@@ -36,8 +36,8 @@ pub struct OwnedApps {
     pub own: HashSet<u32>,
     /// Borrowed apps per lender.
     pub borrowed: HashMap<u32, HashSet<u32>>,
-    /// Earliest own purchase per app.
-    pub purchased: HashMap<u32, u32>,
+    /// Earliest licence time per app and lender (`None`: own).
+    pub time_created: HashMap<(u32, Option<u32>), u32>,
 }
 
 impl OwnedApps {
@@ -54,15 +54,9 @@ impl OwnedApps {
                 .any(|apps| apps.contains(&base) && apps.contains(&dlc))
     }
 
-    /// Keeps the earliest nonzero time.
-    fn note_purchase(&mut self, apps: &[u32], time: u32) {
-        if time == 0 {
-            return;
-        }
-        for &app in apps {
-            let at = self.purchased.entry(app).or_insert(time);
-            *at = (*at).min(time);
-        }
+    /// Earliest own purchase of `app`.
+    pub fn purchased(&self, app: u32) -> Option<u32> {
+        self.time_created.get(&(app, None)).copied()
     }
 
     /// Group package apps by licence source.
@@ -76,11 +70,17 @@ impl OwnedApps {
                 continue;
             };
             match l.lender {
-                None => {
-                    owned.own.extend(apps);
-                    owned.note_purchase(apps, l.time_created);
-                }
+                None => owned.own.extend(apps),
                 Some(lender) => owned.borrowed.entry(lender).or_default().extend(apps),
+            }
+            if l.time_created != 0 {
+                for &app in apps {
+                    let t = owned
+                        .time_created
+                        .entry((app, l.lender))
+                        .or_insert(l.time_created);
+                    *t = (*t).min(l.time_created);
+                }
             }
         }
         owned
@@ -349,22 +349,31 @@ pub struct LicensedApp {
     pub app_type: Option<String>,
     /// Lender's SteamID64, if borrowed.
     pub lender_steamid: Option<u64>,
+    /// Earliest licence time, Unix seconds.
+    pub time_created: Option<u32>,
 }
 
-/// Flatten owned apps, own first.
-pub(crate) fn licensed_app_ids(apps: &OwnedApps) -> Vec<(u32, Option<u64>)> {
-    let mut out: Vec<(u32, Option<u64>)> = apps.own.iter().map(|&id| (id, None)).collect();
+/// Flatten owned apps, own first; no names yet.
+pub(crate) fn licensed_app_ids(apps: &OwnedApps) -> Vec<LicensedApp> {
+    let app = |app_id: u32, lender: Option<u32>| LicensedApp {
+        app_id,
+        name: None,
+        app_type: None,
+        lender_steamid: lender.map(|l| u64::from(l) + STEAM_ID64_BASE),
+        time_created: apps.time_created.get(&(app_id, lender)).copied(),
+    };
+    let mut out: Vec<LicensedApp> = apps.own.iter().map(|&id| app(id, None)).collect();
     let mut lenders: Vec<_> = apps.borrowed.iter().collect();
     lenders.sort_by_key(|(lender, _)| **lender);
     for (&lender, ids) in lenders {
         for &id in ids {
             if !apps.own.contains(&id) {
-                out.push((id, Some(u64::from(lender) + STEAM_ID64_BASE)));
+                out.push(app(id, Some(lender)));
             }
         }
     }
-    out.sort_by_key(|&(id, _)| id);
-    out.dedup_by_key(|&mut (id, _)| id);
+    out.sort_by_key(|a| a.app_id);
+    out.dedup_by_key(|a| a.app_id);
     out
 }
 
@@ -387,11 +396,11 @@ pub(crate) fn app_common(buffer: &[u8]) -> (Option<String>, Option<String>) {
     (get("name"), get("type"))
 }
 
-/// Name and type per app, batched.
-async fn app_commons(
+/// PICS buffer per app, batched, with access tokens.
+pub(super) async fn app_buffers(
     connection: &Connection,
     app_ids: &[u32],
-) -> Result<HashMap<u32, (Option<String>, Option<String>)>> {
+) -> Result<HashMap<u32, Vec<u8>>> {
     let mut out = HashMap::new();
     let mut gated = Vec::new();
     for chunk in app_ids.chunks(PICS_APP_BATCH) {
@@ -400,7 +409,7 @@ async fn app_commons(
             if missing {
                 gated.push(id);
             } else {
-                out.insert(id, app_common(&buffer));
+                out.insert(id, buffer);
             }
         }
     }
@@ -420,14 +429,10 @@ async fn app_commons(
             continue;
         }
         for (id, _, buffer) in pics_apps(connection, &asked).await? {
-            out.insert(id, app_common(&buffer));
+            out.insert(id, buffer);
         }
     }
-    tracing::debug!(
-        apps = out.len(),
-        gated = gated.len(),
-        "licensed app names resolved"
-    );
+    tracing::debug!(apps = out.len(), gated = gated.len(), "PICS apps resolved");
     Ok(out)
 }
 
@@ -449,7 +454,7 @@ async fn pics_apps(
     let mut out = Vec::new();
     let mut parts = std::pin::pin!(connection.job_multi::<_, PicsReplyPart>(request));
     while let Some(part) = parts.next().await {
-        let part = part.context("failed requesting app info for the licence list")?;
+        let part = part.context("failed requesting PICS app info")?;
         for app in &part.0.apps {
             out.push((app.appid(), app.missing_token(), app.buffer().to_vec()));
         }
@@ -462,19 +467,14 @@ pub(super) async fn licensed_apps(connection: &Connection) -> Result<Vec<License
     let apps = owned_apps(connection)
         .await?
         .context("Steam sent no licence list for this session")?;
-    let ids = licensed_app_ids(&apps);
-    let just_ids: Vec<u32> = ids.iter().map(|&(id, _)| id).collect();
-    let mut commons = app_commons(connection, &just_ids).await?;
-    Ok(ids
-        .into_iter()
-        .map(|(app_id, lender_steamid)| {
-            let (name, app_type) = commons.remove(&app_id).unwrap_or_default();
-            LicensedApp {
-                app_id,
-                name,
-                app_type,
-                lender_steamid,
-            }
-        })
-        .collect())
+    let mut licensed = licensed_app_ids(&apps);
+    let just_ids: Vec<u32> = licensed.iter().map(|a| a.app_id).collect();
+    let mut buffers = app_buffers(connection, &just_ids).await?;
+    for a in &mut licensed {
+        (a.name, a.app_type) = buffers
+            .remove(&a.app_id)
+            .map(|b| app_common(&b))
+            .unwrap_or_default();
+    }
+    Ok(licensed)
 }

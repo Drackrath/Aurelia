@@ -1,12 +1,17 @@
 //! `SteamClient` methods: play/launch, update/verify, download driver.
 //!
 //! Shares the parent's imports via `use super::*`.
-use super::stage::Stage;
+use super::in_place::{UpdateTarget, prepare_update};
+use super::stage::{Stage, SteamTakeover, steam_downloading};
 use super::*;
 use crate::core::acf;
 
 /// Called with the resolved launch target.
 pub type TargetCallback = dyn Fn(Option<&str>) + Send + Sync;
+
+/// Called with each cloud sync result, before and after the game.
+pub type CloudSyncFn =
+    Arc<dyn Fn(SyncDirection, Result<&SyncOutcome, &anyhow::Error>) + Send + Sync>;
 
 /// Launch switches for one `play`.
 #[derive(Clone, Default)]
@@ -23,6 +28,7 @@ pub struct LaunchFlags {
     pub shaders: crate::launch::shaders::ShaderLaunch,
     /// Runtime install and use.
     pub on_runtime: Option<crate::launch::linux_runtime::RuntimeEventFn>,
+    pub on_cloud: Option<CloudSyncFn>,
 }
 
 /// Pick the launch entry to run.
@@ -432,6 +438,7 @@ impl SteamClient {
             prefer_native_target,
             shaders,
             on_runtime,
+            on_cloud,
         } = flags;
         let mut steam_enabled = crate::launch::stand_in_guard::wants_valve_steam(
             steam_enabled,
@@ -637,9 +644,6 @@ impl SteamClient {
         if cloud_enabled {
             let client = CloudClient::new(self.require_connection_owned()?);
             let remote_root = default_cloud_root(client.steam_id(), app.app_id)?.join("remote");
-            // `%Win*%` cloud roots point inside the game's Proton prefix; without it
-            // every Auto-Cloud save of a Windows game would be silently skipped.
-            let cloud_user_configs = crate::core::config::load_user_configs().await?;
             // UFS rules and overrides; best-effort.
             let ufs = self.fetch_ufs_config(app.app_id).await.unwrap_or_default();
             let target_os = if native_windows {
@@ -647,14 +651,23 @@ impl SteamClient {
             } else {
                 launch_info.target.platform().as_str()
             };
+            // `%Win*%` cloud roots point inside the game's Proton prefix; without it
+            // every Auto-Cloud save of a Windows game would be silently skipped.
             // Native builds have no prefix.
-            let wine_prefix = chosen_proton_path.is_some().then(|| {
-                crate::core::paths::game_save_prefix(
-                    &launcher_config,
-                    app.app_id,
-                    &cloud_user_configs,
-                    app.install_path.as_deref().map(std::path::Path::new),
-                )
+            let wine_prefix = chosen_proton_path.map(|proton| {
+                use crate::launch::runners::wine_tkg::save_prefix;
+                save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+                    config: &launcher_config,
+                    app_id: app.app_id,
+                    install_path: app.install_path.as_deref().map(std::path::Path::new),
+                    user_config,
+                    proton,
+                    steam_enabled,
+                    umu: force_umu
+                        || umu.is_set()
+                        || crate::compat::umu::pinned(&launcher_config, app.app_id),
+                    umu_env: &umu.env,
+                })
             });
             let resolver =
                 CloudPathResolver::new(remote_root, app.install_path.as_ref().map(PathBuf::from))
@@ -668,7 +681,11 @@ impl SteamClient {
             // Conflict-safe: a divergent save is left untouched (never clobbered),
             // so the user can resolve it via `cloud sync` / the Heroic chooser. The
             // game launches with whatever is currently on disk.
-            match client.sync_down(app.app_id, &resolver).await {
+            let down = client.sync_down(app.app_id, &resolver).await;
+            if let Some(report) = &on_cloud {
+                report(SyncDirection::Down, down.as_ref());
+            }
+            match down {
                 Ok(outcome) => {
                     if outcome.has_conflicts() {
                         tracing::warn!(
@@ -743,6 +760,7 @@ impl SteamClient {
                         prefer_native_target,
                         shaders,
                         on_runtime,
+                        on_cloud: None,
                     },
                 )
                 .await?;
@@ -815,7 +833,11 @@ impl SteamClient {
             // The game has already run and exited, so a cloud-upload failure must not
             // be surfaced as a launch failure. Log it and continue (this mirrors the
             // best-effort sync_down before launch).
-            match client.sync_up(app.app_id, resolver, &cloud_specs).await {
+            let up = client.sync_up(app.app_id, resolver, &cloud_specs).await;
+            if let Some(report) = &on_cloud {
+                report(SyncDirection::Up, up.as_ref());
+            }
+            match up {
                 Ok(outcome) if outcome.has_conflicts() => tracing::warn!(
                     appid = app.app_id,
                     "{} Cloud save(s) diverged on upload — left untouched; resolve with `aurelia cloud sync`",
@@ -899,6 +921,11 @@ impl SteamClient {
             Some(name) => name,
             None => self.resolve_install_game_name(appid).await,
         };
+        super::stage::refuse_while_steam_downloads(&manifest_path, &game_name)?;
+        // Steam may have caught up meanwhile.
+        if !verify_mode {
+            super::stage::drop_stage_if_steam_installed(&manifest_path);
+        }
         tokio::task::spawn(async move {
             // `on_manifest` fills the total per-depot.
             if let Ok(mut state) = shared_state_clone.write() {
@@ -994,21 +1021,22 @@ impl SteamClient {
                 return;
             }
 
-            // An update stages while Steam runs. Verify repairs in place against
-            // the recorded manifests and leaves the record alone.
-            let stage = match &resolved {
-                Some(resolved) if !verify_mode => match Stage::prepare(
+            // An update stages while Steam runs, or overwrites the install per
+            // config. Verify repairs in place and leaves the record alone.
+            let (stage, mut in_place) = match &resolved {
+                Some(resolved) if !verify_mode => match prepare_update(
                     &client_clone,
                     &manifest_path,
                     appid,
                     &install_root,
-                    &[],
+                    &game_name,
                     &mut selections,
                     resolved,
                 )
                 .await
                 {
-                    Ok(stage) => Some(stage),
+                    Ok(UpdateTarget::Staged(stage)) => (Some(*stage), None),
+                    Ok(UpdateTarget::InPlace(in_place)) => (None, Some(in_place)),
                     Err(err) => {
                         emit_failed_err(&tx, "staging the update", &err).await;
                         if let Ok(mut state) = shared_state_clone.write() {
@@ -1017,17 +1045,26 @@ impl SteamClient {
                         return;
                     }
                 },
-                _ => None,
+                _ => (None, None),
             };
 
             // Hosts first: fail before reporter spawns.
-            let Some(hosts) = fetch_content_hosts(&client_clone, &connection, &tx, appid).await
-            else {
+            let Some(hosts) = fetch_content_hosts(&client_clone, &tx, appid).await else {
                 if let Ok(mut state) = shared_state_clone.write() {
                     state.finish("Operation failed or paused");
                 }
                 return;
             };
+
+            if let Some(in_place) = &mut in_place
+                && let Err(err) = in_place.begin(&shared_state_clone)
+            {
+                if let Ok(mut state) = shared_state_clone.write() {
+                    state.finish("Operation failed or paused");
+                }
+                emit_failed_err(&tx, "update", &err).await;
+                return;
+            }
 
             // Periodically forward the live byte counters over the channel.
             spawn_progress_reporter(
@@ -1040,28 +1077,46 @@ impl SteamClient {
                 },
             );
 
+            let ctx = DepotLoopCtx {
+                client: &client_clone,
+                connection: &connection,
+                tx: &tx,
+                shared_state: &shared_state_clone,
+            };
             // Zero grand total: per-depot accumulation.
-            let Some(successful_depots) = run_depot_loop(
-                &DepotLoopCtx {
-                    client: &client_clone,
-                    connection: &connection,
-                    tx: &tx,
-                    shared_state: &shared_state_clone,
-                },
+            let opts = DepotLoopOpts {
+                verify_mode,
+                grand_total_bytes: 0,
+                depot_sizes: HashMap::new(),
+                trusted_files: Arc::default(),
+                only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
+                quiet_abort: Arc::default(),
+                manifests: stage.as_ref().map(|stage| &stage.manifests),
+            };
+            let dest = stage.as_ref().map_or(&install_root, |stage| &stage.dir);
+            let (downloaded, takeover) = run_depot_loop_watched(
+                &ctx,
                 appid,
                 selections,
-                stage.as_ref().map_or(&install_root, |stage| &stage.dir),
+                dest,
                 &hosts,
-                &DepotLoopOpts {
-                    verify_mode,
-                    grand_total_bytes: 0,
-                    depot_sizes: HashMap::new(),
-                    trusted_files: Arc::default(),
-                    only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
+                &opts,
+                || match &stage {
+                    Some(stage) => stage.steam_takeover(),
+                    None => steam_downloading(&manifest_path).then_some(SteamTakeover::Downloading),
                 },
             )
-            .await
-            else {
+            .await;
+            // Checked again: Steam closes next.
+            let takeover = match &stage {
+                Some(stage) if takeover.is_none() && downloaded.is_some() => stage.steam_takeover(),
+                _ => takeover,
+            };
+            if let Some(takeover) = takeover {
+                steam_took_over(stage, takeover, &game_name, &tx, &shared_state_clone).await;
+                return;
+            }
+            let Some(successful_depots) = downloaded else {
                 if let Ok(mut state) = shared_state_clone.write() {
                     state.finish("Operation failed or paused");
                 }
@@ -1073,10 +1128,10 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            let Some(stage) = stage else {
+            if stage.is_none() && in_place.is_none() {
                 emit_completed(&tx, "verify completed").await;
                 return;
-            };
+            }
             let installdir = install_root
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -1086,19 +1141,31 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
-            if stage.current(build_id.as_deref()) {
-                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
-                emit_completed(&tx, "update completed").await;
-                return;
-            }
-            // Steam closes only now, to apply the update.
-            let what = format!("The update of {game_name}");
-            let lease = match stage.apply(&client_clone, &what, &successful_depots).await {
-                Ok(lease) => lease,
-                Err(err) => {
-                    emit_failed_err(&tx, "update", &err).await;
-                    return;
+            let (lease, stage) = match (stage, in_place) {
+                (Some(stage), _) => {
+                    if stage.current(build_id.as_deref()) {
+                        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                        emit_completed(&tx, "update completed").await;
+                        return;
+                    }
+                    // Steam closes only now, to apply the update.
+                    let what = format!("The update of {game_name}");
+                    match stage.apply(&client_clone, &what, &successful_depots).await {
+                        Ok(lease) => (lease, Some(stage)),
+                        Err(err) => {
+                            emit_failed_err(&tx, "update", &err).await;
+                            return;
+                        }
+                    }
                 }
+                (None, Some(in_place)) => match in_place.finish(&install_root) {
+                    Ok(lease) => (lease, None),
+                    Err(err) => {
+                        emit_failed_err(&tx, "update", &err).await;
+                        return;
+                    }
+                },
+                (None, None) => return,
             };
             let spec = AppManifestSpec {
                 appid,
@@ -1117,7 +1184,10 @@ impl SteamClient {
             }) {
                 tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
             }
-            stage.finish(lease).await;
+            match stage {
+                Some(stage) => stage.finish(lease).await,
+                None => lease.finish(),
+            }
             emit_completed(&tx, "update completed").await;
         });
 
@@ -1179,4 +1249,46 @@ fn report_stand_in_log(log: Option<&Path>, borrowed: bool) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = borrowed;
+}
+
+/// Report Steam's takeover; downloads keep stage.
+async fn steam_took_over(
+    stage: Option<Stage>,
+    takeover: SteamTakeover,
+    game_name: &str,
+    tx: &tokio::sync::mpsc::Sender<DownloadProgress>,
+    shared_state: &Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
+) {
+    tracing::info!("Steam took over {game_name} ({takeover:?})");
+    if let Ok(mut state) = shared_state.write() {
+        state.finish("Stopped for Steam");
+    }
+    if takeover != SteamTakeover::Downloading
+        && let Some(stage) = stage
+    {
+        let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+    }
+    match takeover {
+        SteamTakeover::Downloading => {
+            let err = super::stage::steam_downloading_error(
+                game_name,
+                "Aurelia stopped its own download and keeps what it has",
+            );
+            emit_failed_err(tx, "update", &err).await;
+        }
+        SteamTakeover::Installed => {
+            emit_completed(tx, "update completed: Steam installed the same build").await;
+        }
+        SteamTakeover::InstalledOther => {
+            emit_failed(
+                tx,
+                format!(
+                    "Steam updated {game_name} to another build while Aurelia was \
+                     downloading; Aurelia dropped its download and changed nothing. \
+                     Run the update again if it still needs one"
+                ),
+            )
+            .await;
+        }
+    }
 }

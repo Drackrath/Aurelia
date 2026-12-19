@@ -363,18 +363,12 @@ fn wants_luxtorpeda(ctx: &PipelineContext) -> bool {
 /// Whether this launch should be wrapped through the umu-launcher plugin: either a
 /// one-off `--umu` override, or the game is pinned to it while the feature is enabled.
 fn wants_umu(ctx: &PipelineContext) -> bool {
-    if ctx.force_umu || ctx.umu_request.is_set() {
-        return true;
-    }
-    let Some(config) = &ctx.launcher_config else {
-        return false;
-    };
-    config.umu_enabled
-        && config
-            .game_configs
-            .get(&ctx.app_id)
-            .map(|g| g.runner == crate::core::config::GameRunner::Umu)
-            .unwrap_or(false)
+    ctx.force_umu
+        || ctx.umu_request.is_set()
+        || ctx
+            .launcher_config
+            .as_ref()
+            .is_some_and(|config| crate::compat::umu::pinned(config, ctx.app_id))
 }
 
 #[async_trait]

@@ -74,7 +74,13 @@ pub fn kill_process_tree(pid: u32, force: bool) {
         if force {
             args.push("/F".to_string());
         }
-        let _ = std::process::Command::new("taskkill").args(&args).output();
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        // No console flash from daemon.
+        let _ = std::process::Command::new("taskkill")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(&args)
+            .output();
     }
 
     #[cfg(unix)]

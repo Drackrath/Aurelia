@@ -49,6 +49,7 @@ impl SteamClient {
                     game.name().to_string()
                 },
                 playtime_forever_minutes: game.playtime_forever() as u32,
+                last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
                 local_manifest_ids: HashMap::new(),
                 update_available: false,
             })
@@ -69,6 +70,7 @@ impl SteamClient {
                             app_id,
                             name: format!("App {app_id}"),
                             playtime_forever_minutes: game.playtime_forever() as u32,
+                            last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
                             local_manifest_ids: HashMap::new(),
                             update_available: false,
                         });
@@ -86,6 +88,12 @@ impl SteamClient {
     pub async fn fetch_licensed_apps(&self) -> Result<Vec<super::licence_list::LicensedApp>> {
         let connection = self.require_connection()?;
         super::licence_list::licensed_apps(connection).await
+    }
+
+    /// PICS app buffer per app, batched, with access tokens.
+    pub async fn fetch_app_info_buffers(&self, app_ids: &[u32]) -> Result<HashMap<u32, Vec<u8>>> {
+        let connection = self.require_connection()?;
+        super::licence_list::app_buffers(connection, app_ids).await
     }
 
     /// Fetch games available to this account through Steam Family Sharing that the
@@ -140,6 +148,7 @@ impl SteamClient {
                         app.name().to_string()
                     },
                     owner_steamid: app.owner_steamids.first().copied(),
+                    last_played: Some(app.rt_last_played()).filter(|&t| t != 0),
                 }
             })
             .collect();
@@ -533,9 +542,7 @@ impl SteamClient {
 
     fn installed_depot_platform(&self, app: &LibraryGame, buffer: &[u8]) -> Option<DepotPlatform> {
         let (installed, ..) = self.local_manifest_info(app).ok()?;
-        let vdf = find_vdf_in_pics(buffer).ok()?;
-        let rows = pics_depots_value(&vdf)?.as_obj()?;
-        pics::installed_depot_platform(rows, app.app_id, &installed)
+        pics::installed_platform_in(buffer, app.app_id, &installed)
     }
 }
 

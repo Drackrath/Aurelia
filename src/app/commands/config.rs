@@ -2,6 +2,7 @@
 
 use crate::app::cli::*;
 use crate::app::commands::common::*;
+use crate::app::output::table::Table;
 
 use anyhow::{Context, Result};
 use aurelia::core::config::load_launcher_config;
@@ -827,6 +828,118 @@ pub(crate) async fn cmd_config_download_limit(kbit: Option<u64>, json: bool) -> 
     Ok(())
 }
 
+/// Cell id for the given words; 0 is automatic.
+pub(crate) fn parse_download_region(words: &[String]) -> Result<u32> {
+    let query = words.join(" ");
+    if query.trim().eq_ignore_ascii_case("auto") {
+        return Ok(0);
+    }
+    aurelia::core::regions::find(&query)
+        .map(|r| r.id)
+        .map_err(|e| anyhow::anyhow!("{e}; see `aurelia config download-region --list`"))
+}
+
+/// JSON form of a download region.
+fn region_json(region: &aurelia::core::regions::Region) -> serde_json::Value {
+    serde_json::json!({
+        "id": region.id,
+        "key": region.key,
+        "name": region.name(),
+        "region": region.area(),
+        "city": region.city(),
+    })
+}
+
+/// JSON for a cell, listed or not.
+fn cell_json(cell: u32) -> serde_json::Value {
+    aurelia::core::regions::by_id(cell)
+        .map_or_else(|| serde_json::json!({ "id": cell }), region_json)
+}
+
+/// Readable name for a cell.
+fn cell_label(cell: u32) -> String {
+    match aurelia::core::regions::by_id(cell) {
+        Some(region) => format!("{} ({})", region.name(), region.key),
+        None => format!("unknown region {cell}"),
+    }
+}
+
+/// Setting text; `automatic` is Steam's pick.
+pub(crate) fn describe_download_region(current: u32, automatic: Option<u32>) -> String {
+    match (current, automatic) {
+        (0, Some(cell)) => format!("auto, currently {}", cell_label(cell)),
+        (0, None) => "auto (Steam picks it at login; no Steam session now)".to_string(),
+        (cell, _) => cell_label(cell),
+    }
+}
+
+/// `config download-region [<region>|auto] [--list]`.
+pub(crate) async fn cmd_config_download_region(
+    words: &[String],
+    list: bool,
+    json: bool,
+) -> Result<()> {
+    use aurelia::core::regions::REGIONS;
+    let wanted = (!words.is_empty())
+        .then(|| parse_download_region(words))
+        .transpose()?;
+    let (config, changed) = view_or_set(wanted, |c, id| c.download_region = id).await?;
+    let current = config.download_region;
+    // Pinned regions need no session.
+    let automatic = if current == 0 || list {
+        restored_client().await.ok().and_then(|c| c.cell_id())
+    } else {
+        None
+    };
+    if json {
+        let mut out = serde_json::json!({
+            "download_region": (current != 0).then(|| cell_json(current)),
+        });
+        if current == 0 || list {
+            out["automatic_region"] = automatic.map(cell_json).into();
+        }
+        if list {
+            out["regions"] = REGIONS.iter().map(region_json).collect();
+        }
+        print_json(&out);
+        return Ok(());
+    }
+    if list {
+        let mut table = Table::new()
+            .right("Id")
+            .left("Key")
+            .left("Region")
+            .left("City")
+            .left("Selected");
+        for region in REGIONS {
+            let mark = if region.id == current {
+                "*"
+            } else if current == 0 && automatic == Some(region.id) {
+                "auto"
+            } else {
+                ""
+            };
+            table.row([
+                region.id.to_string(),
+                region.key.to_string(),
+                region.area(),
+                region.city().unwrap_or_default(),
+                mark.to_string(),
+            ]);
+        }
+        table.print();
+        return Ok(());
+    }
+    cli_println!(
+        "Download region: {}",
+        describe_download_region(current, automatic)
+    );
+    if changed {
+        cli_println!("Saved. Applies to the next download.");
+    }
+    Ok(())
+}
+
 /// Idle timeout as text.
 pub(crate) fn describe_idle_timeout(minutes: u64) -> String {
     match minutes {
@@ -847,6 +960,39 @@ pub(crate) async fn cmd_config_daemon_idle_timeout(minutes: Option<u64>, json: b
     cli_println!("Daemon idle timeout: {}", describe_idle_timeout(current));
     if changed {
         cli_println!("Saved. A running daemon follows within a minute.");
+    }
+    Ok(())
+}
+
+/// `config update-staging [auto|stage|in-place]`.
+pub(crate) async fn cmd_config_update_staging(
+    mode: Option<UpdateStagingArg>,
+    json: bool,
+) -> Result<()> {
+    use aurelia::core::config::UpdateStaging;
+    let (config, changed) = view_or_set(mode, |c, m| c.update_staging = m.into()).await?;
+    // CLI spelling, not stored one.
+    let name = match config.update_staging {
+        UpdateStaging::Auto => "auto",
+        UpdateStaging::Stage => "stage",
+        UpdateStaging::InPlace => "in-place",
+    };
+    if json {
+        print_json(&serde_json::json!({ "update_staging": name }));
+        return Ok(());
+    }
+    let label = match config.update_staging {
+        UpdateStaging::Auto => {
+            "auto (stage beside the install while Steam runs; update in place when out of room)"
+        }
+        UpdateStaging::Stage => "stage (always stage beside the install while Steam runs)",
+        UpdateStaging::InPlace => {
+            "in-place (overwrite the install; Steam stays closed for the whole download)"
+        }
+    };
+    cli_println!("Update staging: {label}");
+    if changed {
+        cli_println!("Saved.");
     }
     Ok(())
 }
@@ -1274,6 +1420,12 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
     let runtime_pick =
         aurelia::launch::linux_runtime::native_pick(entry.linux_runtime, cfg.linux_runtime, app_id)
             .await;
+    // CLI spellings, not stored ones.
+    let steam_wine_name = match ua.steam_wine_policy {
+        SteamWinePolicy::Auto => "auto",
+        SteamWinePolicy::Enabled => "on",
+        SteamWinePolicy::Disabled => "off",
+    };
     let prefix_mode_label = match ua.steam_prefix_mode {
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
@@ -1286,8 +1438,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "platform_installed": platform_installed,
             "runner": entry.runner,
             "launch_script": entry.launch_script,
-            "steam_wine_policy": ua.steam_wine_policy,
-            "steam_prefix_mode": ua.steam_prefix_mode,
+            "steam_wine_policy": steam_wine_name,
+            "steam_prefix_mode": prefix_mode_label,
             "stand_in_steam_install": ua.stand_in_steam_install,
             "launch_options": ua.launch_options,
             "cloud_sync": entry.cloud_sync,

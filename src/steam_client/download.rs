@@ -43,7 +43,7 @@ pub(crate) async fn emit_cancelled(tx: &tokio::sync::mpsc::Sender<DownloadProgre
 }
 
 /// Options for [`run_depot_loop`].
-pub(crate) struct DepotLoopOpts {
+pub(crate) struct DepotLoopOpts<'a> {
     /// Re-verify existing chunks instead of downloading.
     pub verify_mode: bool,
     /// Whole-app total; `0` accumulates per-depot.
@@ -54,18 +54,21 @@ pub(crate) struct DepotLoopOpts {
     pub trusted_files: Arc<HashSet<String>>,
     /// The only files to write, when set.
     pub only_files: Option<Arc<HashSet<String>>>,
+    /// Abort without reporting it.
+    pub quiet_abort: Arc<std::sync::atomic::AtomicBool>,
+    /// Manifests already read, not fetched again.
+    pub manifests: Option<&'a platform_switch::Manifests>,
 }
 
 /// Depot fetch loop; `None` reports failure.
 /// Content-server hosts; `None` after reporting failure.
 pub(crate) async fn fetch_content_hosts(
     client: &SteamClient,
-    connection: &Connection,
     tx: &tokio::sync::mpsc::Sender<DownloadProgress>,
     appid: u32,
 ) -> Option<Vec<ContentHost>> {
     tracing::info!("Fetching Content Servers for AppID: {}...", appid);
-    match client.get_content_servers(connection.cell_id()).await {
+    match client.get_content_servers().await {
         Ok(h) => Some(h),
         Err(e) => {
             emit_failed_err(tx, "Failed to fetch content servers", &e).await;
@@ -88,7 +91,7 @@ pub(crate) async fn run_depot_loop(
     selections: Vec<ManifestSelection>,
     dest: &Path,
     hosts: &[ContentHost],
-    opts: &DepotLoopOpts,
+    opts: &DepotLoopOpts<'_>,
 ) -> Option<Vec<(u32, u64, u64)>> {
     let DepotLoopCtx {
         client,
@@ -216,6 +219,9 @@ pub(crate) async fn run_depot_loop(
                     verify_mode: opts.verify_mode,
                     trusted_files: opts.trusted_files.clone(),
                     only_files: opts.only_files.clone(),
+                    manifest: opts.manifests.and_then(|manifests| {
+                        manifests.get(&(selection.depot_id, selection.manifest_id))
+                    }),
                 },
                 dest,
                 shared_state.clone(),
@@ -233,7 +239,9 @@ pub(crate) async fn run_depot_loop(
             Err(e) => {
                 if download_aborted(shared_state) {
                     // Else a stop looked like success.
-                    emit_cancelled(tx).await;
+                    if !opts.quiet_abort.load(std::sync::atomic::Ordering::SeqCst) {
+                        emit_cancelled(tx).await;
+                    }
                     return None;
                 }
                 let context = format!("Failed to {fail_verb} depot {}", selection.depot_id);
@@ -247,11 +255,13 @@ pub(crate) async fn run_depot_loop(
         required_selected,
         required_successful,
     ) {
-        emit_failed(
-            tx,
-            format!("No accessible base-game content installed for app {appid}"),
-        )
-        .await;
+        let mut failed = DownloadProgress::failed(format!(
+            "No accessible base-game content installed for app {appid}"
+        ));
+        // Required depots are only skipped when denied.
+        failed.error_kind =
+            required_selected.then_some(crate::core::error::ErrorKind::AccessDenied);
+        let _ = tx.send(failed).await;
         return None;
     }
     Some(successful_depots)
@@ -335,4 +345,41 @@ pub(crate) fn spawn_progress_reporter(
             }
         }
     })
+}
+
+/// Steam record poll interval.
+const STEAM_WATCH: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`run_depot_loop`], stopped on `takeover`.
+pub(crate) async fn run_depot_loop_watched<T>(
+    ctx: &DepotLoopCtx<'_>,
+    appid: u32,
+    selections: Vec<ManifestSelection>,
+    dest: &Path,
+    hosts: &[ContentHost],
+    opts: &DepotLoopOpts<'_>,
+    takeover: impl Fn() -> Option<T>,
+) -> (Option<Vec<(u32, u64, u64)>>, Option<T>) {
+    let depot_loop = run_depot_loop(ctx, appid, selections, dest, hosts, opts);
+    let watch = async {
+        loop {
+            tokio::time::sleep(STEAM_WATCH).await;
+            if let Some(taken) = takeover() {
+                opts.quiet_abort
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Ok(state) = ctx.shared_state.read() {
+                    state
+                        .abort_signal
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                return taken;
+            }
+        }
+    };
+    tokio::pin!(depot_loop);
+    tokio::select! {
+        downloaded = &mut depot_loop => (downloaded, None),
+        // The abort winds the loop down.
+        taken = watch => (depot_loop.await, Some(taken)),
+    }
 }

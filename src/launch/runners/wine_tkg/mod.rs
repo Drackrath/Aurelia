@@ -7,9 +7,9 @@ use std::process::Command;
 
 mod env;
 mod prefix;
+pub mod save_prefix;
 pub mod steam_mode;
 
-use steam_mode::resolve_steam_mode;
 pub use steam_mode::{
     STAND_IN_SOURCE, SteamMode, keeps_lsteamclient, resolve_steam_mode_for, stand_in_client_active,
 };
@@ -65,17 +65,65 @@ type StandIn = (
 impl SteamLayout {
     /// Derive the layout from `ctx`.
     fn derive(ctx: &LaunchContext) -> std::result::Result<Self, LaunchError> {
-        let library_root = PathBuf::from(&ctx.launcher_config.steam_library_path);
-        let (steam_mode, steam_mode_source) = resolve_steam_mode(ctx);
-        let custom_prefix = ctx.launcher_config.prefix_dir(ctx.app.app_id);
+        let mut layout = Self::resolve(
+            &ctx.launcher_config,
+            ctx.app.app_id,
+            ctx.app.install_path.as_deref().map(Path::new),
+            ctx.user_config.as_ref(),
+            ctx.steam_enabled,
+        );
+        let proton = resolve_proton_required(ctx).ok();
+        layout.apply_stand_in(
+            &ctx.launcher_config,
+            ctx.user_config.as_ref(),
+            proton,
+            ctx.use_umu,
+        )?;
+        Ok(layout)
+    }
+
+    /// One prefix for Proton and Wine.
+    fn apply_stand_in(
+        &mut self,
+        config: &crate::core::config::LauncherConfig,
+        user_config: Option<&crate::core::models::UserAppConfig>,
+        proton: Option<&str>,
+        use_umu: bool,
+    ) -> std::result::Result<(), LaunchError> {
+        self.stand_in = stand_in_install(
+            config,
+            user_config,
+            proton,
+            use_umu,
+            self.steam_mode,
+            &self.compat_data_path,
+        )?;
+        if let Some((_, layout)) = &self.stand_in {
+            self.compat_data_path = layout.compat_data.clone();
+            self.game_prefix = layout.prefix.clone();
+        }
+        Ok(())
+    }
+
+    /// Layout without a launch context.
+    fn resolve(
+        config: &crate::core::config::LauncherConfig,
+        app_id: u32,
+        install_path: Option<&Path>,
+        user_config: Option<&crate::core::models::UserAppConfig>,
+        steam_enabled: bool,
+    ) -> Self {
+        let library_root = PathBuf::from(&config.steam_library_path);
+        let (steam_mode, steam_mode_source) =
+            resolve_steam_mode_for(user_config, config, steam_enabled);
+        let custom_prefix = config.prefix_dir(app_id);
         // Steam must share the custom prefix.
         let steam_prefix_mode = if custom_prefix.is_some() {
             crate::core::models::SteamPrefixMode::PerGame
         } else {
-            ctx.user_config
-                .as_ref()
+            user_config
                 .map(|c| c.steam_prefix_mode.clone())
-                .unwrap_or_else(|| ctx.launcher_config.steam_prefix_mode.clone())
+                .unwrap_or_else(|| config.steam_prefix_mode.clone())
         };
         // Only Shared+InWine consults the master prefix.
         let master_wine_prefix = if steam_mode == SteamMode::InWineSteam {
@@ -84,50 +132,44 @@ impl SteamLayout {
             PathBuf::new()
         };
         // Compatdata follows the game's library.
-        let game_library = crate::core::paths::game_prefix_library(
-            &ctx.launcher_config,
-            ctx.app.app_id,
-            ctx.app.install_path.as_deref().map(std::path::Path::new),
-        );
-        let mut compat_data_path = match custom_prefix {
+        let game_library = crate::core::paths::game_prefix_library(config, app_id, install_path);
+        let compat_data_path = match custom_prefix {
             Some(dir) => dir.to_path_buf(),
             None => game_compat_data_path(
                 &game_library,
-                ctx.app.app_id,
+                app_id,
                 steam_mode,
                 steam_prefix_mode.clone(),
                 &master_wine_prefix,
             ),
         };
-        let mut game_prefix = effective_game_prefix(ctx);
-        let stand_in = stand_in_install(ctx, steam_mode, &compat_data_path)?;
-        if let Some((_, layout)) = &stand_in {
-            // One prefix for Proton and Wine.
-            compat_data_path = layout.compat_data.clone();
-            game_prefix = layout.prefix.clone();
-        }
-        Ok(Self {
+        let game_prefix =
+            crate::core::paths::wineprefix_for_game(config, app_id, user_config, install_path);
+        Self {
             library_root,
             steam_mode,
             steam_mode_source,
             steam_prefix_mode,
             compat_data_path,
             game_prefix,
-            stand_in,
-        })
+            stand_in: None,
+        }
     }
 }
 
 /// Stand-in flavour of the game runner.
-fn runner_flavour(ctx: &LaunchContext) -> crate::launch::stand_in_dll::Flavour {
+fn runner_flavour(
+    config: &crate::core::config::LauncherConfig,
+    proton: Option<&str>,
+    use_umu: bool,
+) -> crate::launch::stand_in_dll::Flavour {
     use crate::launch::stand_in_dll::{Flavour, wine_flavour};
     let macos = cfg!(target_os = "macos");
-    if ctx.use_umu && !macos {
+    if use_umu && !macos {
         return Flavour::So;
     }
-    let library_root = PathBuf::from(&ctx.launcher_config.steam_library_path);
-    let program = resolve_proton_required(ctx)
-        .ok()
+    let library_root = PathBuf::from(&config.steam_library_path);
+    let program = proton
         .map(|p| crate::core::runner::resolve_runner(p, &library_root))
         .and_then(|r| crate::core::runner::build_runner_command(&r).ok())
         .map(|c| PathBuf::from(c.get_program()))
@@ -137,24 +179,25 @@ fn runner_flavour(ctx: &LaunchContext) -> crate::launch::stand_in_dll::Flavour {
 
 /// Stand-in Standalone launches only.
 fn stand_in_install(
-    ctx: &LaunchContext,
+    config: &crate::core::config::LauncherConfig,
+    user_config: Option<&crate::core::models::UserAppConfig>,
+    proton: Option<&str>,
+    use_umu: bool,
     steam_mode: SteamMode,
     host_compat_data: &Path,
 ) -> std::result::Result<Option<StandIn>, LaunchError> {
     use crate::launch::stand_in_install as si;
-    if steam_mode != SteamMode::Standalone || !stand_in_client_active(&ctx.launcher_config) {
+    if steam_mode != SteamMode::Standalone || !stand_in_client_active(config) {
         return Ok(None);
     }
     // The DLL needs no Steam files.
-    if runner_flavour(ctx) == crate::launch::stand_in_dll::Flavour::Dll {
+    if runner_flavour(config, proton, use_umu) == crate::launch::stand_in_dll::Flavour::Dll {
         return Ok(None);
     }
     let master = crate::core::steam_host::get_master_steam_config().wine_prefix;
     let install = si::choose(
-        ctx.launcher_config.aureliaworks_steam_install,
-        ctx.user_config
-            .as_ref()
-            .and_then(|c| c.stand_in_steam_install),
+        config.aureliaworks_steam_install,
+        user_config.and_then(|c| c.stand_in_steam_install),
         crate::core::steam_host::host_steam_client_path(),
         &master,
         crate::core::steam_host::is_steam_running,
@@ -323,19 +366,6 @@ impl Runner for WineTkgRunner {
     }
 }
 
-/// Build the effective Wine prefix for the game from the launch context.
-///
-/// Wraps this game's per-app config (if any) in a single-entry `UserConfigStore`
-/// and resolves the prefix the same way the launcher does globally.
-fn effective_game_prefix(ctx: &LaunchContext) -> PathBuf {
-    crate::core::paths::wineprefix_for_game(
-        &ctx.launcher_config,
-        ctx.app.app_id,
-        ctx.user_config.as_ref(),
-        ctx.app.install_path.as_deref().map(std::path::Path::new),
-    )
-}
-
 /// Resolve STEAM_COMPAT_DATA_PATH for the game.
 fn game_compat_data_path(
     library_root: &Path,
@@ -358,11 +388,15 @@ fn game_compat_data_path(
 }
 /// Per-game forced Proton/runner override, if one is configured.
 fn forced_proton(ctx: &LaunchContext) -> Option<&str> {
-    ctx.launcher_config
+    forced_version(&ctx.launcher_config, ctx.app.app_id)
+}
+
+/// The game's stored runner, if any.
+fn forced_version(config: &crate::core::config::LauncherConfig, app_id: u32) -> Option<&str> {
+    config
         .game_configs
-        .get(&ctx.app.app_id)
-        .and_then(|c| c.forced_proton_version.as_ref())
-        .map(|s| s.as_str())
+        .get(&app_id)
+        .and_then(|c| c.forced_proton_version.as_deref())
 }
 
 /// Resolve the Proton/runner identifier, erroring if none is available.

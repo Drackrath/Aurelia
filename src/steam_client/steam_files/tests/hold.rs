@@ -87,6 +87,16 @@ pub(in crate::steam_client) fn lease() -> Lease {
         .unwrap()
 }
 
+/// [`lease`] covering `files`.
+pub(in crate::steam_client) fn lease_on(files: &[&Path]) -> Lease {
+    hold()
+        .lease(
+            files.iter().map(|f| f.to_path_buf()).collect(),
+            SteamFileAccess::default(),
+        )
+        .unwrap()
+}
+
 fn existing_file(dir: &Path) -> PathBuf {
     let path = dir.join("appmanifest_1.acf");
     std::fs::write(&path, "\"AppState\"\n{\n}\n").unwrap();

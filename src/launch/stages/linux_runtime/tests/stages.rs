@@ -173,14 +173,14 @@ async fn luxtorpeda_uses_its_toolmanifest_runtime() {
 async fn luxtorpeda_none_choice_stays_on_host() {
     let tool = luxtorpeda_tool("1628350");
     let ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::None);
-    assert!(tool_runtime(&ctx).await.is_none());
+    assert_eq!(tool_runtime(&ctx).await.err(), Some(None));
 }
 
 #[tokio::test]
 async fn luxtorpeda_without_requirement_stays_on_host() {
     let tool = luxtorpeda_tool("");
     let ctx = luxtorpeda_ctx(tool.path(), RuntimeChoice::Auto);
-    assert!(tool_runtime(&ctx).await.is_none());
+    assert_eq!(tool_runtime(&ctx).await.err(), Some(None));
 }
 
 #[cfg(target_os = "linux")]
@@ -200,4 +200,69 @@ fn tool_root_finds_nested_entry() {
     assert_eq!(tool_root(&root.join("bin/luxtorpeda")), Some(root.clone()));
     assert_eq!(tool_root(&root.join("luxtorpeda.sh")), Some(root));
     assert_eq!(tool_root(std::path::Path::new("/nowhere/x")), None);
+}
+
+/// A Wine launch of `program`.
+fn wine_ctx(program: &str, choice: RuntimeChoice, global: bool) -> PipelineContext {
+    let mut ctx = ctx_with(LaunchTarget::WindowsProton, choice, global);
+    ctx.command_spec = Some(CommandSpec {
+        program: PathBuf::from(program),
+        args: vec!["run".to_string(), "game.exe".to_string()],
+        ..Default::default()
+    });
+    ctx
+}
+
+#[tokio::test]
+async fn wine_launch_names_why_it_runs_on_host() {
+    let ctx = wine_ctx("/opt/wine-tkg/bin/wine", RuntimeChoice::Auto, true);
+    assert_eq!(
+        tool_runtime(&ctx).await.err(),
+        Some(Some("runner-not-proton"))
+    );
+
+    let ctx = wine_ctx("/tools/GE-Proton/proton", RuntimeChoice::None, true);
+    assert_eq!(tool_runtime(&ctx).await.err(), Some(Some("disabled")));
+
+    let ctx = wine_ctx("/tools/GE-Proton/proton", RuntimeChoice::Auto, false);
+    assert_eq!(tool_runtime(&ctx).await.err(), Some(Some("disabled")));
+
+    // No toolmanifest next to it.
+    let ctx = wine_ctx("/nonexistent/proton", RuntimeChoice::Auto, true);
+    assert_eq!(
+        tool_runtime(&ctx).await.err(),
+        Some(Some("no-toolmanifest"))
+    );
+}
+
+#[tokio::test]
+async fn native_launch_has_no_host_reason() {
+    let mut ctx = ctx_with(LaunchTarget::NativeLinux, RuntimeChoice::Auto, true);
+    ctx.command_spec = Some(CommandSpec {
+        program: PathBuf::from("/games/game.x86_64"),
+        ..Default::default()
+    });
+    assert_eq!(tool_runtime(&ctx).await.err(), Some(None));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn apply_reports_host_run() {
+    let mut ctx = wine_ctx("/opt/wine-tkg/bin/wine", RuntimeChoice::Auto, true);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    ctx.on_runtime_event = Some(std::sync::Arc::new(move |event| {
+        sink.lock().unwrap().push(event);
+    }));
+    ApplyLinuxRuntimeStage.execute(&mut ctx).await.unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![linux_runtime::RuntimeEvent::Host {
+            reason: "runner-not-proton"
+        }]
+    );
+    assert_eq!(
+        ctx.command_spec.unwrap().program,
+        PathBuf::from("/opt/wine-tkg/bin/wine")
+    );
 }

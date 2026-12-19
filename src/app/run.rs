@@ -352,6 +352,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     absolutize_path_args(&mut cli.command);
 
     let json = cli.json;
+    let verbose = cli.verbose > 0;
     match cli.command {
         Command::Login(args) => cmd_login(args, json).await,
         Command::Logout => cmd_logout(json).await,
@@ -493,6 +494,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
         },
         Command::Libraries => cmd_libraries(json).await,
+        Command::Doctor => cmd_doctor(json, verbose).await,
         Command::Uninstall {
             app_id,
             delete_prefix,
@@ -578,7 +580,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             };
             cmd_play(app_id, run, target, wait, no_update, json).await
         }
-        Command::Shaders { app_id, force } => cmd_shaders(app_id, force, json).await,
+        Command::Shaders {
+            app_id, skip: true, ..
+        } => cmd_shaders_skip(app_id, json),
+        Command::Shaders { app_id, force, .. } => cmd_shaders(app_id, force, json).await,
         Command::LaunchTargets { app_id, steam } => cmd_launch_targets(app_id, steam, json).await,
         Command::Running => cmd_running(json),
         Command::Stop { app_id, force } => cmd_stop(app_id, force, json).await,
@@ -700,7 +705,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::PlatformSwitchInstall { mode } => {
                 cmd_config_platform_switch_install(mode, json).await
             }
+            ConfigCommand::UpdateStaging { mode } => cmd_config_update_staging(mode, json).await,
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DownloadRegion { region, list } => {
+                cmd_config_download_region(&region, list, json).await
+            }
             ConfigCommand::DaemonIdleTimeout { minutes } => {
                 cmd_config_daemon_idle_timeout(minutes, json).await
             }

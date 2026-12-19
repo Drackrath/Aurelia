@@ -90,6 +90,10 @@ pub(crate) enum InstallAction {
 pub(crate) struct DowngradeArgs {
     /// App id to downgrade.
     pub(crate) app_id: u32,
+    /// Depot platform to install. Defaults to the installed build's, unless the
+    /// chosen depots need another.
+    #[arg(short, long)]
+    pub(crate) platform: Option<PlatformArg>,
     /// Target depot id (repeatable). Paired by position with a bare `--manifest`.
     #[arg(short = 'd', long = "depot", value_name = "DEPOT_ID")]
     pub(crate) depots: Vec<u32>,
@@ -103,7 +107,8 @@ pub(crate) struct DowngradeArgs {
     /// Password for a protected branch (recorded only; see the downgrade docs).
     #[arg(short = 'w', long)]
     pub(crate) branch_password: Option<String>,
-    /// Steam library folder (drive/location) to install into.
+    /// Steam library folder (drive/location) to install into. Defaults to the
+    /// library of the existing install, else the configured `steam_library_path`.
     #[arg(short = 'l', long)]
     pub(crate) library: Option<String>,
     /// Verify the install after downloading (integrity pass).

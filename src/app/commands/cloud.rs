@@ -15,6 +15,7 @@ pub(crate) async fn cmd_cloud_sync(
     resolve: Option<CloudResolve>,
     json: bool,
 ) -> Result<()> {
+    use aurelia::launch::runners::wine_tkg::save_prefix;
     use aurelia::library::cloud_sync::{ConflictPolicy, SyncDirection};
 
     let mut client = authed_client().await?;
@@ -59,15 +60,29 @@ pub(crate) async fn cmd_cloud_sync(
     // Must be the prefix the game *runs* in, not the WINEPREFIX the launcher sets:
     // under Proton those differ, and syncing to the wrong one silently leaves the
     // game with no saves.
-    let wine_prefix = aurelia::core::paths::game_save_prefix(
-        &launcher_config,
+    let install_dir = install_path.as_deref().map(std::path::Path::new);
+    let game = find_game(&mut client, app_id).await.ok();
+    let steam_forced = game
+        .as_ref()
+        .is_some_and(|game| aurelia::steam_client::forced_steam_reason(game).is_some());
+    // No Proton prefix: assume `--steam`.
+    let steam_enabled = steam_forced
+        || !aurelia::core::paths::proton_compat_prefix(&launcher_config, app_id, install_dir)
+            .join("drive_c")
+            .is_dir();
+    let wine_prefix = save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+        config: &launcher_config,
         app_id,
-        &user_configs,
-        install_path.as_deref().map(std::path::Path::new),
-    );
+        install_path: install_dir,
+        user_config: user_configs.get(&app_id),
+        proton: &launcher_config.proton_version,
+        steam_enabled,
+        umu: aurelia::compat::umu::pinned(&launcher_config, app_id),
+        umu_env: &[],
+    });
     // UFS rules and per-OS overrides.
     let ufs = client.fetch_ufs_config(app_id).await.unwrap_or_default();
-    let target_os = cloud_target_os(&mut client, app_id, &launcher_config).await;
+    let target_os = cloud_target_os(&mut client, game.as_ref(), &launcher_config).await;
     let resolver = aurelia::library::cloud_sync::CloudPathResolver::new(
         remote_root.clone(),
         install_path.map(PathBuf::from),
@@ -238,26 +253,26 @@ pub(crate) async fn cmd_cloud_sync(
 /// Launch OS like `play`; default Windows.
 async fn cloud_target_os(
     client: &mut aurelia::steam_client::SteamClient,
-    app_id: u32,
+    game: Option<&aurelia::core::models::LibraryGame>,
     launcher_config: &aurelia::core::config::LauncherConfig,
 ) -> &'static str {
     if cfg!(target_os = "windows") {
         return "windows";
     }
-    let Ok(game) = find_game(client, app_id).await else {
+    let Some(game) = game else {
         return "windows";
     };
-    let Ok((options, installed)) = client.get_product_info(&game).await else {
+    let Ok((options, installed)) = client.get_product_info(game).await else {
         return "windows";
     };
-    let game_cfg = launcher_config.game_configs.get(&app_id);
+    let game_cfg = launcher_config.game_configs.get(&game.app_id);
     let platform = game_cfg.and_then(|c| c.platform_preference.as_deref());
     let prefer_windows =
         platform == Some("windows") || game_cfg.is_some_and(|c| c.forced_proton_version.is_some());
     let prefer_native = platform == Some("linux");
     aurelia::steam_client::select_launch_entry(
         &options,
-        &game,
+        game,
         installed,
         prefer_windows,
         prefer_native,

@@ -1,7 +1,5 @@
 //! Steam integration mode resolution.
 
-use crate::launch::runners::LaunchContext;
-
 /// Which Steam-integration mode a launch runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteamMode {
@@ -20,7 +18,8 @@ pub enum SteamMode {
 }
 
 /// Resolve the Steam-integration mode, reconciling the `--steam` flag with the
-/// configurable [`SteamWinePolicy`] and which Steam installs are present.
+/// configurable [`SteamWinePolicy`](crate::core::models::SteamWinePolicy) and
+/// which Steam installs are present.
 ///
 /// The policy is the authoritative knob, resolved per-game first
 /// (`aurelia config game <id> --steam-wine …`) and, when that is `Auto`, from the
@@ -34,15 +33,6 @@ pub enum SteamMode {
 ///     issue #3). Without `--steam`, standalone.
 ///
 /// Returns the mode and a short source label recorded in launch diagnostics.
-pub(super) fn resolve_steam_mode(ctx: &LaunchContext) -> (SteamMode, &'static str) {
-    resolve_steam_mode_for(
-        ctx.user_config.as_ref(),
-        &ctx.launcher_config,
-        ctx.steam_enabled,
-    )
-}
-
-/// `resolve_steam_mode` without a launch context.
 pub fn resolve_steam_mode_for(
     user_config: Option<&crate::core::models::UserAppConfig>,
     launcher_config: &crate::core::config::LauncherConfig,

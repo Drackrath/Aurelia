@@ -80,6 +80,7 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
             app_id,
             name: info.name.clone(),
             playtime_forever_minutes: playtime.get(&app_id).copied().unwrap_or(0),
+            last_played: None,
             local_manifest_ids: HashMap::new(),
             update_available: false,
         });

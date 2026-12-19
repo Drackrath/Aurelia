@@ -183,6 +183,7 @@ pub struct OwnedGame {
     pub app_id: u32,
     pub name: String,
     pub playtime_forever_minutes: u32,
+    pub last_played: Option<u32>,
     #[serde(default)]
     pub local_manifest_ids: HashMap<u64, u64>,
     #[serde(default)]
@@ -198,6 +199,7 @@ pub struct LibraryGame {
     pub app_id: u32,
     pub name: String,
     pub playtime_forever_minutes: Option<u32>,
+    pub last_played: Option<u32>,
     pub is_installed: bool,
     pub install_path: Option<String>,
     #[serde(default)]

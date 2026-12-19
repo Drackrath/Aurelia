@@ -1,7 +1,7 @@
 //! Install, dry run, resume and backlog.
 
 use super::*;
-use aurelia::steam_client::{DlcSelection, PlatformOverride};
+use aurelia::steam_client::DlcSelection;
 
 /// Prefer the Windows depot off a Mac; Proton runs it on Linux.
 ///
@@ -28,6 +28,52 @@ pub(super) fn auto_select_platform(
         .copied()
         .find(|p| platforms.contains(p))
         .unwrap_or(DepotPlatform::Windows)
+}
+
+/// A downgrade's platform, fitting `pinned`'s platforms.
+pub(super) fn downgrade_platform(
+    requested: Option<DepotPlatform>,
+    installed: Option<DepotPlatform>,
+    available: &[DepotPlatform],
+    pinned: &[DepotPlatform],
+    host: DepotPlatform,
+) -> Result<DepotPlatform> {
+    let names = |platforms: &[DepotPlatform]| {
+        let names: Vec<&str> = platforms.iter().map(|p| p.as_str()).collect();
+        names.join(", ")
+    };
+    let refuse = |message: String| Err(TypedError::new(ErrorKind::InvalidInput, message).into());
+    let Some(wanted) = requested else {
+        let auto = auto_select_platform(available, host);
+        return match installed
+            .into_iter()
+            .chain([auto])
+            .chain(available.iter().copied())
+            .find(|p| pinned.contains(p))
+        {
+            Some(platform) => Ok(platform),
+            None => refuse(
+                "the chosen depots belong to different platforms, so installing them \
+                 together would mix builds; downgrade one platform's depots"
+                    .to_string(),
+            ),
+        };
+    };
+    if !available.contains(&wanted) {
+        return refuse(format!(
+            "this app has no {} build (available: {})",
+            wanted.as_str(),
+            names(available)
+        ));
+    }
+    if !pinned.contains(&wanted) {
+        return refuse(format!(
+            "a chosen depot is not part of the {} build, so installing it would mix \
+             builds; choose that build's depots or another --platform",
+            wanted.as_str()
+        ));
+    }
+    Ok(wanted)
 }
 
 /// `aurelia install <app>` options.
@@ -71,6 +117,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         language,
         steam_deck,
         dlcs,
+        state: Arc::default(),
     };
     run_install(request, json).await
 }
@@ -88,10 +135,12 @@ pub(crate) struct InstallRequest {
     pub(crate) language: Option<String>,
     pub(crate) steam_deck: bool,
     pub(crate) dlcs: DlcSelection,
+    /// Progress, readable after the run.
+    pub(crate) state: Arc<RwLock<DownloadState>>,
 }
 
 /// `app_id`'s appmanifest in `library`.
-fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
+pub(super) fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
     library
         .as_ref()
         .join("steamapps")
@@ -137,6 +186,7 @@ pub(crate) async fn install_with(
         language,
         steam_deck,
         dlcs,
+        state,
     } = request;
 
     let dlc_parent = client.resolve_dlc_parent(app_id).await;
@@ -157,7 +207,6 @@ pub(crate) async fn install_with(
             (chosen, Some(buffer), Some(platforms))
         }
     };
-    // Steam swaps dual-platform builds on start.
     let host = DepotPlatform::host();
     if host == DepotPlatform::Linux && !is_dlc && platforms.is_none() {
         let (found, buffer) = client
@@ -169,19 +218,7 @@ pub(crate) async fn install_with(
     }
     let available = platforms.as_deref().unwrap_or_default();
     let (platform_override, pending_mapping) =
-        if windows_build::steam_prefers_linux(host, platform, available, is_dlc) {
-            (
-                PlatformOverride::WindowsOnLinux,
-                windows_build::plan_mapping(client, app_id)?,
-            )
-        } else if windows_build::native_with_windows_twin(host, platform, available, is_dlc) {
-            (
-                PlatformOverride::Clear,
-                windows_build::plan_unmapping(client, app_id)?,
-            )
-        } else {
-            (PlatformOverride::Keep, None)
-        };
+        windows_build::plan_build(client, app_id, platform, available, is_dlc)?;
 
     // Fail before any download.
     let language = match language {
@@ -283,7 +320,6 @@ pub(crate) async fn install_with(
     // / `install list` (served on other daemon connections) can reach it. The
     // guard removes the entry when this function returns (success, error, abort).
     // Verified chunks count themselves; don't seed.
-    let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
     // Unless allowed to stop Steam, an unattended resume with Steam open would
@@ -311,6 +347,11 @@ pub(crate) async fn install_with(
         .unwrap_or_default();
 
     let prior = backlog::get(app_id);
+    let records = aurelia::steam_client::steam_records(
+        &appmanifest(&library_root, app_id),
+        app_id,
+        &aurelia::library::all_library_roots().await,
+    );
     // Recorded first, so a crash stays resumable.
     let started = aurelia::core::time::now_unix();
     let mut record = backlog::BacklogEntry {
@@ -321,6 +362,7 @@ pub(crate) async fn install_with(
         library: library_root.clone(),
         install_dir: None,
         is_dlc,
+        new_install: !is_dlc && !backlog::installed_in(&records),
         restart_steam,
         language: language.clone(),
         steam_deck,
@@ -374,10 +416,10 @@ pub(crate) async fn install_with(
         }
         Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
     };
-    // A refusal changed no Steam file, so the backlog goes back as it was. A new
-    // install refused only once downloaded keeps its entry, so a resume finds it.
+    // A refusal before any download changed nothing, so the backlog goes back
+    // as it was. One after it keeps the newer entry, so a resume finds it.
     if let Err(e) = &outcome
-        && classify(e).kind == ErrorKind::SteamRunning
+        && refused_by_steam(classify(e).kind)
         && let Ok(prior) = prior
     {
         let (downloaded, total) = state
@@ -385,10 +427,11 @@ pub(crate) async fn install_with(
             .map(|s| (s.downloaded_bytes, s.total_bytes))
             .unwrap_or_default();
         match prior {
-            None if downloaded > 0 => {
+            _ if downloaded > 0 => {
                 record.downloaded_bytes = record.downloaded_bytes.max(downloaded);
                 record.total_bytes = total;
                 record.reason = Some(format!("{e:#}"));
+                record.error_type = error_type(classify(e).kind);
                 note_backlog(backlog::upsert(record));
             }
             prior => restore_backlog(app_id, prior),
@@ -490,6 +533,16 @@ fn error_type(kind: ErrorKind) -> Option<String> {
     serde_json::to_value(kind)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
+}
+
+/// Steam refused or stopped the install.
+fn refused_by_steam(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::SteamRunning | ErrorKind::SteamDownloading)
+}
+
+/// Only refusals before any download.
+pub(super) fn refund_attempt(kind: ErrorKind, downloaded: u64) -> bool {
+    refused_by_steam(kind) && downloaded == 0
 }
 
 /// Settle the backlog entry from `outcome`.
@@ -742,6 +795,7 @@ pub(crate) async fn resume_entries(
         } else {
             0
         };
+        let state = Arc::new(RwLock::new(DownloadState::default()));
         let request = InstallRequest {
             app_id,
             platform: Some(
@@ -755,12 +809,15 @@ pub(crate) async fn resume_entries(
             language: entry.language.clone(),
             steam_deck: entry.steam_deck,
             dlcs: entry.dlcs.clone(),
+            state: Arc::clone(&state),
         };
         let result = run_install(request, json).await;
+        let downloaded = state.read().map(|s| s.downloaded_bytes).unwrap_or(0);
         if auto
             && let Err(e) = &result
-            && classify(e).kind == ErrorKind::SteamRunning
+            && refund_attempt(classify(e).kind, downloaded)
         {
+            let kind = classify(e).kind;
             // Its output reaches no one, so `install list` shows why.
             let reason = format!("{e:#} To resume it, run `aurelia install resume {app_id}`.");
             tracing::warn!("App {app_id} was not resumed: {reason}");
@@ -769,7 +826,7 @@ pub(crate) async fn resume_entries(
                 if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
                     entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
                     entry.reason = Some(reason);
-                    entry.error_type = error_type(ErrorKind::SteamRunning);
+                    entry.error_type = error_type(kind);
                 }
             }));
         }

@@ -290,7 +290,7 @@ impl SteamClient {
     pub async fn earliest_purchase(&self, appid: u32) -> Result<Option<u32>> {
         let connection = self.require_connection()?;
         let owned = super::licence_list::owned_apps(connection).await?;
-        Ok(owned.and_then(|apps| apps.purchased.get(&appid).copied()))
+        Ok(owned.and_then(|apps| apps.purchased(appid)))
     }
 
     /// Toggles a DLC of `base` only.

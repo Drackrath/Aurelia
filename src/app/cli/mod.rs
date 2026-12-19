@@ -228,6 +228,11 @@ pub(crate) enum Command {
     /// List the Steam library folders games can be installed into (one per
     /// drive/location). Use `--json` for tooling.
     Libraries,
+    /// Check what Aurelia needs: Steam servers, login, web endpoints,
+    /// libraries, proxy, language and region, the daemon and the Steam-Wine
+    /// runner. `-v` shows every detail; `--json` prints the checks as an
+    /// array. Exits 1 when a network check fails.
+    Doctor,
     /// List installed games with an update available, or update one by app id.
     Update {
         /// Game to update. Omit to list every installed game that needs an update.
@@ -329,6 +334,10 @@ pub(crate) enum Command {
         /// Replay again even if nothing changed since the last run.
         #[arg(short, long)]
         force: bool,
+        /// Stop the replay running for this game. A `play` waiting for it then
+        /// starts the game, like Steam's "Skip".
+        #[arg(short = 'k', long, conflicts_with = "force")]
+        skip: bool,
     },
     /// List the ways an installed game can be launched: each installed build
     /// (native Linux, native macOS or Windows) in each available Steam mode, with the

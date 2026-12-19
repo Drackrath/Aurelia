@@ -47,6 +47,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "install.languages",
     // Vulkan pipelines replayed before launch.
     "play.shader_precache",
+    // `shaders --skip` ends a running replay.
+    "shaders.skip",
     // `result` lines carry `schema`.
     "result.schema",
     // `config game --platform` is enforced.

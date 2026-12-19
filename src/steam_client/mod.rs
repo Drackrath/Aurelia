@@ -8,7 +8,8 @@ use crate::core::models::{
     ManifestSelection, OwnedGame, QrEvent, SessionState, SteamGuardReq,
 };
 use crate::library::cloud_sync::{
-    CloudClient, CloudPathResolver, UfsConfig, UfsRootOverride, UfsSaveSpec, default_cloud_root,
+    CloudClient, CloudPathResolver, SyncDirection, SyncOutcome, UfsConfig, UfsRootOverride,
+    UfsSaveSpec, default_cloud_root,
 };
 use crate::library::depot_browser::ManifestFileEntry;
 use crate::web::cm_list::get_cm_endpoints;
@@ -161,6 +162,11 @@ mod platform_switch;
 
 mod stage;
 
+mod in_place;
+pub use stage::{
+    FoundStage, drop_stage_if_steam_installed, drop_stage_if_unneeded, find_stages, steam_records,
+};
+
 mod launch;
 
 mod library;
@@ -169,11 +175,15 @@ pub(crate) use library::category_ids_from_pics;
 
 mod manage;
 
+mod steam_required;
+
+pub use steam_required::steam_wanted_reason;
+
 pub use launch::{
-    LaunchFlags, LaunchTargetChoice, PinnedBuild, build_not_installed, check_launch_option_target,
-    find_launch_option, forced_steam_reason, hide_uninstalled_launch_options,
-    launch_executable_installed, launch_targets, pinned_build_state, require_windows_build,
-    select_launch_entry,
+    CloudSyncFn, LaunchFlags, LaunchTargetChoice, PinnedBuild, TargetCallback, build_not_installed,
+    check_launch_option_target, find_launch_option, forced_steam_reason,
+    hide_uninstalled_launch_options, launch_executable_installed, launch_targets,
+    pinned_build_state, require_windows_build, select_launch_entry,
 };
 
 mod cloudconfig;
@@ -214,7 +224,9 @@ pub mod ident;
 
 mod profile;
 
-pub use profile::UserProfile;
+pub use profile::{
+    EquippedItem, ProfileCustomization, ProfileItems, Showcase, ShowcaseSlot, UserProfile,
+};
 
 mod categories;
 

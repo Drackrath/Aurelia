@@ -18,6 +18,7 @@ pub use game_tcp::issue_game_token;
 mod owner;
 mod proto;
 mod server;
+mod stage_sweep;
 mod steamworks;
 pub use steamworks::JoinTarget;
 mod steamworks_apps;

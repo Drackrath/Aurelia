@@ -4,6 +4,7 @@ use crate::app::output::table::Table;
 use aurelia::compat::proc_admin;
 
 use crate::app::commands::common::*;
+use crate::app::commands::replays::ReplayGuard;
 
 use crate::app::cli::{PlatformArg, StandInInstallArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
@@ -85,12 +86,29 @@ fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventF
             }
             *last = Some(now);
         }
+        if let RuntimeEvent::Host { reason } = event {
+            let text = aurelia::launch::linux_runtime::host_reason_text(reason);
+            if json {
+                eprint_json_line(&serde_json::json!({
+                    "event": "linux_runtime",
+                    "state": "host",
+                    "reason": reason,
+                    "message": text,
+                }));
+            } else {
+                cli_eprintln!(
+                    "Running on the host, not in a Steam Linux Runtime container: {text}"
+                );
+            }
+            return;
+        }
         let (state, runtime) = match &event {
             RuntimeEvent::Installing(r) => ("installing", *r),
             RuntimeEvent::Progress { runtime, .. } => ("progress", *runtime),
             RuntimeEvent::Installed(r) => ("installed", *r),
             RuntimeEvent::InstallFailed { runtime, .. } => ("install_failed", *runtime),
             RuntimeEvent::Applied(r) => ("applied", *r),
+            RuntimeEvent::Host { .. } => return,
         };
         if json {
             let mut value = serde_json::json!({
@@ -121,11 +139,16 @@ fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventF
                 cli_eprintln!("Could not install {name}: {error}")
             }
             RuntimeEvent::Applied(_) => cli_eprintln!("Running in {name}"),
+            RuntimeEvent::Host { .. } => {}
         }
     })
 }
 
-fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::ShaderProgressFn {
+fn shader_reporter(
+    json: bool,
+    app_id: u32,
+    in_play: bool,
+) -> aurelia::launch::shaders::ShaderProgressFn {
     use aurelia::launch::shaders::ShaderEvent;
     // Four updates a second at most.
     let last = std::sync::Mutex::new(None::<std::time::Instant>);
@@ -162,9 +185,9 @@ fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::Shade
                 "Processing Vulkan shaders ({databases} pipeline cache{}){}",
                 if databases == 1 { "" } else { "s" },
                 if in_play {
-                    " — use --skip-shaders to skip"
+                    format!(" — skip with `aurelia shaders {app_id} --skip`")
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             ShaderEvent::Progress { done, total } => cli_eprint!(
@@ -202,8 +225,9 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
         .into_iter()
         .map(|(k, v)| (k.to_string(), std::env::var(k).unwrap_or(v)))
         .collect();
-    let reporter = shader_reporter(json, false);
-    let outcome = shaders::precache(&dir, &env, force, Some(&reporter)).await?;
+    let reporter = shader_reporter(json, app_id, false);
+    let (_replay, cancel) = ReplayGuard::register(app_id);
+    let outcome = shaders::precache(&dir, &env, force, Some(&reporter), &cancel).await?;
     let (status, done, total, reason) = match &outcome {
         ShaderEvent::Finished { done, total } => ("processed", *done, *total, None),
         ShaderEvent::Skipped(reason) => ("skipped", 0, 0, Some(reason.as_str())),
@@ -218,6 +242,8 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
             "reason": reason,
             "cache": dir.to_string_lossy(),
         }));
+    } else if cancel.is_cancelled() && reason.is_some() {
+        cli_println!("Stopped processing shaders for {}.", game.name);
     } else if let Some(reason) = reason {
         cli_println!("Nothing to do for {}: {reason}.", game.name);
     }
@@ -264,10 +290,12 @@ pub(crate) fn launch_targets_json(
 
 pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> Result<()> {
     let mut client = authed_client().await?;
-    let game = find_game(&mut client, app_id).await?;
+    let mut game = find_game(&mut client, app_id).await?;
     if !game.is_installed {
         bail!("{} is not installed", game.name);
     }
+    // Same ownership answer as `play`.
+    require_licence(&client, &mut game).await?;
     let (options, installed) = client
         .get_product_info(&game)
         .await
@@ -291,7 +319,9 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     .map(|e| e.target);
 
     let user_configs = load_user_configs().await?;
-    let steam = steam || aurelia::steam_client::forced_steam_reason(&game).is_some();
+    let steam = steam
+        || aurelia::steam_client::forced_steam_reason(&game).is_some()
+        || steam_by_default(&game).await.is_some();
     let (default_mode, _) = aurelia::launch::runners::wine_tkg::steam_mode::resolve_steam_mode_for(
         user_configs.get(&app_id),
         &launcher_config,
@@ -476,6 +506,7 @@ async fn ensure_pinned_build(
         language: None,
         steam_deck: false,
         dlcs: aurelia::steam_client::DlcSelection::All,
+        state: std::sync::Arc::default(),
     };
     let mut installer = client.clone().with_steam_restart(true);
     let installed =
@@ -793,6 +824,39 @@ pub(crate) async fn cmd_play(
         }
     }
 
+    // Steamworks games default to Steam.
+    let wanted = if target.steam_mode.is_none() && !steam {
+        steam_wanted(&game).await
+    } else {
+        None
+    };
+    let host_steam = aurelia::core::steam_host::host_steam_client_path().is_some();
+    let steam = steam || (wanted.is_some() && host_steam);
+    // The stand-in answers Steamworks itself.
+    let wanted = match wanted {
+        Some(_) if stand_in_expected().await? => None,
+        other => other,
+    };
+    if let Some(reason) = wanted {
+        let what = steam_wanted_text(reason);
+        let message = if host_steam {
+            format!(
+                "{} uses {what}; starting Steam for it (`--steam-mode none` launches without)",
+                game.name
+            )
+        } else {
+            format!(
+                "{} uses {what} and may need the Steam client, which is not installed",
+                game.name
+            )
+        };
+        tracing::info!(appid = app_id, reason, "{message}");
+        if !json {
+            let mark = if host_steam { "Steam:" } else { "⚠" };
+            cli_println!("{mark} {message}");
+        }
+    }
+
     // Warn-only headless DRM ownership preflight.
     if !steam && game.is_owned && !game.is_family_shared && !client.is_offline() {
         let probe = tokio::time::timeout(
@@ -894,6 +958,7 @@ pub(crate) async fn cmd_play(
             None if cfg!(target_os = "macos") => cli_println!("Platform: native macOS"),
             None => cli_println!("Platform: native Linux"),
         };
+    let (_replay, shader_cancel) = ReplayGuard::register(app_id);
     client
         .play_game(
             &game,
@@ -912,9 +977,11 @@ pub(crate) async fn cmd_play(
                 prefer_native_target: prefers_linux,
                 shaders: aurelia::launch::shaders::ShaderLaunch {
                     skip: wait.skip_shaders,
-                    on_event: Some(shader_reporter(json, true)),
+                    on_event: Some(shader_reporter(json, app_id, true)),
+                    cancel: shader_cancel,
                 },
                 on_runtime: Some(runtime_reporter(json)),
+                on_cloud: None,
             },
         )
         .await
@@ -1162,4 +1229,15 @@ pub(crate) fn cmd_daemon_list(json: bool) -> Result<()> {
         cli_println!("Daemon log: {}", log.display());
     }
     Ok(())
+}
+
+/// Would this launch use the stand-in?
+async fn stand_in_expected() -> Result<bool> {
+    let mut config = load_launcher_config().await?;
+    aurelia::launch::stand_in_auto::apply(
+        &mut config,
+        aurelia::core::steam_host::is_steam_running,
+        aurelia::launch::stand_in_auto::installed,
+    );
+    Ok(aurelia::launch::stand_in_guard::os_supported() && config.aureliaworks)
 }

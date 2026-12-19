@@ -91,6 +91,7 @@ fn owner_is_lender_or_self() {
         app_id: 480,
         name: "Spacewar".into(),
         owner_steamid: owner,
+        last_played: None,
     };
     let me = 76_561_198_000_000_001;
     let lender = 76_561_198_000_000_002;

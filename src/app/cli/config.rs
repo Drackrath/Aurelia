@@ -96,6 +96,15 @@ pub(crate) enum ConfigCommand {
         /// `play` or `switch`. Omit to print the current setting.
         mode: Option<PlatformSwitchInstallArg>,
     },
+    /// View or set where game updates download. `auto` (default) stages the
+    /// changed files beside the install while Steam runs, and updates in place
+    /// when the drive lacks room for that; `stage` always stages; `in-place`
+    /// overwrites the install directly, which needs no extra space but keeps
+    /// Steam closed for the whole download.
+    UpdateStaging {
+        /// `auto`, `stage` or `in-place`. Omit to print the current setting.
+        mode: Option<UpdateStagingArg>,
+    },
     /// View or set the global download limit.
     ///
     /// Caps all game downloads together, in kbit/s (8000 = 1 MB/s). `0` or `off`
@@ -104,6 +113,19 @@ pub(crate) enum ConfigCommand {
         /// kbit/s, or `off`. Omit to print.
         #[arg(value_parser = parse_download_limit)]
         kbit: Option<u64>,
+    },
+    /// View or set the region games download from.
+    ///
+    /// Same list as Steam's "Download region" setting. `auto` (default) uses the
+    /// region Steam picks for your connection. Applies to the next download.
+    DownloadRegion {
+        /// Key such as `de_hamburg`, a city, a cell id, or `auto`.
+        /// Omit to print the current setting.
+        #[arg(num_args = 0.., conflicts_with = "list")]
+        region: Vec<String>,
+        /// List every region.
+        #[arg(long)]
+        list: bool,
     },
     /// View or set the daemon idle timeout.
     ///

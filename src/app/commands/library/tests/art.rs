@@ -71,6 +71,7 @@ fn installed_at(path: &str) -> aurelia::core::models::LibraryGame {
         install_path: Some(path.to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,

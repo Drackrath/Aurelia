@@ -79,7 +79,7 @@ impl SteamClient {
     /// Windows only. Editing appmanifests is only reliable while Steam is stopped,
     /// because Steam flushes its in-memory app state to disk on exit.
     #[cfg(target_os = "windows")]
-    pub(crate) fn shutdown_steam() -> Result<()> {
+    pub fn shutdown_steam() -> Result<()> {
         if !SteamClient::steam_is_running() {
             return Ok(());
         }
@@ -114,7 +114,7 @@ impl SteamClient {
 
     /// Stop host Steam and wait (Linux, macOS).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn shutdown_steam() -> Result<()> {
+    pub fn shutdown_steam() -> Result<()> {
         // Either request would start a stopped Steam.
         if !SteamClient::steam_is_running() {
             return Ok(());
@@ -689,6 +689,7 @@ NoSavePersonalInfo=1
         ctx.steam_enabled = steam_enabled;
         ctx.skip_shaders = shaders.skip;
         ctx.on_shader_event = shaders.on_event;
+        ctx.shader_cancel = shaders.cancel;
         ctx.on_runtime_event = on_runtime;
 
         if let Ok(config_dir) = crate::core::config::config_dir() {

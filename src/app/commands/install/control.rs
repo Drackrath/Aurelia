@@ -220,17 +220,26 @@ pub(crate) async fn cmd_install_forget(app_id: u32, delete_files: bool, json: bo
         }
         deleted = Some(dir);
     }
+    // Kept files Steam installed meanwhile.
+    let manifest_path = std::path::Path::new(&entry.library)
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"));
+    let stage_dropped = aurelia::steam_client::drop_stage_if_steam_installed(&manifest_path);
     backlog::remove(app_id)?;
     if json {
         print_result_line(serde_json::json!({
             "app_id": app_id,
             "status": "forgotten",
             "deleted": deleted.as_ref().map(|d| d.to_string_lossy().into_owned()),
+            "stage_dropped": stage_dropped,
         }));
     } else {
         cli_println!("Removed app {app_id} from the install backlog.");
         if let Some(dir) = deleted {
             cli_println!("Deleted {}", dir.display());
+        }
+        if stage_dropped {
+            cli_println!("Steam already installed this build; dropped Aurelia's staged copy.");
         }
     }
     Ok(())

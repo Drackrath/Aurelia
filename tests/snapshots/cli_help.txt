@@ -21,6 +21,7 @@ Commands:
   similar         Games similar to a given app
   install         Download and install a game
   libraries       List the Steam library folders games can be installed into (one per drive/location). Use `--json` for tooling
+  doctor          Check what Aurelia needs: Steam servers, login, web endpoints, libraries, proxy, language and region, the daemon and the Steam-Wine runner. `-v` shows every detail; `--json` prints the checks as an array. Exits 1 when a network check fails
   update          List installed games with an update available, or update one by app id
   play            Launch a game and wait for it to exit
   shaders         Pre-compile a game's Vulkan shaders from its Steam pipeline cache (`steamapps/shadercache/<appid>`), as Steam's "Processing Vulkan shaders" does. `play` does this automatically unless `config shader-precache off`
@@ -454,7 +455,9 @@ Commands:
   steam-wine-policy                View or set the global default Steam-integration policy for launches
   install-resume                   View or set whether the daemon resumes interrupted installs when it starts. `manual` (default) waits for `install resume`; `auto` resumes `interrupted` backlog entries, never paused or stopped ones
   platform-switch-install          View or set when a game switched to another platform with `config game --platform` downloads that build (Linux). `play` (default) downloads it on the next `play`; `switch` downloads it as soon as the platform is set
+  update-staging                   View or set where game updates download. `auto` (default) stages the changed files beside the install while Steam runs, and updates in place when the drive lacks room for that; `stage` always stages; `in-place` overwrites the install directly, which needs no extra space but keeps Steam closed for the whole download
   download-limit                   View or set the global download limit
+  download-region                  View or set the region games download from
   daemon-idle-timeout              View or set the daemon idle timeout
   shader-precache                  View or set Vulkan shader pre-caching before `play` (Linux). `auto` (default) replays the game's Steam pipeline cache with `fossilize_replay` and points the driver caches at `steamapps/shadercache/<appid>`, like Steam; `off` leaves shaders to the game
   hide-uninstalled-launch-options  View or set whether `launch-options` hides entries whose executable isn't installed, for installed games. `on` (default) lists only entries `play` can start; `off` lists every entry, with `installed` in `--json`
@@ -662,6 +665,30 @@ Arguments:
           kbit/s, or `off`. Omit to print
 
 Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+===== aurelia config download-region =====
+View or set the region games download from.
+
+Same list as Steam's "Download region" setting. `auto` (default) uses the region Steam picks for your connection. Applies to the next download.
+
+Usage: aurelia config download-region [OPTIONS] [REGION]...
+
+Arguments:
+  [REGION]...
+          Key such as `de_hamburg`, a city, a cell id, or `auto`. Omit to print the current setting
+
+Options:
+      --list
+          List every region
+
   -j, --json
           Emit output (and errors) as JSON. Works with every command
 
@@ -1073,6 +1100,30 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
+===== aurelia config update-staging =====
+View or set where game updates download. `auto` (default) stages the changed files beside the install while Steam runs, and updates in place when the drive lacks room for that; `stage` always stages; `in-place` overwrites the install directly, which needs no extra space but keeps Steam closed for the whole download
+
+Usage: aurelia config update-staging [OPTIONS] [MODE]
+
+Arguments:
+  [MODE]
+          `auto`, `stage` or `in-place`. Omit to print the current setting
+
+          Possible values:
+          - auto:     Stage; in place when out of room
+          - stage:    Always stage beside the install
+          - in-place: Overwrite the install, Steam closed
+
+Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
+
 ===== aurelia daemon =====
 Run the background session daemon serving other commands over a local socket
 
@@ -1269,6 +1320,16 @@ Options:
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
 
+===== aurelia doctor =====
+Check what Aurelia needs: Steam servers, login, web endpoints, libraries, proxy, language and region, the daemon and the Steam-Wine runner. `-v` shows every detail; `--json` prints the checks as an array. Exits 1 when a network check fails
+
+Usage: aurelia doctor [OPTIONS]
+
+Options:
+  -j, --json        Emit output (and errors) as JSON. Works with every command
+  -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+  -h, --help        Print help
+
 ===== aurelia downgrade =====
 Install a specific (usually older) depot manifest and pin it — a downgrade
 
@@ -1278,6 +1339,8 @@ Arguments:
   <APP_ID>  App id to downgrade
 
 Options:
+  -p, --platform <PLATFORM>
+          Depot platform to install. Defaults to the installed build's, unless the chosen depots need another [possible values: windows, linux]
   -d, --depot <DEPOT_ID>
           Target depot id (repeatable). Paired by position with a bare `--manifest`
   -m, --manifest <MANIFEST_ID>
@@ -1287,7 +1350,7 @@ Options:
   -w, --branch-password <BRANCH_PASSWORD>
           Password for a protected branch (recorded only; see the downgrade docs)
   -l, --library <LIBRARY>
-          Steam library folder (drive/location) to install into
+          Steam library folder (drive/location) to install into. Defaults to the library of the existing install, else the configured `steam_library_path`
   -V, --verify
           Verify the install after downloading (integrity pass)
   -N, --no-pin
@@ -2384,6 +2447,7 @@ Arguments:
 
 Options:
   -f, --force       Replay again even if nothing changed since the last run
+  -k, --skip        Stop the replay running for this game. A `play` waiting for it then starts the game, like Steam's "Skip"
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help

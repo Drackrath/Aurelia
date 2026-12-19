@@ -225,6 +225,7 @@ pub(crate) async fn load_licensed_library(
             app_id: a.app_id,
             name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
             playtime_forever_minutes: 0,
+            last_played: None,
             local_manifest_ids: HashMap::new(),
             update_available: false,
         })
@@ -239,6 +240,7 @@ pub(crate) async fn load_licensed_library(
                 app_id: a.app_id,
                 name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
                 owner_steamid: a.lender_steamid,
+                last_played: None,
             })
             .collect(),
     );
@@ -302,6 +304,29 @@ where
     }
 }
 
+/// Why the installed game wants Steam.
+pub(crate) async fn steam_wanted(game: &LibraryGame) -> Option<&'static str> {
+    let dir = std::path::PathBuf::from(game.install_path.clone()?);
+    tokio::task::spawn_blocking(move || aurelia::steam_client::steam_wanted_reason(&dir))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Steam by default: wanted and installed.
+pub(crate) async fn steam_by_default(game: &LibraryGame) -> Option<&'static str> {
+    let reason = steam_wanted(game).await?;
+    aurelia::core::steam_host::host_steam_client_path().map(|_| reason)
+}
+
+/// What a want-Steam reason means.
+pub(crate) fn steam_wanted_text(reason: &str) -> &'static str {
+    match reason {
+        "steamstub" => "SteamStub DRM",
+        _ => "the Steamworks API",
+    }
+}
+
 /// Refuse games this account can't play.
 pub(crate) async fn require_licence(client: &SteamClient, game: &mut LibraryGame) -> Result<()> {
     let app_id = game.app_id;
@@ -358,6 +383,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             if !existing.is_owned {
                 existing.is_family_shared = true;
             }
+            existing.last_played = existing.last_played.or(app.last_played);
             // An installed copy takes its name from the local appmanifest
             if existing.name.starts_with("App ") && !app.name.starts_with("App ") {
                 existing.name = app.name;
@@ -368,6 +394,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             app_id: app.app_id,
             name: app.name,
             playtime_forever_minutes: None,
+            last_played: app.last_played,
             is_installed: false,
             install_path: None,
             local_manifest_ids: Default::default(),

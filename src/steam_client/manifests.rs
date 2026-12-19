@@ -40,8 +40,32 @@ impl SteamClient {
     pub async fn dlc_install_target(&self, parent: u32, dlc: u32) -> Option<(PathBuf, bool)> {
         let manifest = self.appmanifest_path(parent).await.ok()?;
         let raw = tokio::fs::read_to_string(&manifest).await.ok()?;
-        let root = manifest.parent()?.parent()?.to_path_buf();
+        let root = library_root_of(&manifest)?;
         Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
+    }
+
+    /// Library holding the app, else the default one.
+    pub async fn install_library_root(&self, appid: u32) -> Result<PathBuf> {
+        let manifest = self.appmanifest_path(appid).await?;
+        library_root_of(&manifest)
+            .ok_or_else(|| anyhow!("invalid appmanifest path {}", manifest.display()))
+    }
+
+    /// The installed build's platform when its depots name one.
+    pub async fn installed_platform(&self, appid: u32, buffer: &[u8]) -> Option<DepotPlatform> {
+        let (installed, _) = self.local_manifest_info_for_appid(appid).await.ok()?;
+        pics::installed_platform_in(buffer, appid, &installed)
+    }
+
+    /// Platforms fitting all `depots`.
+    pub fn depot_platforms(buffer: &[u8], depots: &[u32]) -> Vec<DepotPlatform> {
+        find_vdf_in_pics(buffer)
+            .ok()
+            .and_then(|vdf| {
+                let rows = pics_depots_value(&vdf)?.as_obj()?;
+                Some(pics::platforms_of_depots(rows, depots))
+            })
+            .unwrap_or_else(|| DepotPlatform::ALL.to_vec())
     }
 
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
@@ -418,6 +442,31 @@ impl SteamClient {
     }
 }
 
+/// Set or clear update-required (2) in `StateFlags`.
+pub(crate) fn with_update_required(raw: &str, required: bool) -> String {
+    let mut out: String = raw
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if !trimmed.starts_with("\"StateFlags\"") {
+                return format!("{line}\n");
+            }
+            let indent = &line[..line.len() - trimmed.len()];
+            let flags: u32 = trimmed
+                .split('"')
+                .nth(3)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4);
+            let flags = if required { flags | 2 } else { flags & !2 };
+            format!("{indent}\"StateFlags\"\t\t\"{flags}\"\n")
+        })
+        .collect();
+    if !raw.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
 /// The text of a Steam `appmanifest_<appid>.acf` that the desktop client recognises
 /// as a complete, up-to-date install — so opening the Steam launcher does **not**
 /// treat the game as out-of-date and re-download over the files we just wrote.
@@ -434,6 +483,11 @@ impl SteamClient {
 ///
 /// `existing` is the manifest's current text: its `UserConfig`/`MountedConfig` are
 /// copied verbatim. `language` fills a missing `UserConfig` language.
+/// `<root>/steamapps/appmanifest_<id>.acf` to `<root>`.
+pub(crate) fn library_root_of(manifest: &Path) -> Option<PathBuf> {
+    manifest.parent()?.parent().map(Path::to_path_buf)
+}
+
 pub(crate) fn render_appmanifest(existing: Option<&str>, spec: AppManifestSpec<'_>) -> String {
     let AppManifestSpec {
         appid,
@@ -835,6 +889,43 @@ pub(crate) fn switch_language_in_manifest(
 ) -> String {
     let out = replace_depots_in_manifest(raw, remove, add, dlc);
     switch_language_tail(out, language)
+}
+
+/// Whether both record the same choices.
+pub(crate) fn same_choices(old: &str, new: &str) -> bool {
+    choices(old) == choices(new)
+}
+
+/// State, config and DLC tags, unordered.
+fn choices(raw: &str) -> std::collections::BTreeSet<(String, String)> {
+    let mut found = std::collections::BTreeSet::new();
+    for (key, value) in block_pairs(raw) {
+        let key = key.to_ascii_lowercase();
+        if ["stateflags", "autoupdatebehavior", "installdir"].contains(&key.as_str()) {
+            found.insert((key, value.to_string()));
+        }
+    }
+    for name in ["UserConfig", "MountedConfig"] {
+        let Some(block) = top_level_block(raw, name) else {
+            continue;
+        };
+        for (key, value) in block_pairs(block) {
+            found.insert((
+                format!("{name}/{}", key.to_ascii_lowercase()),
+                value.to_string(),
+            ));
+        }
+        for (key, start, end) in child_blocks(block) {
+            found.insert((format!("{name}/{key}"), block[start..=end].to_string()));
+        }
+    }
+    let depots = top_level_block(raw, "InstalledDepots").map(depot_entries);
+    for depot in depots.unwrap_or_default() {
+        if let Some(dlc) = depot.dlc {
+            found.insert((format!("depot/{}", depot.id), dlc.to_string()));
+        }
+    }
+    found
 }
 
 /// Tag installed `depots` that `dlc` maps to a DLC with its `dlcappid`.

@@ -134,6 +134,19 @@ pub enum PlatformSwitchInstall {
     Switch,
 }
 
+/// `config update-staging` modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStaging {
+    /// Stage; in place when out of room.
+    #[default]
+    Auto,
+    /// Always stage beside the install.
+    Stage,
+    /// Overwrite the install, Steam closed.
+    InPlace,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherConfig {
     pub steam_library_path: String,
@@ -196,6 +209,9 @@ pub struct LauncherConfig {
     /// When a newly pinned platform downloads.
     #[serde(default)]
     pub platform_switch_install: PlatformSwitchInstall,
+    /// Where updates download.
+    #[serde(default)]
+    pub update_staging: UpdateStaging,
     /// Vulkan shader pre-caching before launch.
     #[serde(default)]
     pub shader_precache: crate::launch::shaders::ShaderPrecache,
@@ -261,6 +277,9 @@ pub struct LauncherConfig {
     /// Games may create, edit Workshop items.
     #[serde(default, alias = "steamworks_workshop_publish")]
     pub aureliaworks_workshop_publish: bool,
+    /// Steam cell id to download from; 0 automatic.
+    #[serde(default)]
+    pub download_region: u32,
     /// Seconds a DLC list stays cached.
     #[serde(default = "default_dlc_list_cache_secs")]
     pub dlc_list_cache_secs: u64,
@@ -311,6 +330,14 @@ impl LauncherConfig {
             .and_then(|g| g.prefix_dir.as_deref())
     }
 
+    /// Cell to download from, given Steam's pick.
+    pub fn download_cell(&self, automatic: u32) -> u32 {
+        match self.download_region {
+            0 => automatic,
+            cell => cell,
+        }
+    }
+
     /// Download limit in bytes/s; 0 is unlimited.
     pub fn download_limit_bytes(&self) -> u64 {
         kbit_to_bytes(self.download_limit_kbit)
@@ -358,6 +385,7 @@ impl Default for LauncherConfig {
             steam_wine_policy: crate::core::models::SteamWinePolicy::default(),
             install_resume: crate::library::backlog::InstallResume::default(),
             platform_switch_install: PlatformSwitchInstall::default(),
+            update_staging: UpdateStaging::default(),
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
             hide_uninstalled_launch_options: true,
             anticheat_auto_install: true,
@@ -376,6 +404,7 @@ impl Default for LauncherConfig {
             aureliaworks_cloud_write: true,
             aureliaworks_stats_writes: false,
             aureliaworks_workshop_publish: false,
+            download_region: 0,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,
             dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,
             daemon_idle_timeout_mins: 0,

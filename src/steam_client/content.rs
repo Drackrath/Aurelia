@@ -134,8 +134,14 @@ impl SteamClient {
         }
     }
 
-    pub(crate) async fn get_content_servers(&self, cell_id: u32) -> Result<Vec<ContentHost>> {
+    /// Content servers for the configured region.
+    pub(crate) async fn get_content_servers(&self) -> Result<Vec<ContentHost>> {
         let connection = self.require_connection()?;
+        let automatic = connection.cell_id();
+        let cell_id = crate::core::config::load_launcher_config()
+            .await
+            .map_or(automatic, |c| c.download_cell(automatic));
+        tracing::debug!("Asking for content servers of cell {cell_id}");
         let mut request = CContentServerDirectory_GetServersForSteamPipe_Request::new();
         request.set_cell_id(cell_id);
         request.set_max_servers(20);

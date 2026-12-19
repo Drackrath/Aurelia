@@ -5,12 +5,13 @@ use crate::steam_client::{LaunchInfo, LaunchTarget};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-fn mock_context() -> LaunchContext {
+pub(super) fn mock_context() -> LaunchContext {
     LaunchContext {
         app: LibraryGame {
             app_id: 123,
             name: "Test Game".to_string(),
             playtime_forever_minutes: None,
+            last_played: None,
             is_installed: true,
             install_path: Some("/tmp/game".to_string()),
             local_manifest_ids: Default::default(),
@@ -93,6 +94,7 @@ async fn test_wine_tkg_runner_graphics_policy_autodetect() {
         install_path: Some(tmp.path().to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,

@@ -141,7 +141,7 @@ fn owned(own: &[u32], borrowed: &[(u32, &[u32])]) -> OwnedApps {
             .iter()
             .map(|(lender, apps)| (*lender, apps.iter().copied().collect()))
             .collect(),
-        purchased: Default::default(),
+        time_created: Default::default(),
     }
 }
 
@@ -203,10 +203,10 @@ fn earliest_own_purchase_per_app() {
         (4, vec![13]),
     ]);
     let apps = OwnedApps::from_packages(&licences, &packages);
-    assert_eq!(apps.purchased.get(&10), Some(&1_600_000_000));
-    assert_eq!(apps.purchased.get(&11), Some(&1_700_000_000));
-    assert_eq!(apps.purchased.get(&12), None, "borrowed is not bought");
-    assert_eq!(apps.purchased.get(&13), None, "time unknown");
+    assert_eq!(apps.purchased(10), Some(1_600_000_000));
+    assert_eq!(apps.purchased(11), Some(1_700_000_000));
+    assert_eq!(apps.purchased(12), None, "borrowed is not bought");
+    assert_eq!(apps.purchased(13), None, "time unknown");
 }
 
 #[test]
@@ -245,8 +245,43 @@ fn licensed_ids_prefer_own_over_borrowed() {
     let mut apps = OwnedApps::default();
     apps.own.extend([10, 30]);
     apps.borrowed.insert(5, [10, 20].into_iter().collect());
+    let ids: Vec<(u32, Option<u64>)> = licensed_app_ids(&apps)
+        .iter()
+        .map(|a| (a.app_id, a.lender_steamid))
+        .collect();
     assert_eq!(
-        licensed_app_ids(&apps),
+        ids,
         vec![(10, None), (20, Some(76_561_197_960_265_733)), (30, None)]
+    );
+}
+
+#[test]
+fn licensed_apps_take_the_earliest_licence_of_their_source() {
+    let timed = |package_id, flags, owner, time| {
+        let mut l = licence(package_id, flags, 1);
+        l.set_owner_id(owner);
+        l.set_time_created(time);
+        l
+    };
+    let licences = active_licences(&list(vec![
+        timed(1, 0, 7, 300),
+        timed(2, 0, 7, 100),
+        timed(3, 0x4000, 5, 50), // lent, older
+        timed(4, 0, 7, 0),       // unknown
+    ]));
+    let packages = std::collections::HashMap::from([
+        (1, vec![10, 20]),
+        (2, vec![10]),
+        (3, vec![10, 30]),
+        (4, vec![40]),
+    ]);
+    let times: Vec<(u32, Option<u32>)> =
+        licensed_app_ids(&OwnedApps::from_packages(&licences, &packages))
+            .iter()
+            .map(|a| (a.app_id, a.time_created))
+            .collect();
+    assert_eq!(
+        times,
+        vec![(10, Some(100)), (20, Some(300)), (30, Some(50)), (40, None)]
     );
 }

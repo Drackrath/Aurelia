@@ -33,9 +33,7 @@ impl WebSession {
         let http = reqwest::Client::builder()
             .user_agent("aurelia")
             .timeout(std::time::Duration::from_secs(20))
-            // Don't follow redirects: an unauthenticated request bounces to the login
-            // page, so a 30x is a definitive "session rejected" signal rather than a
-            // confusing redirect loop or a login-page body parsed as data.
+            // `get_text` follows safe redirects itself.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("failed to build HTTP client")?;
@@ -72,6 +70,14 @@ impl WebSession {
             self.pass_eligibility_check(&check?).await?;
             // Retry once with new cookies.
             resp = self.send_get(url).await?;
+        }
+        for _ in 0..MAX_REDIRECTS {
+            let Some(next) =
+                redirect_location(&resp).and_then(|l| same_host_target(resp.url(), &l))
+            else {
+                break;
+            };
+            resp = self.send_get(&next).await?;
         }
         read_checked(resp).await
     }
@@ -152,6 +158,20 @@ fn eligibility_target(base: &reqwest::Url, location: &str) -> Option<Result<Stri
         return Some(Err(ineligible_error()));
     }
     Some(Ok(url.to_string()))
+}
+
+/// Redirect hops `get_text` follows.
+const MAX_REDIRECTS: usize = 5;
+
+/// Same-host https target, not login.
+fn same_host_target(base: &reqwest::Url, location: &str) -> Option<String> {
+    if location.contains("eligibilitycheck") {
+        return None;
+    }
+    let url = base.join(location).ok()?;
+    let login = url.path().split('/').nth(1) == Some("login");
+    (url.scheme() == "https" && url.host_str() == base.host_str() && !login)
+        .then(|| url.to_string())
 }
 
 /// Typed "market not available" error.

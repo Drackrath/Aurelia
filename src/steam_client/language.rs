@@ -362,8 +362,7 @@ impl SteamClient {
 
             let mut added = Vec::new();
             if !selections.is_empty() {
-                let Some(hosts) = fetch_content_hosts(&client, &connection, &tx, appid).await
-                else {
+                let Some(hosts) = fetch_content_hosts(&client, &tx, appid).await else {
                     return;
                 };
                 spawn_progress_reporter(
@@ -388,6 +387,8 @@ impl SteamClient {
                         depot_sizes: HashMap::new(),
                         trusted_files: Arc::default(),
                         only_files: Some(Arc::clone(&stage.changed)),
+                        quiet_abort: Arc::default(),
+                        manifests: Some(&stage.manifests),
                     },
                 )
                 .await

@@ -113,6 +113,22 @@ pub enum RuntimeEvent {
     },
     /// The game runs in it.
     Applied(Runtime),
+    /// Runs on the host instead.
+    Host {
+        /// See [`host_reason_text`].
+        reason: &'static str,
+    },
+}
+
+/// Why a launch skips the container.
+pub fn host_reason_text(reason: &str) -> &'static str {
+    match reason {
+        "disabled" => "the container is turned off in config",
+        "runner-not-proton" => "the runner is not a Proton build",
+        "no-toolmanifest" => "the runner names no Steam runtime",
+        "not-installed" => "the runtime is not installed",
+        _ => "no container applies",
+    }
 }
 
 /// Receives [`RuntimeEvent`]s.

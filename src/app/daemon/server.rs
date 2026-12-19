@@ -282,6 +282,7 @@ pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
     tokio::spawn(async move {
         state.ensure_session().await;
         auto_resume_installs().await;
+        super::stage_sweep::sweep_loop().await;
     });
     tokio::spawn(async move { state.liveness_loop().await });
 
@@ -318,6 +319,7 @@ async fn auto_resume_installs() {
     if !auto {
         return;
     }
+    super::stage_sweep::forget_steam_finished().await;
     let ids = match backlog::load() {
         Ok(entries) => backlog::auto_resumable(&entries),
         Err(e) => {
