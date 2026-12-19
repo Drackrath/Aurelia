@@ -54,6 +54,7 @@ struct Fake {
     branch_sets: Mutex<Vec<(u32, String)>>,
     dlc_sets: Mutex<Vec<(u32, u32, bool)>>,
     game_calls: Mutex<Vec<(u32, GameCall)>>,
+    stats_dir: Option<tempfile::TempDir>,
 }
 
 const SID: u64 = 76_561_197_960_287_930;
@@ -82,6 +83,17 @@ impl Backend for Fake {
         }
         // Default: launched as asked.
         peer_check(Some(self.launched_app.unwrap_or(app_id)), app_id)
+    }
+
+    async fn online(&self) -> Option<(u64, i32)> {
+        self.steam_id.lock().unwrap().map(|id| (id, 1))
+    }
+
+    async fn reconnect(&self) {}
+
+    fn stats_store(&self, account: u64) -> Option<StatsStore> {
+        let dir = self.stats_dir.as_ref()?;
+        Some(StatsStore::new(dir.path(), account))
     }
 
     async fn steam_id(&self) -> Option<u64> {
@@ -2869,7 +2881,8 @@ fn bare_conn(backend: Arc<Fake>) -> Conn<Fake> {
         backend,
         router: Arc::default(),
         app_id: 480,
-        offline: None,
+        account: SID,
+        online: true.into(),
         owned: Mutex::default(),
         lobbies: Mutex::default(),
         peers: Mutex::default(),
@@ -2936,3 +2949,4 @@ async fn cloud_quota_from_pics() {
 }
 
 mod isteamapps;
+mod offline_return;

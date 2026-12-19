@@ -18,7 +18,7 @@ pub mod stat_kind {
 }
 
 /// One stat with its value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stat {
     pub id: u32,
     pub name: String,
@@ -28,7 +28,7 @@ pub struct Stat {
 }
 
 /// One achievement with its state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Achievement {
     /// Bitfield stat holding it.
     pub block: u32,
@@ -42,7 +42,7 @@ pub struct Achievement {
 }
 
 /// A user's stats for one game.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserStats {
     pub eresult: i32,
     pub crc: u32,

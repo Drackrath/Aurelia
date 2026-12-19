@@ -24,6 +24,7 @@ pub use steamworks::JoinTarget;
 mod steamworks_apps;
 mod steamworks_calls;
 mod steamworks_http;
+mod steamworks_link;
 mod steamworks_lobbies;
 mod steamworks_sessions;
 mod steamworks_stats;

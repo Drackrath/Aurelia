@@ -24,6 +24,7 @@ use aurelia::steam_client::peer_ticket::{self, begin_result};
 use aurelia::steam_client::persona_events::{PersonaEvent, change};
 use aurelia::steam_client::playing::{self, GAMES, Launch};
 use aurelia::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
+use aurelia::steam_client::stats_store::StatsStore;
 use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
 use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
 use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
@@ -34,6 +35,7 @@ use super::proto::{self, SharedWriter};
 use super::steamworks_apps as apps;
 use super::steamworks_calls as calls;
 use super::steamworks_http as http;
+use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
@@ -875,6 +877,12 @@ const AVATAR_WAIT: Duration = Duration::from_secs(3);
 pub trait Backend: Send + Sync + 'static {
     /// Peer is part of an `app_id` launch.
     fn check_peer(&self, pid: Option<u32>, app_id: u32) -> impl Future<Output = PeerCheck> + Send;
+    /// Account and session; never logs on.
+    fn online(&self) -> impl Future<Output = Option<(u64, i32)>> + Send;
+    /// Tries one logon if sensible.
+    fn reconnect(&self) -> impl Future<Output = ()> + Send;
+    /// Where offline stats live.
+    fn stats_store(&self, account: u64) -> Option<StatsStore>;
     /// SteamID when logged on.
     fn steam_id(&self) -> impl Future<Output = Option<u64>> + Send;
     /// Report playing; returns launch id.
@@ -1312,12 +1320,13 @@ pub async fn pump_events<B: Backend>(backend: Arc<B>, router: Arc<Router>) {
 }
 
 /// Per-connection shared context.
-struct Conn<B> {
-    backend: Arc<B>,
+pub struct Conn<B> {
+    pub backend: Arc<B>,
     router: Arc<Router>,
-    app_id: u32,
-    /// Offline account; cache-only answers.
-    offline: Option<u64>,
+    pub app_id: u32,
+    pub account: u64,
+    /// False: cache-only answers.
+    pub online: std::sync::atomic::AtomicBool,
     owned: Mutex<HashSet<u32>>,
     /// Lobbies to leave on disconnect.
     lobbies: Mutex<HashSet<u64>>,
@@ -1325,7 +1334,74 @@ struct Conn<B> {
     peers: Mutex<HashMap<u64, u32>>,
     /// Game HTTP transfers in flight.
     http: http::Transfers,
-    push_tx: mpsc::UnboundedSender<Vec<u8>>,
+    pub push_tx: mpsc::UnboundedSender<Vec<u8>>,
+}
+
+impl<B> Conn<B> {
+    /// Account while offline.
+    fn offline(&self) -> Option<u64> {
+        let online = self.online.load(std::sync::atomic::Ordering::SeqCst);
+        (!online).then_some(self.account)
+    }
+}
+
+/// What only online games have.
+pub struct OnlineParts {
+    conn_id: u64,
+    launch: Option<u64>,
+    /// Session the pumps belong to.
+    pub session: Option<(u64, i32)>,
+    pumps: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Forwards events until either side ends.
+fn forward<T: Send + 'static>(
+    rx: Option<mpsc::UnboundedReceiver<T>>,
+    tx: &mpsc::UnboundedSender<Vec<u8>>,
+    encode: impl Fn(&T) -> Vec<Vec<u8>> + Send + 'static,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let mut rx = rx?;
+    let tx = tx.clone();
+    Some(tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            for payload in encode(&event) {
+                if tx.send(payload).is_err() {
+                    return;
+                }
+            }
+        }
+    }))
+}
+
+impl OnlineParts {
+    /// Reports the launch; starts the pumps.
+    pub async fn start<B: Backend>(&mut self, conn: &Conn<B>, pid: Option<u32>) -> Result<()> {
+        let backend = &conn.backend;
+        if self.launch.is_none() {
+            self.launch = Some(backend.start(conn.app_id, pid).await?);
+        }
+        let tx = &conn.push_tx;
+        conn.router
+            .register_game(self.conn_id, conn.app_id, tx.clone());
+        self.stop_pumps();
+        self.session = backend.online().await;
+        let lobbies = backend.lobby_events(conn.app_id).await;
+        let signals = backend.p2p_signal_events(conn.app_id).await;
+        let personas = backend.persona_events().await;
+        let pumps = [
+            forward(lobbies, tx, |e| vec![lobby::event_payload(e)]),
+            forward(signals, tx, |e| vec![signal_payload(e)]),
+            forward(personas, tx, persona_payloads),
+        ];
+        self.pumps.extend(pumps.into_iter().flatten());
+        Ok(())
+    }
+
+    pub fn stop_pumps(&mut self) {
+        for pump in self.pumps.drain(..) {
+            pump.abort();
+        }
+    }
 }
 
 async fn send<W: AsyncWrite + Unpin>(writer: &SharedWriter<W>, kind: u8, payload: &[u8]) {
@@ -1453,66 +1529,30 @@ where
     let (push_tx, mut push_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     static NEXT_CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let conn_id = NEXT_CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Offline games never get purchases.
-    if offline.is_none() {
-        router.register_game(conn_id, hello.app_id, push_tx.clone());
-    }
     let conn = Arc::new(Conn {
         backend,
         router,
         app_id: hello.app_id,
-        offline,
+        account: steam_id,
+        online: std::sync::atomic::AtomicBool::new(offline.is_none()),
         owned: Mutex::new(HashSet::new()),
         lobbies: Mutex::new(HashSet::new()),
         peers: Mutex::new(HashMap::new()),
         http: http::Transfers::default(),
         push_tx,
     });
-    let lobby_pump = match offline {
-        Some(_) => None,
-        None => conn.backend.lobby_events(hello.app_id).await.map(|mut rx| {
-            let tx = conn.push_tx.clone();
-            tokio::spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    if tx.send(lobby::event_payload(&event)).is_err() {
-                        break;
-                    }
-                }
-            })
-        }),
-    };
-    let signal_pump = match offline {
-        Some(_) => None,
-        None => conn
-            .backend
-            .p2p_signal_events(hello.app_id)
-            .await
-            .map(|mut rx| {
-                let tx = conn.push_tx.clone();
-                tokio::spawn(async move {
-                    while let Some(event) = rx.recv().await {
-                        if tx.send(signal_payload(&event)).is_err() {
-                            break;
-                        }
-                    }
-                })
-            }),
-    };
-    let persona_pump = match offline {
-        Some(_) => None,
-        None => conn.backend.persona_events().await.map(|mut rx| {
-            let tx = conn.push_tx.clone();
-            tokio::spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    for payload in persona_payloads(&event) {
-                        if tx.send(payload).is_err() {
-                            return;
-                        }
-                    }
-                }
-            })
-        }),
-    };
+    let parts = Arc::new(tokio::sync::Mutex::new(OnlineParts {
+        conn_id,
+        launch,
+        session: None,
+        pumps: Vec::new(),
+    }));
+    if offline.is_none()
+        && let Err(e) = parts.lock().await.start(&conn, pid).await
+    {
+        tracing::warn!(app_id = hello.app_id, "steamworks: no Steam pushes: {e:#}");
+    }
+    let watcher = tokio::spawn(link::watch(Arc::clone(&conn), Arc::clone(&parts), pid));
     let push_writer = writer.clone();
     let pusher = tokio::spawn(async move {
         while let Some(payload) = push_rx.recv().await {
@@ -1549,15 +1589,13 @@ where
     tasks.shutdown().await;
     frames.abort();
     pusher.abort();
-    if let Some(pump) = lobby_pump {
-        pump.abort();
-    }
-    if let Some(pump) = persona_pump {
-        pump.abort();
-    }
-    if let Some(pump) = signal_pump {
-        pump.abort();
-    }
+    let launch = {
+        // Never cut off a starting launch.
+        let mut parts = parts.lock().await;
+        watcher.abort();
+        parts.stop_pumps();
+        parts.launch.take()
+    };
     let joined: Vec<u64> = conn.lobbies.lock().unwrap().drain().collect();
     for lobby in joined {
         if let Err(e) = conn.backend.leave_lobby(hello.app_id, lobby).await {
@@ -1644,31 +1682,31 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         return conn.http.answer(req.command, &req.body).await;
     }
     if lobby::cmd::is_lobby(req.command) {
-        if conn.offline.is_some() || steam_id.is_none() {
+        if conn.offline().is_some() || steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
         }
         return answer_lobby(conn, app_id, req.command, &req.body).await;
     }
     if sessions::cmd::is_session(req.command) {
-        if conn.offline.is_none() && steam_id.is_none() {
+        if conn.offline().is_none() && steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
         }
         return answer_session(conn, app_id, req).await;
     }
     if global::cmd::is_global(req.command) {
-        if conn.offline.is_some() || steam_id.is_none() {
+        if conn.offline().is_some() || steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
         }
         return answer_global(conn, app_id, req.command, &req.body).await;
     }
     if calls::cmd::is_call(req.command) {
-        let (None, Some(steam_id)) = (conn.offline, steam_id) else {
+        let (None, Some(steam_id)) = (conn.offline(), steam_id) else {
             return (status::NO_SESSION, b"not logged in".to_vec());
         };
         return answer_call(conn, steam_id, req).await;
     }
     if apps::cmd::is_apps(req.command) {
-        if conn.offline.is_some() || steam_id.is_none() {
+        if conn.offline().is_some() || steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
         }
         return answer_apps(conn, app_id, req.command, &req.body).await;
@@ -1708,7 +1746,11 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
     ) {
         return (status::UNSUPPORTED, b"unknown command".to_vec());
     }
-    if let Some(offline_id) = conn.offline {
+    if let cmd::USER_STATS | cmd::STORE_STATS = req.command {
+        let online = conn.offline().is_none() && steam_id.is_some();
+        return answer_stats(conn, app_id, online, req).await;
+    }
+    if let Some(offline_id) = conn.offline() {
         return match req.command {
             cmd::OWNERSHIP_TICKET => {
                 match conn
@@ -1852,31 +1894,6 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             };
             match conn.backend.ugc_update(conn.app_id, update).await {
                 Ok(()) => (status::OK, Vec::new()),
-                Err(e) => failed(&e),
-            }
-        }
-        cmd::USER_STATS => {
-            let Some(target) = f.u64() else {
-                return (status::MALFORMED, b"no steam id".to_vec());
-            };
-            let target = (target != 0).then_some(target);
-            match conn.backend.user_stats(app_id, target).await {
-                Ok(stats) => {
-                    let writes = target.is_none() && conn.backend.stats_writes().await;
-                    (status::OK, user_stats_body(&stats, writes))
-                }
-                Err(e) => failed(&e),
-            }
-        }
-        cmd::STORE_STATS => {
-            if !conn.backend.stats_writes().await {
-                return (status::FAILED, b"stats writes are off".to_vec());
-            }
-            let Some((crc, reset, changes)) = parse_store_request(&req.body) else {
-                return (status::MALFORMED, b"bad store request".to_vec());
-            };
-            match conn.backend.store_stats(app_id, crc, reset, changes).await {
-                Ok(outcome) => (status::OK, store_outcome_body(&outcome)),
                 Err(e) => failed(&e),
             }
         }
@@ -2039,7 +2056,7 @@ async fn answer_session<B: Backend>(conn: &Conn<B>, app_id: u32, req: &Request) 
         peers.insert(peer, 0);
     }
     // Offline: local check only.
-    if conn.offline.is_some() {
+    if conn.offline().is_some() {
         return (
             status::OK,
             sessions::begin_body(begin_result::OK, 0, false, &dlcs),
@@ -2081,6 +2098,49 @@ async fn end_peer<B: Backend>(conn: &Conn<B>, peer: u64) -> bool {
         }
     }
     true
+}
+
+/// Own stats work offline too.
+async fn answer_stats<B: Backend>(
+    conn: &Conn<B>,
+    app_id: u32,
+    online: bool,
+    req: &Request,
+) -> (u8, Vec<u8>) {
+    let b = &*conn.backend;
+    if req.command == cmd::USER_STATS {
+        let Some(target) = Fields::new(&req.body).u64() else {
+            return (status::MALFORMED, b"no steam id".to_vec());
+        };
+        let own = target == 0;
+        if !own && !online {
+            return (status::NO_SESSION, b"offline".to_vec());
+        }
+        let stats = if own {
+            link::own_stats(b, conn.account, app_id, online).await
+        } else {
+            b.user_stats(app_id, Some(target)).await
+        };
+        return match stats {
+            Ok(stats) => {
+                let writes = own && b.stats_writes().await;
+                (status::OK, user_stats_body(&stats, writes))
+            }
+            Err(_) if !online => (status::NO_SESSION, b"offline, no saved stats".to_vec()),
+            Err(e) => failed(&e),
+        };
+    }
+    if !b.stats_writes().await {
+        return (status::FAILED, b"stats writes are off".to_vec());
+    }
+    let Some(request) = parse_store_request(&req.body) else {
+        return (status::MALFORMED, b"bad store request".to_vec());
+    };
+    match link::store_own(b, conn.account, app_id, online, request).await {
+        Ok(outcome) => (status::OK, store_outcome_body(&outcome)),
+        Err(_) if !online => (status::NO_SESSION, b"offline, no saved stats".to_vec()),
+        Err(e) => failed(&e),
+    }
 }
 
 /// Global stats and leaderboard answers.
@@ -2371,6 +2431,23 @@ impl Backend for DaemonBackend {
             pid.and_then(aurelia::compat::running::stand_in_launch_of),
             app_id,
         )
+    }
+
+    async fn online(&self) -> Option<(u64, i32)> {
+        let client = super::current_client().await?;
+        Some((client.steam_id()?, client.connection()?.session_id()))
+    }
+
+    async fn reconnect(&self) {
+        // A refused login stays refused.
+        let last = super::last_restore_error().await;
+        if !last.is_some_and(|(kind, ..)| kind == aurelia::core::error::ErrorKind::AuthRequired) {
+            let _ = authed_client().await;
+        }
+    }
+
+    fn stats_store(&self, account: u64) -> Option<StatsStore> {
+        StatsStore::open(account).ok()
     }
 
     async fn steam_id(&self) -> Option<u64> {

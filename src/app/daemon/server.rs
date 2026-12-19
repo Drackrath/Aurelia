@@ -369,6 +369,7 @@ fn steamworks_backend() -> &'static Steamworks {
         let backend = std::sync::Arc::new(steamworks::DaemonBackend);
         let router = std::sync::Arc::new(steamworks::Router::default());
         tokio::spawn(steamworks::pump_events(backend.clone(), router.clone()));
+        tokio::spawn(super::steamworks_link::pump_queues(backend.clone()));
         (backend, router)
     })
 }

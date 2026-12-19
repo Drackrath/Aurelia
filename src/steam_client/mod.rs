@@ -132,6 +132,7 @@ pub mod rich_presence;
 pub mod sdr_config;
 pub mod server_favorites;
 pub mod server_time;
+pub mod stats_store;
 pub mod steamworks_info;
 pub mod ticket_cache;
 pub mod ticket_check;
