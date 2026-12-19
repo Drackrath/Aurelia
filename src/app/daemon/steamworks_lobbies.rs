@@ -27,6 +27,7 @@ pub mod push {
     pub const JOINED: u8 = 61;
     pub const LEFT: u8 = 62;
     pub const CHAT: u8 = 63;
+    pub const GAME_SERVER: u8 = 64;
 }
 
 fn put_i32(out: &mut Vec<u8>, v: i32) {
@@ -173,6 +174,18 @@ pub fn event_payload(event: &LobbyEvent) -> Vec<u8> {
             put_u64(&mut out, *lobby);
             put_u64(&mut out, *sender);
             out.extend_from_slice(message);
+        }
+        LobbyEvent::GameServer {
+            lobby,
+            ip,
+            port,
+            server,
+        } => {
+            out.push(push::GAME_SERVER);
+            put_u64(&mut out, *lobby);
+            put_u64(&mut out, *server);
+            out.extend_from_slice(&ip.to_le_bytes());
+            out.extend_from_slice(&u32::from(*port).to_le_bytes());
         }
     }
     out

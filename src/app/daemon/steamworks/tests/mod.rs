@@ -4,6 +4,7 @@ use aurelia::steam_client::workshop_ugc::UgcPreview;
 use tokio::io::DuplexStream;
 
 mod auth_sessions;
+mod game_calls;
 mod http;
 
 /// Rich presence pairs.
@@ -52,6 +53,7 @@ struct Fake {
     launched_app: Option<u32>,
     branch_sets: Mutex<Vec<(u32, String)>>,
     dlc_sets: Mutex<Vec<(u32, u32, bool)>>,
+    game_calls: Mutex<Vec<(u32, GameCall)>>,
 }
 
 const SID: u64 = 76_561_197_960_287_930;
@@ -68,6 +70,12 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    async fn game_call(&self, app_id: u32, call: GameCall) -> Result<Outcome> {
+        let reply = game_calls::scripted(&call)?;
+        self.game_calls.lock().unwrap().push((app_id, call));
+        Ok(reply)
+    }
+
     async fn check_peer(&self, _pid: Option<u32>, app_id: u32) -> PeerCheck {
         if self.foreign_peer {
             return PeerCheck::NotStandIn;

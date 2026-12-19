@@ -67,6 +67,7 @@ use steam_vent_proto::steammessages_storebrowse_steamclient::{
 use tokio::io::{AsyncWriteExt, duplex, sink};
 use tokio::sync::mpsc::Receiver;
 
+pub mod account_info;
 mod achievements;
 pub mod connection;
 mod dlc;
@@ -114,6 +115,7 @@ pub mod avatars;
 pub use auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
 pub mod binary_kv;
 pub mod family_lock;
+pub mod game_calls;
 pub mod global_stats;
 mod linux_runtime;
 pub mod lobbies;
@@ -126,6 +128,7 @@ pub mod playing;
 pub mod remote_storage;
 pub mod rich_presence;
 pub mod sdr_config;
+pub mod server_favorites;
 pub mod server_time;
 pub mod steamworks_info;
 pub mod ticket_cache;

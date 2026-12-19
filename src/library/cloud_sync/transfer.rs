@@ -337,6 +337,25 @@ impl CloudClient {
             .with_context(|| format!("failed uploading cloud file '{filename}' for app {appid}"))
     }
 
+    /// One Cloud file; None when absent.
+    pub async fn get_file(&self, appid: u32, filename: &str) -> Result<Option<Vec<u8>>> {
+        let files = self.get_file_list(appid).await?;
+        let Some(entry) = files.iter().find(|f| f.filename == filename) else {
+            return Ok(None);
+        };
+        self.download_file(appid, filename, entry.sha_hash.as_deref())
+            .await
+            .map(Some)
+    }
+
+    /// Replaces one Cloud file.
+    pub async fn put_file(&self, appid: u32, filename: &str, data: Vec<u8>) -> Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.upload_file(appid, filename, now, data).await
+    }
+
     pub(super) async fn download_file(
         &self,
         appid: u32,

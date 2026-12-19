@@ -32,10 +32,12 @@ use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamCli
 
 use super::proto::{self, SharedWriter};
 use super::steamworks_apps as apps;
+use super::steamworks_calls as calls;
 use super::steamworks_http as http;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
+use aurelia::steam_client::game_calls::{GameCall, Gate, Outcome};
 use aurelia::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
 };
@@ -1135,6 +1137,12 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ScoreUpload>> + Send;
     /// Steam-signed SDR certificate.
     fn networking_cert(&self, app_id: u32) -> impl Future<Output = Result<CertGrant>> + Send;
+    /// One typed Steam request.
+    fn game_call(
+        &self,
+        app_id: u32,
+        call: GameCall,
+    ) -> impl Future<Output = Result<Outcome>> + Send;
 }
 
 /// Peer check outcome.
@@ -1656,6 +1664,12 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         }
         return answer_global(conn, app_id, req.command, &req.body).await;
     }
+    if calls::cmd::is_call(req.command) {
+        let (None, Some(steam_id)) = (conn.offline, steam_id) else {
+            return (status::NO_SESSION, b"not logged in".to_vec());
+        };
+        return answer_call(conn, steam_id, req).await;
+    }
     if apps::cmd::is_apps(req.command) {
         if conn.offline.is_some() || steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
@@ -2141,6 +2155,42 @@ async fn answer_global<B: Backend>(
     };
     match result {
         Ok(body) => (status::OK, body),
+        Err(e) => failed(&e),
+    }
+}
+
+/// Why a gated call is refused.
+async fn gate_closed<B: Backend>(
+    conn: &Conn<B>,
+    steam_id: u64,
+    gate: Gate,
+) -> Option<&'static str> {
+    let b = &conn.backend;
+    match gate {
+        Gate::Open => None,
+        Gate::Stats => (!b.stats_writes().await).then_some("stats writes are off"),
+        Gate::Cloud => {
+            let info = b.cloud_info(steam_id, conn.app_id).await;
+            (!info.is_ok_and(|i| i.writable)).then_some("Cloud writes are off")
+        }
+        Gate::Publish => (!b.workshop_publishing().await).then_some("Workshop publishing is off"),
+    }
+}
+
+/// Typed game call answers.
+async fn answer_call<B: Backend>(conn: &Conn<B>, steam_id: u64, req: &Request) -> (u8, Vec<u8>) {
+    if !calls::known(req.command) {
+        return (status::UNSUPPORTED, b"unknown command".to_vec());
+    }
+    let Some(call) = calls::parse(req.command, &req.body) else {
+        return (status::MALFORMED, b"malformed game call".to_vec());
+    };
+    if let Some(why) = gate_closed(conn, steam_id, call.gate()).await {
+        return (status::FAILED, why.as_bytes().to_vec());
+    }
+    // Always the running game's app.
+    match conn.backend.game_call(conn.app_id, call).await {
+        Ok((eresult, reply)) => (status::OK, calls::reply_body(eresult, &reply)),
         Err(e) => failed(&e),
     }
 }
@@ -2828,6 +2878,11 @@ impl Backend for DaemonBackend {
             "steamworks: storing stats"
         );
         client.store_user_stats(app_id, crc, reset, &changes).await
+    }
+
+    async fn game_call(&self, app_id: u32, call: GameCall) -> Result<Outcome> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.game_call(app_id, call).await
     }
 
     async fn global_stats(&self, app_id: u32, days: u32) -> Result<GlobalStats> {

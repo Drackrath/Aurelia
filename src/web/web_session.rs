@@ -21,6 +21,7 @@ pub const ECON_IMAGE_BASE: &str = "https://community.cloudflare.steamstatic.com/
 pub struct WebSession {
     http: reqwest::Client,
     steam_id: u64,
+    sessionid: String,
     /// `Cookie:` header; gains server cookies.
     cookie: std::sync::Arc<std::sync::Mutex<crate::core::secret::Secret>>,
 }
@@ -52,6 +53,7 @@ impl WebSession {
         Ok(Self {
             http,
             steam_id,
+            sessionid,
             cookie: std::sync::Arc::new(std::sync::Mutex::new(cookie.into())),
         })
     }
@@ -80,6 +82,36 @@ impl WebSession {
             resp = self.send_get(&next).await?;
         }
         read_checked(resp).await
+    }
+
+    /// Form POST; true when Steam accepted.
+    ///
+    /// Never retried: it may write.
+    pub async fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<bool> {
+        let cookie = self.cookie_header();
+        // Url encodes the form for us.
+        let mut encoded = reqwest::Url::parse("https://form.invalid")?;
+        encoded
+            .query_pairs_mut()
+            .extend_pairs(form)
+            // Steam matches it with the cookie.
+            .append_pair("sessionid", &self.sessionid);
+        let resp = self
+            .http
+            .post(url)
+            .header(reqwest::header::COOKIE, cookie.expose())
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(encoded.query().unwrap_or_default().to_string())
+            .send()
+            .await
+            .context("Steam community request failed")?;
+        if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
+            bail!("the Steam web session was rejected");
+        }
+        Ok(resp.status().is_success())
     }
 
     /// GET with the current cookies.

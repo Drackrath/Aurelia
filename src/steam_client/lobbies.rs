@@ -6,8 +6,8 @@ use steam_vent_proto::steammessages_clientserver_mms::{
     CMsgClientMMSGetLobbyList, CMsgClientMMSGetLobbyListResponse, CMsgClientMMSInviteToLobby,
     CMsgClientMMSJoinLobby, CMsgClientMMSJoinLobbyResponse, CMsgClientMMSLeaveLobby,
     CMsgClientMMSLeaveLobbyResponse, CMsgClientMMSLobbyChatMsg, CMsgClientMMSLobbyData,
-    CMsgClientMMSSendLobbyChatMsg, CMsgClientMMSSetLobbyData, CMsgClientMMSUserJoinedLobby,
-    CMsgClientMMSUserLeftLobby,
+    CMsgClientMMSLobbyGameServerSet, CMsgClientMMSSendLobbyChatMsg, CMsgClientMMSSetLobbyData,
+    CMsgClientMMSUserJoinedLobby, CMsgClientMMSUserLeftLobby,
 };
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
@@ -132,6 +132,28 @@ pub enum LobbyEvent {
         sender: u64,
         message: Vec<u8>,
     },
+    /// The lobby got a game server.
+    GameServer {
+        lobby: u64,
+        ip: u32,
+        port: u16,
+        server: u64,
+    },
+}
+
+/// Game server push to our type.
+pub fn game_server_event(m: &CMsgClientMMSLobbyGameServerSet) -> LobbyEvent {
+    let ip = if m.game_server_ip.has_v4() {
+        m.game_server_ip.v4()
+    } else {
+        m.deprecated_game_server_ip()
+    };
+    LobbyEvent::GameServer {
+        lobby: m.steam_id_lobby(),
+        ip,
+        port: u16::try_from(m.game_server_port()).unwrap_or(0),
+        server: m.game_server_steam_id(),
+    }
 }
 
 fn members_of<'a>(list: impl Iterator<Item = (u64, &'a str, &'a [u8])>) -> Vec<LobbyMember> {
@@ -327,10 +349,13 @@ impl SteamClient {
         let mut joined = connection.on::<CMsgClientMMSUserJoinedLobby>();
         let mut left = connection.on::<CMsgClientMMSUserLeftLobby>();
         let mut chat = connection.on::<CMsgClientMMSLobbyChatMsg>();
+        let mut servers = connection.on::<CMsgClientMMSLobbyGameServerSet>();
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             loop {
                 let event = tokio::select! {
+                    Some(Ok(m)) = servers.next() => (m.app_id() == app_id)
+                        .then(|| game_server_event(&m)),
                     Some(Ok(m)) = data.next() => (m.app_id() == app_id)
                         .then(|| LobbyEvent::Data(lobby_state(&m))),
                     Some(Ok(m)) = joined.next() => (m.app_id() == app_id).then(|| {

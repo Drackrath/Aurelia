@@ -22,6 +22,7 @@ mod stage_sweep;
 mod steamworks;
 pub use steamworks::JoinTarget;
 mod steamworks_apps;
+mod steamworks_calls;
 mod steamworks_http;
 mod steamworks_lobbies;
 mod steamworks_sessions;
