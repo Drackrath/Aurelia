@@ -4,6 +4,7 @@ use aurelia::steam_client::workshop_ugc::UgcPreview;
 use tokio::io::DuplexStream;
 
 mod auth_sessions;
+mod coordinator;
 mod game_calls;
 mod http;
 
@@ -56,6 +57,8 @@ struct Fake {
     game_calls: Mutex<Vec<(u32, GameCall)>>,
     stats_dir: Option<tempfile::TempDir>,
     shots: Mutex<Vec<(u64, u32, Shot)>>,
+    gc_sent: Mutex<Vec<(u32, GcMessage)>>,
+    gc_tx: Mutex<Option<mpsc::UnboundedSender<GcMessage>>>,
 }
 
 const SID: u64 = 76_561_197_960_287_930;
@@ -91,6 +94,17 @@ impl Backend for Fake {
     }
 
     async fn reconnect(&self) {}
+
+    async fn send_gc(&self, app_id: u32, message: GcMessage) -> Result<()> {
+        self.gc_sent.lock().unwrap().push((app_id, message));
+        Ok(())
+    }
+
+    async fn gc_messages(&self, _app: u32) -> Option<mpsc::UnboundedReceiver<GcMessage>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.gc_tx.lock().unwrap() = Some(tx);
+        Some(rx)
+    }
 
     async fn save_screenshot(&self, account: u64, app_id: u32, shot: Shot) -> Result<()> {
         self.shots.lock().unwrap().push((account, app_id, shot));

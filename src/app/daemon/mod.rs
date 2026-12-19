@@ -23,6 +23,7 @@ mod steamworks;
 pub use steamworks::JoinTarget;
 mod steamworks_apps;
 mod steamworks_calls;
+mod steamworks_gc;
 mod steamworks_http;
 mod steamworks_link;
 mod steamworks_lobbies;

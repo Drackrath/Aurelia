@@ -17,6 +17,7 @@ use aurelia::steam_client::auth_ticket::{
     AuthSessionTicket, PeerSession, TicketAuthEvent, TicketKind,
 };
 use aurelia::steam_client::avatars::{Avatar, AvatarSize, download_jpeg, fetch_avatar};
+use aurelia::steam_client::gc_relay::GcMessage;
 use aurelia::steam_client::microtxn::{self, MicroTxnRequest};
 use aurelia::steam_client::networking_cert::{CertCache, CertGrant, KeyFormat};
 use aurelia::steam_client::p2p_signaling::SignalEvent;
@@ -35,6 +36,7 @@ use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamCli
 use super::proto::{self, SharedWriter};
 use super::steamworks_apps as apps;
 use super::steamworks_calls as calls;
+use super::steamworks_gc as gc;
 use super::steamworks_http as http;
 use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
@@ -883,6 +885,13 @@ pub trait Backend: Send + Sync + 'static {
     fn online(&self) -> impl Future<Output = Option<(u64, i32)>> + Send;
     /// Tries one logon if sensible.
     fn reconnect(&self) -> impl Future<Output = ()> + Send;
+    /// Sends to the app's coordinator.
+    fn send_gc(&self, app_id: u32, message: GcMessage) -> impl Future<Output = Result<()>> + Send;
+    /// Messages from the app's coordinator.
+    fn gc_messages(
+        &self,
+        app_id: u32,
+    ) -> impl Future<Output = Option<mpsc::UnboundedReceiver<GcMessage>>> + Send;
     /// Adds to Steam's screenshot library.
     fn save_screenshot(
         &self,
@@ -1397,10 +1406,12 @@ impl OnlineParts {
         let lobbies = backend.lobby_events(conn.app_id).await;
         let signals = backend.p2p_signal_events(conn.app_id).await;
         let personas = backend.persona_events().await;
+        let coordinator = backend.gc_messages(conn.app_id).await;
         let pumps = [
             forward(lobbies, tx, |e| vec![lobby::event_payload(e)]),
             forward(signals, tx, |e| vec![signal_payload(e)]),
             forward(personas, tx, persona_payloads),
+            forward(coordinator, tx, |m| vec![gc::payload(m)]),
         ];
         self.pumps.extend(pumps.into_iter().flatten());
         Ok(())
@@ -1700,6 +1711,19 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             .save_screenshot(conn.account, conn.app_id, shot)
             .await
         {
+            Ok(()) => (status::OK, Vec::new()),
+            Err(e) => failed(&e),
+        };
+    }
+    if req.command == gc::cmd::GC_SEND {
+        if conn.offline().is_some() || steam_id.is_none() {
+            return (status::NO_SESSION, b"not logged in".to_vec());
+        }
+        let Some(message) = gc::parse(&req.body) else {
+            return (status::MALFORMED, b"bad coordinator message".to_vec());
+        };
+        // Always the connected game's.
+        return match conn.backend.send_gc(conn.app_id, message).await {
             Ok(()) => (status::OK, Vec::new()),
             Err(e) => failed(&e),
         };
@@ -2467,6 +2491,15 @@ impl Backend for DaemonBackend {
         if !last.is_some_and(|(kind, ..)| kind == aurelia::core::error::ErrorKind::AuthRequired) {
             let _ = authed_client().await;
         }
+    }
+
+    async fn send_gc(&self, app_id: u32, message: GcMessage) -> Result<()> {
+        let client = authed_client().await.ok_or_else(not_logged_in)?;
+        client.send_gc(app_id, message).await
+    }
+
+    async fn gc_messages(&self, app_id: u32) -> Option<mpsc::UnboundedReceiver<GcMessage>> {
+        authed_client().await?.gc_messages(app_id).ok()
     }
 
     async fn save_screenshot(&self, account: u64, app_id: u32, shot: Shot) -> Result<()> {

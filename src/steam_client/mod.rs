@@ -118,6 +118,7 @@ pub use auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
 pub mod binary_kv;
 pub mod family_lock;
 pub mod game_calls;
+pub mod gc_relay;
 pub mod global_stats;
 mod linux_runtime;
 pub mod lobbies;
