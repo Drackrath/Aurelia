@@ -619,6 +619,19 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: MicrotxnCommand,
     },
+    /// Show a stand-in game's overlay requests in a launcher.
+    #[command(
+        long_about = "Show a stand-in game's overlay requests in a launcher.\n\n\
+        Games started with the stand-in steamclient.so have no Steam overlay. This command \
+        prints what such a game asks for as JSON lines (overlay dialogs, text input for \
+        controllers, achievements, timeline events, purchases) and reads the launcher's \
+        answers as JSON lines from stdin. It runs until stdin closes. Needs the session daemon."
+    )]
+    Overlay {
+        /// Game to serve.
+        #[arg(value_name = "APPID")]
+        app_id: u32,
+    },
     /// Steam Community Market: prices, search, and your listings.
     Market {
         #[command(subcommand)]

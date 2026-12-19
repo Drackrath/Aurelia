@@ -15,6 +15,7 @@ pub(crate) mod launch;
 pub(crate) mod library;
 pub(crate) mod market;
 pub(crate) mod microtxn;
+pub(crate) mod overlay;
 pub(crate) mod plugins;
 pub(crate) mod replays;
 pub(crate) mod runtimes;

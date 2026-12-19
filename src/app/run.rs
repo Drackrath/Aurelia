@@ -443,6 +443,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 crate::app::commands::microtxn::cmd_decide(order, false, json).await
             }
         },
+        Command::Overlay { app_id } => crate::app::commands::overlay::cmd_overlay(app_id).await,
         Command::Market { command } => match command {
             MarketCommand::Price {
                 app_id,

@@ -25,6 +25,10 @@ mod steamworks_apps;
 mod steamworks_calls;
 mod steamworks_gc;
 mod steamworks_http;
+mod steamworks_launcher;
+#[cfg(test)]
+pub use steamworks_launcher::EVENTS as GAME_EVENTS;
+pub use steamworks_launcher::LauncherCommand;
 mod steamworks_link;
 mod steamworks_lobbies;
 mod steamworks_screenshots;
@@ -267,6 +271,45 @@ pub fn decide_microtxn(
     authorized: bool,
 ) -> anyhow::Result<aurelia::steam_client::microtxn::MicroTxnRequest> {
     steamworks::microtxn_decide(&server::steamworks_router(), order_id, authorized)
+}
+
+/// Events of one game for a launcher.
+pub fn attach_launcher(
+    app_id: u32,
+) -> (u64, tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>) {
+    server::steamworks_router().launchers.attach(app_id)
+}
+
+/// Takes the overlay away again.
+pub fn detach_launcher(app_id: u32, id: u64) {
+    let router = server::steamworks_router();
+    if router.launchers.detach(id) {
+        for command in [
+            LauncherCommand::Hidden,
+            LauncherCommand::Capable { overlay: false },
+        ] {
+            router.push_from_launcher(app_id, &command);
+        }
+    }
+}
+
+/// Carries out one launcher line.
+pub async fn launcher_command(
+    app_id: u32,
+    id: u64,
+    command: &LauncherCommand,
+) -> anyhow::Result<()> {
+    use steamworks::Backend;
+    if let LauncherCommand::Invite { friend, lobby } = *command {
+        let backend = steamworks::DaemonBackend;
+        return backend.lobby_invite(app_id, lobby, friend).await;
+    }
+    let router = server::steamworks_router();
+    if let LauncherCommand::Capable { overlay } = command {
+        router.launchers.set_overlay(id, *overlay);
+    }
+    router.push_from_launcher(app_id, command);
+    Ok(())
 }
 
 /// Tell running games to join.

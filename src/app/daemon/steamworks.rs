@@ -38,6 +38,7 @@ use super::steamworks_apps as apps;
 use super::steamworks_calls as calls;
 use super::steamworks_gc as gc;
 use super::steamworks_http as http;
+use super::steamworks_launcher as launcher;
 use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_screenshots as screenshots;
@@ -1235,10 +1236,12 @@ pub fn microtxn_result_payload(request: &MicroTxnRequest, authorized: bool) -> V
     out
 }
 
-/// One connected online game.
+/// One connected game.
 struct GameLink {
     conn: u64,
     app_id: u32,
+    /// Had a Steam session at some point.
+    online: bool,
     tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
@@ -1247,26 +1250,54 @@ struct GameLink {
 pub struct Router {
     owners: Mutex<HashMap<u32, mpsc::UnboundedSender<Vec<u8>>>>,
     games: Mutex<Vec<GameLink>>,
+    pub launchers: launcher::Hub,
 }
 
 impl Router {
     fn register_game(&self, conn: u64, app_id: u32, tx: mpsc::UnboundedSender<Vec<u8>>) {
+        if self.launchers.has_overlay(app_id) {
+            let enabled = launcher::LauncherCommand::Capable { overlay: true };
+            let _ = tx.send(enabled.payload().unwrap_or_default());
+        }
+        let game = GameLink {
+            conn,
+            app_id,
+            online: false,
+            tx,
+        };
+        self.games.lock().unwrap().push(game);
+    }
+
+    /// Steam's own pushes may reach it now.
+    fn mark_online(&self, conn: u64) {
         let mut games = self.games.lock().unwrap();
-        // Returning sessions register again.
-        games.retain(|g| g.conn != conn);
-        games.push(GameLink { conn, app_id, tx });
+        games
+            .iter_mut()
+            .filter(|g| g.conn == conn)
+            .for_each(|g| g.online = true);
     }
 
     fn unregister_game(&self, conn: u64) {
         self.games.lock().unwrap().retain(|g| g.conn != conn);
     }
 
-    /// Sends to every game of `app_id`.
+    /// Sends to online games of `app_id`.
     pub fn push_to_app(&self, app_id: u32, payload: &[u8]) -> usize {
+        self.push_where(payload, |g| g.app_id == app_id && g.online)
+    }
+
+    /// Launcher answers; offline games too.
+    pub fn push_from_launcher(&self, app_id: u32, command: &launcher::LauncherCommand) {
+        if let Some(payload) = command.payload() {
+            self.push_where(&payload, |g| g.app_id == app_id);
+        }
+    }
+
+    fn push_where(&self, payload: &[u8], wanted: impl Fn(&GameLink) -> bool) -> usize {
         let games = self.games.lock().unwrap();
         games
             .iter()
-            .filter(|g| g.app_id == app_id)
+            .filter(|g| wanted(g))
             .filter(|g| g.tx.send(payload.to_vec()).is_ok())
             .count()
     }
@@ -1307,7 +1338,14 @@ pub fn microtxn_arrived(router: &Router, request: &MicroTxnRequest) {
          `aurelia microtxn approve {}` (or `deny`)",
         request.order_id
     );
-    spawn_browser(&url);
+    let event = serde_json::json!({
+        "event": "purchase",
+        "order_id": request.order_id.to_string(),
+        "url": url,
+    });
+    if !router.launchers.deliver(request.app_id, &event) {
+        spawn_browser(&url);
+    }
 }
 
 /// Report the decision to the game.
@@ -1399,8 +1437,7 @@ impl OnlineParts {
             self.launch = Some(backend.start(conn.app_id, pid).await?);
         }
         let tx = &conn.push_tx;
-        conn.router
-            .register_game(self.conn_id, conn.app_id, tx.clone());
+        conn.router.mark_online(self.conn_id);
         self.stop_pumps();
         self.session = backend.online().await;
         let lobbies = backend.lobby_events(conn.app_id).await;
@@ -1561,6 +1598,8 @@ where
         http: http::Transfers::default(),
         push_tx,
     });
+    conn.router
+        .register_game(conn_id, hello.app_id, conn.push_tx.clone());
     let parts = Arc::new(tokio::sync::Mutex::new(OnlineParts {
         conn_id,
         launch,
@@ -1700,6 +1739,13 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
     // No Steam session needed.
     if http::cmd::is_http(req.command) {
         return conn.http.answer(req.command, &req.body).await;
+    }
+    if req.command == launcher::cmd::LAUNCHER_EVENT {
+        let Some(event) = launcher::parse_event(&req.body) else {
+            return (status::MALFORMED, b"bad launcher event".to_vec());
+        };
+        let reached = conn.router.launchers.deliver(conn.app_id, &event);
+        return (status::OK, vec![u8::from(reached)]);
     }
     // Local files; works offline too.
     if req.command == screenshots::cmd::SCREENSHOT {

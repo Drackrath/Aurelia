@@ -2969,5 +2969,6 @@ async fn cloud_quota_from_pics() {
 }
 
 mod isteamapps;
+mod launchers;
 mod offline_return;
 mod shots;
