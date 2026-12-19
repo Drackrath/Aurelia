@@ -1251,10 +1251,10 @@ pub struct Router {
 
 impl Router {
     fn register_game(&self, conn: u64, app_id: u32, tx: mpsc::UnboundedSender<Vec<u8>>) {
-        self.games
-            .lock()
-            .unwrap()
-            .push(GameLink { conn, app_id, tx });
+        let mut games = self.games.lock().unwrap();
+        // Returning sessions register again.
+        games.retain(|g| g.conn != conn);
+        games.push(GameLink { conn, app_id, tx });
     }
 
     fn unregister_game(&self, conn: u64) {

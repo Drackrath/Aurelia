@@ -75,7 +75,8 @@ async fn lost_session_is_announced_and_restored() {
         steam_id: Mutex::new(Some(SID)),
         ..Fake::default()
     });
-    let (mut game, _) = Game::connect(fake.clone(), Arc::default(), hello(480), None).await;
+    let router: Arc<Router> = Arc::default();
+    let (mut game, _) = Game::connect(fake.clone(), router.clone(), hello(480), None).await;
     *fake.steam_id.lock().unwrap() = None;
     assert_eq!(pushed(&mut game).await, [PUSH_CONNECTION, 0]);
     // Another account never takes over.
@@ -84,6 +85,8 @@ async fn lost_session_is_announced_and_restored() {
     *fake.steam_id.lock().unwrap() = Some(SID);
     assert_eq!(pushed(&mut game).await, [PUSH_CONNECTION, 1]);
     assert_eq!(fake.started.lock().unwrap().len(), 1, "still one launch");
+    assert_eq!(router.push_to_app(480, &[0]), 1, "registered once");
+    game.next().await;
     game.hang_up().await;
 }
 
