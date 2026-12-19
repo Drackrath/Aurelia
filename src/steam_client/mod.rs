@@ -132,6 +132,7 @@ pub mod remote_storage;
 pub mod rich_presence;
 pub mod screenshots;
 pub mod sdr_config;
+pub mod server_browser;
 pub mod server_favorites;
 pub mod server_time;
 pub mod stats_store;

@@ -49,6 +49,8 @@ pub mod cmd {
     pub const CLAN_ACTIVITY: u8 = 197;
     pub const PLAYED_WITH: u8 = 198;
     pub const PLAYED_WITH_LIST: u8 = 199;
+    pub const SERVER_LIST: u8 = 215;
+    pub const FRIEND_SERVERS: u8 = 216;
 
     pub fn is_call(command: u8) -> bool {
         (STEAM_LEVEL..=PLAYED_WITH_LIST).contains(&command)
@@ -229,6 +231,11 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
         cmd::CLAN_ACTIVITY => GameCall::ClanActivity(ids(f)?),
         cmd::PLAYED_WITH => GameCall::PlayedWith(f.u64()?),
         cmd::PLAYED_WITH_LIST => GameCall::PlayedWithList,
+        cmd::SERVER_LIST => GameCall::ServerList {
+            app: f.u32()?,
+            filter: text(f)?,
+        },
+        cmd::FRIEND_SERVERS => GameCall::FriendServers(ids(f)?),
         _ => return None,
     };
     reader.rest().is_empty().then_some(call)
@@ -237,6 +244,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
 /// Known command numbers.
 pub fn known(command: u8) -> bool {
     (cmd::STEAM_LEVEL..=cmd::PLAYED_WITH_LIST).contains(&command)
+        || (cmd::SERVER_LIST..=cmd::FRIEND_SERVERS).contains(&command)
 }
 
 fn put_len(out: &mut Vec<u8>, n: usize) {
@@ -315,6 +323,28 @@ pub fn reply_body(eresult: i32, reply: &GameReply) -> Vec<u8> {
                 out.extend_from_slice(&u.steam_id.to_le_bytes());
                 out.extend_from_slice(&u.time.to_le_bytes());
                 out.extend_from_slice(&u.app_id.to_le_bytes());
+            }
+        }
+        GameReply::GameServers(servers) => {
+            put_len(&mut out, servers.len());
+            for s in servers {
+                for v in [
+                    s.ip,
+                    u32::from(s.query_port),
+                    u32::from(s.game_port),
+                    s.app_id,
+                    s.players,
+                    s.max_players,
+                    s.bots,
+                    s.version,
+                ] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+                out.extend_from_slice(&s.steam_id.to_le_bytes());
+                out.push(u8::from(s.password) | u8::from(s.secure) << 1);
+                for t in [&s.dir, &s.map, &s.name, &s.description, &s.tags] {
+                    put_blob(&mut out, t.as_bytes());
+                }
             }
         }
     }

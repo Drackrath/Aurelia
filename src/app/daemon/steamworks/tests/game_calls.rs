@@ -4,6 +4,7 @@ use calls::cmd as call;
 use aurelia::steam_client::clans::ClanCounts;
 use aurelia::steam_client::coplay::Coplay;
 use aurelia::steam_client::game_calls::{CloudItem, GameReply};
+use aurelia::steam_client::server_browser::GameServer;
 use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 
 /// Canned answers per call.
@@ -207,4 +208,36 @@ fn cloud_deletes_parse() {
         calls::parse(call::DELETE_FILE, &body),
         Some(GameCall::DeleteCloudFile("old.sav".into()))
     );
+}
+
+#[test]
+fn server_list_calls() {
+    let mut body = 440u32.to_le_bytes().to_vec();
+    put_blob(&mut body, b"\\map\\x");
+    assert_eq!(
+        calls::parse(call::SERVER_LIST, &body),
+        Some(GameCall::ServerList {
+            app: 440,
+            filter: "\\map\\x".into()
+        })
+    );
+    let server = GameServer {
+        ip: 5,
+        query_port: 27015,
+        secure: true,
+        tags: "ctf".into(),
+        ..GameServer::default()
+    };
+    let out = calls::reply_body(1, &GameReply::GameServers(vec![server]));
+    let mut f = Fields::new(&out);
+    assert_eq!(
+        (f.i32(), f.u32(), f.u32(), f.u32()),
+        (Some(1), Some(1), Some(5), Some(27015))
+    );
+    // Six numbers, then SteamID, flags.
+    (0..6).for_each(|_| assert_eq!(f.u32(), Some(0)));
+    assert_eq!((f.u64(), f.u8()), (Some(0), Some(2)));
+    (0..4).for_each(|_| assert_eq!(f.blob(), Some(&[][..])));
+    assert_eq!(f.blob(), Some(&b"ctf"[..]));
+    assert!(f.rest().is_empty());
 }

@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use super::clans::ClanCounts;
 use super::coplay::{self, Coplay};
 use super::rich_presence::AppRouted;
+use super::server_browser::GameServer;
 use super::server_favorites::{BROWSER_APP, FavoriteEdit, FavoriteServer, LIST_FILE, ServerList};
 use super::*;
 use steam_vent::NetworkError;
@@ -177,6 +178,12 @@ pub enum GameCall {
     ClanActivity(Vec<u64>),
     PlayedWith(u64),
     PlayedWithList,
+    /// Steam's directory; any app.
+    ServerList {
+        app: u32,
+        filter: String,
+    },
+    FriendServers(Vec<u64>),
 }
 
 /// Switch a call needs.
@@ -255,6 +262,7 @@ pub enum GameReply {
     },
     ClanActivity(Vec<ClanCounts>),
     PlayedWith(Vec<Coplay>),
+    GameServers(Vec<GameServer>),
 }
 
 /// `EResult` plus the answer.
@@ -518,6 +526,14 @@ impl SteamClient {
             GameCall::PlayedWithList => {
                 let users = coplay::load(&coplay::coplay_path(me)?)?;
                 Ok((OK, GameReply::PlayedWith(users)))
+            }
+            GameCall::ServerList { app, filter } => {
+                let servers = self.directory_servers(app, filter).await?;
+                Ok((OK, GameReply::GameServers(servers)))
+            }
+            GameCall::FriendServers(friends) => {
+                let servers = self.servers_of_friends(&friends).await?;
+                Ok((OK, GameReply::GameServers(servers)))
             }
             GameCall::AccountFacts => Ok(match account_info::account_facts(me) {
                 Some(facts) => (OK, GameReply::Facts(facts)),
