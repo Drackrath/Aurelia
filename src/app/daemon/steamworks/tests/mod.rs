@@ -2968,6 +2968,7 @@ async fn cloud_quota_from_pics() {
     game.hang_up().await;
 }
 
+mod inventory;
 mod isteamapps;
 mod launchers;
 mod offline_return;

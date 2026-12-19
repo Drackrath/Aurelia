@@ -25,6 +25,7 @@ mod steamworks_apps;
 mod steamworks_calls;
 mod steamworks_gc;
 mod steamworks_http;
+mod steamworks_inventory;
 mod steamworks_launcher;
 #[cfg(test)]
 pub use steamworks_launcher::EVENTS as GAME_EVENTS;

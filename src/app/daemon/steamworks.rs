@@ -38,16 +38,19 @@ use super::steamworks_apps as apps;
 use super::steamworks_calls as calls;
 use super::steamworks_gc as gc;
 use super::steamworks_http as http;
+#[cfg(test)]
+use super::steamworks_inventory as inventory_wire;
 use super::steamworks_launcher as launcher;
 use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_screenshots as screenshots;
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
-use aurelia::steam_client::game_calls::{GameCall, Gate, Outcome};
+use aurelia::steam_client::game_calls::{GameCall, GameReply, Gate, Outcome};
 use aurelia::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
 };
+use aurelia::steam_client::inventory::InventoryReply;
 use aurelia::steam_client::lobbies::{
     JoinedLobby, LobbyEvent, LobbyFilter, LobbyState, LobbyUpdate,
 };
@@ -877,6 +880,8 @@ pub fn avatar_body(avatar: &Avatar) -> Vec<u8> {
 
 /// Wait for a persona with avatar.
 const AVATAR_WAIT: Duration = Duration::from_secs(3);
+/// Steam's purchase prompt comes first.
+const PROMPT_WAIT: Duration = Duration::from_secs(3);
 
 /// What the daemon offers games.
 pub trait Backend: Send + Sync + 'static {
@@ -1345,6 +1350,16 @@ pub fn microtxn_arrived(router: &Router, request: &MicroTxnRequest) {
     });
     if !router.launchers.deliver(request.app_id, &event) {
         spawn_browser(&url);
+    }
+}
+
+/// Opens checkout if Steam sends no prompt.
+async fn approve_item_order(request: MicroTxnRequest) {
+    tokio::time::sleep(PROMPT_WAIT).await;
+    let known = microtxn::pending().contains(&request);
+    if request.order_id != 0 && !known {
+        microtxn::record(request.clone());
+        microtxn_arrived(&super::server::steamworks_router(), &request);
     }
 }
 
@@ -3083,7 +3098,15 @@ impl Backend for DaemonBackend {
                 .push_files(app_id, &info.remote_dir, &files)
                 .await?;
         }
-        client.game_call(app_id, call).await
+        let outcome = client.game_call(app_id, call).await?;
+        if let GameReply::Inventory(InventoryReply::Order { order, transaction }) = outcome.1 {
+            tokio::spawn(approve_item_order(MicroTxnRequest {
+                app_id,
+                order_id: order,
+                trans_id: transaction,
+            }));
+        }
+        Ok(outcome)
     }
 
     async fn global_stats(&self, app_id: u32, days: u32) -> Result<GlobalStats> {

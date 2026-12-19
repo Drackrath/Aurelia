@@ -6,6 +6,7 @@ use aurelia::steam_client::game_calls::{CloudItem, GameCall, GameReply, MAX_PLAY
 use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 
 use super::steamworks::{Fields, put_blob};
+use super::steamworks_inventory as inventory;
 
 /// Game call range 160-199.
 pub mod cmd {
@@ -236,6 +237,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
             filter: text(f)?,
         },
         cmd::FRIEND_SERVERS => GameCall::FriendServers(ids(f)?),
+        inventory::cmd::INVENTORY => GameCall::Inventory(inventory::parse(f)?),
         _ => return None,
     };
     reader.rest().is_empty().then_some(call)
@@ -245,6 +247,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
 pub fn known(command: u8) -> bool {
     (cmd::STEAM_LEVEL..=cmd::PLAYED_WITH_LIST).contains(&command)
         || (cmd::SERVER_LIST..=cmd::FRIEND_SERVERS).contains(&command)
+        || command == inventory::cmd::INVENTORY
 }
 
 fn put_len(out: &mut Vec<u8>, n: usize) {
@@ -325,6 +328,7 @@ pub fn reply_body(eresult: i32, reply: &GameReply) -> Vec<u8> {
                 out.extend_from_slice(&u.app_id.to_le_bytes());
             }
         }
+        GameReply::Inventory(reply) => inventory::put_reply(&mut out, reply),
         GameReply::GameServers(servers) => {
             put_len(&mut out, servers.len());
             for s in servers {

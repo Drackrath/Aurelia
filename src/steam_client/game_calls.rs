@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 
 use super::clans::ClanCounts;
 use super::coplay::{self, Coplay};
+use super::inventory::{InventoryCall, InventoryReply};
 use super::rich_presence::AppRouted;
 use super::server_browser::GameServer;
 use super::server_favorites::{BROWSER_APP, FavoriteEdit, FavoriteServer, LIST_FILE, ServerList};
@@ -184,6 +185,7 @@ pub enum GameCall {
         filter: String,
     },
     FriendServers(Vec<u64>),
+    Inventory(InventoryCall),
 }
 
 /// Switch a call needs.
@@ -214,6 +216,7 @@ impl GameCall {
     pub fn gate(&self) -> Gate {
         match self {
             Self::AttachLeaderboardUgc { .. } => Gate::Stats,
+            Self::Inventory(call) if call.changes_items() => Gate::Stats,
             Self::EditServerFavorite(_) | Self::ShareFile(_) | Self::DeleteCloudFile(_) => {
                 Gate::Cloud
             }
@@ -263,13 +266,14 @@ pub enum GameReply {
     ClanActivity(Vec<ClanCounts>),
     PlayedWith(Vec<Coplay>),
     GameServers(Vec<GameServer>),
+    Inventory(InventoryReply),
 }
 
 /// `EResult` plus the answer.
 pub type Outcome = (i32, GameReply);
 
 /// Splits Steam refusals from lost connections.
-fn refused<T>(
+pub(super) fn refused<T>(
     what: &str,
     result: std::result::Result<T, NetworkError>,
 ) -> Result<std::result::Result<T, i32>> {
@@ -535,6 +539,7 @@ impl SteamClient {
                 let servers = self.servers_of_friends(&friends).await?;
                 Ok((OK, GameReply::GameServers(servers)))
             }
+            GameCall::Inventory(call) => self.inventory_call(app_id, me, call).await,
             GameCall::AccountFacts => Ok(match account_info::account_facts(me) {
                 Some(facts) => (OK, GameReply::Facts(facts)),
                 None => (FAIL, GameReply::Done),
