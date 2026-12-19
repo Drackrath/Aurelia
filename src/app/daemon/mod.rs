@@ -26,6 +26,7 @@ mod steamworks_calls;
 mod steamworks_http;
 mod steamworks_link;
 mod steamworks_lobbies;
+mod steamworks_screenshots;
 mod steamworks_sessions;
 mod steamworks_stats;
 mod transport;

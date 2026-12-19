@@ -55,6 +55,7 @@ struct Fake {
     dlc_sets: Mutex<Vec<(u32, u32, bool)>>,
     game_calls: Mutex<Vec<(u32, GameCall)>>,
     stats_dir: Option<tempfile::TempDir>,
+    shots: Mutex<Vec<(u64, u32, Shot)>>,
 }
 
 const SID: u64 = 76_561_197_960_287_930;
@@ -90,6 +91,11 @@ impl Backend for Fake {
     }
 
     async fn reconnect(&self) {}
+
+    async fn save_screenshot(&self, account: u64, app_id: u32, shot: Shot) -> Result<()> {
+        self.shots.lock().unwrap().push((account, app_id, shot));
+        Ok(())
+    }
 
     fn stats_store(&self, account: u64) -> Option<StatsStore> {
         let dir = self.stats_dir.as_ref()?;
@@ -2950,3 +2956,4 @@ async fn cloud_quota_from_pics() {
 
 mod isteamapps;
 mod offline_return;
+mod shots;

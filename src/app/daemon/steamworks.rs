@@ -24,6 +24,7 @@ use aurelia::steam_client::peer_ticket::{self, begin_result};
 use aurelia::steam_client::persona_events::{PersonaEvent, change};
 use aurelia::steam_client::playing::{self, GAMES, Launch};
 use aurelia::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
+use aurelia::steam_client::screenshots::Shot;
 use aurelia::steam_client::stats_store::StatsStore;
 use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
 use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
@@ -37,6 +38,7 @@ use super::steamworks_calls as calls;
 use super::steamworks_http as http;
 use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
+use super::steamworks_screenshots as screenshots;
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
 use aurelia::steam_client::game_calls::{GameCall, Gate, Outcome};
@@ -881,6 +883,13 @@ pub trait Backend: Send + Sync + 'static {
     fn online(&self) -> impl Future<Output = Option<(u64, i32)>> + Send;
     /// Tries one logon if sensible.
     fn reconnect(&self) -> impl Future<Output = ()> + Send;
+    /// Adds to Steam's screenshot library.
+    fn save_screenshot(
+        &self,
+        account: u64,
+        app_id: u32,
+        shot: Shot,
+    ) -> impl Future<Output = Result<()>> + Send;
     /// Where offline stats live.
     fn stats_store(&self, account: u64) -> Option<StatsStore>;
     /// SteamID when logged on.
@@ -1681,6 +1690,20 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
     if http::cmd::is_http(req.command) {
         return conn.http.answer(req.command, &req.body).await;
     }
+    // Local files; works offline too.
+    if req.command == screenshots::cmd::SCREENSHOT {
+        let Some(shot) = screenshots::parse(&req.body) else {
+            return (status::MALFORMED, b"bad screenshot".to_vec());
+        };
+        return match conn
+            .backend
+            .save_screenshot(conn.account, conn.app_id, shot)
+            .await
+        {
+            Ok(()) => (status::OK, Vec::new()),
+            Err(e) => failed(&e),
+        };
+    }
     if lobby::cmd::is_lobby(req.command) {
         if conn.offline().is_some() || steam_id.is_none() {
             return (status::NO_SESSION, b"not logged in".to_vec());
@@ -2444,6 +2467,18 @@ impl Backend for DaemonBackend {
         if !last.is_some_and(|(kind, ..)| kind == aurelia::core::error::ErrorKind::AuthRequired) {
             let _ = authed_client().await;
         }
+    }
+
+    async fn save_screenshot(&self, account: u64, app_id: u32, shot: Shot) -> Result<()> {
+        use aurelia::steam_client::screenshots;
+        // Steam rewrites its list on exit.
+        let list = !aurelia::core::steam_host::is_steam_running();
+        let path = tokio::task::spawn_blocking(move || {
+            screenshots::save(&screenshots::store_dir(account)?, app_id, shot, list)
+        })
+        .await??;
+        tracing::info!(app_id, list, "steamworks: screenshot {}", path.display());
+        Ok(())
     }
 
     fn stats_store(&self, account: u64) -> Option<StatsStore> {

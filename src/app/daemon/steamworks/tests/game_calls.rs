@@ -63,7 +63,7 @@ async fn bad_bodies_never_reach_steam() {
         let (code, _) = game.ask(1, command, &body).await;
         assert_eq!(code, status::MALFORMED, "{command}");
     }
-    for unknown in [200, 209] {
+    for unknown in [249, 250] {
         assert_eq!(game.ask(1, unknown, &[]).await.0, status::UNSUPPORTED);
     }
     assert!(fake.game_calls.lock().unwrap().is_empty());
