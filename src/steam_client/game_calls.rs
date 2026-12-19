@@ -106,6 +106,7 @@ pub enum GameCall {
     ServerFavorites,
     EditServerFavorite(FavoriteEdit),
     ShareFile(String),
+    DeleteCloudFile(String),
     SharedFile(u64),
     Vote {
         item: u64,
@@ -176,10 +177,24 @@ pub enum Gate {
 }
 
 impl GameCall {
+    /// Local Cloud files Steam must have.
+    pub fn cloud_files(&self) -> Vec<String> {
+        match self {
+            Self::ShareFile(name) => vec![name.clone()],
+            Self::PublishCloudItem(item) | Self::UpdateCloudItem { changes: item, .. } => {
+                let named = [&item.file, &item.preview];
+                named.into_iter().flatten().cloned().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub fn gate(&self) -> Gate {
         match self {
             Self::AttachLeaderboardUgc { .. } => Gate::Stats,
-            Self::EditServerFavorite(_) | Self::ShareFile(_) => Gate::Cloud,
+            Self::EditServerFavorite(_) | Self::ShareFile(_) | Self::DeleteCloudFile(_) => {
+                Gate::Cloud
+            }
             Self::DeleteItem(_)
             | Self::ItemChild { .. }
             | Self::ItemApp { .. }
@@ -487,6 +502,10 @@ impl SteamClient {
                     .await
                     .context("ClientUFSShareFile failed")?;
                 Ok((reply.eresult(), GameReply::Number(reply.hcontent())))
+            }
+            GameCall::DeleteCloudFile(name) => {
+                self.cloud_client()?.delete_file(app_id, &name).await?;
+                Ok((OK, GameReply::Done))
             }
             GameCall::SharedFile(handle) => {
                 let mut msg = CMsgClientUFSGetUGCDetails::new();

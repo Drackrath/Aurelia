@@ -2291,7 +2291,7 @@ async fn ugc_user_lists_and_excluded_tags() {
     let fake = Fake::logged_in();
     let router = Arc::new(Router::default());
     let (mut game, _) = Game::connect(fake.clone(), router, hello(480), None).await;
-    let body = ugc_user_query_body(77, UGC_LIST_PUBLISHED, &["NSFW"]);
+    let body = ugc_user_query_body(77, 0, &["NSFW"]);
     assert_eq!(game.ask(1, cmd::UGC_QUERY, &body).await.0, status::OK);
     let mut all = ugc_query_body(ugc_kind::ALL_PAGE, 1, "", &[], &[]);
     all.extend_from_slice(&1u32.to_le_bytes());
@@ -2303,7 +2303,7 @@ async fn ugc_user_lists_and_excluded_tags() {
         queries[0],
         UgcQuery::User {
             account: 77,
-            list: UGC_LIST_PUBLISHED,
+            list: 0,
             page: 2,
             tags: vec!["Maps".into()],
             excluded: vec!["NSFW".into()],

@@ -130,9 +130,6 @@ pub mod ugc_update {
     pub const TAGS: u8 = 8;
 }
 
-/// `EUserUGCList_Published`.
-pub const UGC_LIST_PUBLISHED: u32 = 0;
-
 /// `UGC_ITEM_STATE` flag bits.
 pub mod ugc_flag {
     pub const INSTALLED: u8 = 1;
@@ -2749,12 +2746,11 @@ impl Backend for DaemonBackend {
                 tags,
                 excluded,
             } => {
-                if list != UGC_LIST_PUBLISHED {
-                    return Err(anyhow!("user list {list} is not supported"));
-                }
+                let kind = aurelia::steam_client::workshop_ugc::user_list_type(list)
+                    .ok_or_else(|| anyhow!("user list {list} is not supported"))?;
                 let per_page = UGC_PAGE_SIZE as u32;
                 client
-                    .ugc_published_by(app_id, account, page, &tags, &excluded, per_page)
+                    .ugc_user_list(app_id, account, kind, page, &tags, &excluded, per_page)
                     .await
             }
             UgcQuery::Details(ids) => {
@@ -2882,6 +2878,19 @@ impl Backend for DaemonBackend {
 
     async fn game_call(&self, app_id: u32, call: GameCall) -> Result<Outcome> {
         let client = authed_client().await.ok_or_else(not_logged_in)?;
+        let files = call.cloud_files();
+        if !files.is_empty() {
+            let steam_id = self.steam_id().await.ok_or_else(not_logged_in)?;
+            let info = self.cloud_info(steam_id, app_id).await?;
+            if !info.writable {
+                return Err(anyhow!("Cloud writes are off"));
+            }
+            // Cloud sync only runs after exit.
+            client
+                .cloud_client()?
+                .push_files(app_id, &info.remote_dir, &files)
+                .await?;
+        }
         client.game_call(app_id, call).await
     }
 

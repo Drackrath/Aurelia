@@ -61,7 +61,7 @@ async fn bad_bodies_never_reach_steam() {
         let (code, _) = game.ask(1, command, &body).await;
         assert_eq!(code, status::MALFORMED, "{command}");
     }
-    for unknown in [184, 194, 199] {
+    for unknown in [194, 199] {
         assert_eq!(game.ask(1, unknown, &[]).await.0, status::UNSUPPORTED);
     }
     assert!(fake.game_calls.lock().unwrap().is_empty());
@@ -164,4 +164,14 @@ fn lobby_server_push_layout() {
     assert_eq!(f.u8(), Some(lobby::push::GAME_SERVER));
     assert_eq!((f.u64(), f.u64()), (Some(1), Some(4)));
     assert_eq!((f.u32(), f.u32()), (Some(2), Some(3)));
+}
+
+#[test]
+fn cloud_deletes_parse() {
+    let mut body = Vec::new();
+    put_blob(&mut body, b"old.sav");
+    assert_eq!(
+        calls::parse(call::DELETE_FILE, &body),
+        Some(GameCall::DeleteCloudFile("old.sav".into()))
+    );
 }

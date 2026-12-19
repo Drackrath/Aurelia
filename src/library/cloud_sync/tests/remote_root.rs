@@ -143,3 +143,21 @@ fn write_under_creates_dirs_and_replaces_links() {
     // Outside the root: refused.
     assert!(write_under(&root, &dir.path().join("x.sav"), b"x").is_err());
 }
+
+#[test]
+fn game_file_names_stay_below_the_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert_eq!(
+        file_below(root, "a/save.dat").unwrap(),
+        root.join("a/save.dat")
+    );
+    for bad in ["", "/etc/x", "../x", "a/../../x", "a//b", "a\\b", "C:x"] {
+        assert!(file_below(root, bad).is_err(), "{bad}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
+        assert!(file_below(root, "link/passwd").is_err());
+    }
+}

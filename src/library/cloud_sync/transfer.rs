@@ -348,6 +348,44 @@ impl CloudClient {
             .map(Some)
     }
 
+    /// Removes one Cloud file.
+    pub async fn delete_file(&self, appid: u32, filename: &str) -> Result<()> {
+        let request = CCloud_ClientDeleteFile_Request {
+            appid: Some(appid),
+            filename: Some(filename.to_string()),
+            is_explicit_delete: Some(true),
+            ..Default::default()
+        };
+        let _: CCloud_ClientDeleteFile_Response = self
+            .connection
+            .service_method(request)
+            .await
+            .context("failed calling Cloud.ClientDeleteFile")?;
+        Ok(())
+    }
+
+    /// Uploads files whose Cloud copy differs.
+    pub async fn push_files(&self, appid: u32, root: &Path, names: &[String]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let known = self.get_file_list(appid).await?;
+        for name in names {
+            let path = file_below(root, name)?;
+            let local = read_local_info(&path)
+                .ok_or_else(|| anyhow!("no local Cloud file '{name}' for app {appid}"))?;
+            let same = known.iter().any(|f| {
+                f.filename == *name
+                    && (f.sha_hash.as_deref()).is_some_and(|s| s.eq_ignore_ascii_case(&local.hash))
+            });
+            if !same {
+                self.upload_from(appid, name, &path, local.timestamp)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Replaces one Cloud file.
     pub async fn put_file(&self, appid: u32, filename: &str, data: Vec<u8>) -> Result<()> {
         let now = std::time::SystemTime::now()

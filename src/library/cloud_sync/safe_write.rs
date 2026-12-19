@@ -9,6 +9,19 @@ pub(super) struct LocalTarget<'a> {
     pub strict: Option<PathBuf>,
 }
 
+/// Plain file name under `root`, unlinked.
+pub fn file_below(root: &Path, name: &str) -> Result<PathBuf> {
+    let plain = |part: &str| !part.is_empty() && part != "." && part != "..";
+    if name.contains(['\\', '\0', ':']) || !name.split('/').all(plain) {
+        bail!("bad Cloud file name '{name}'");
+    }
+    let path = root.join(name);
+    match first_link_below(root, &path) {
+        Some(link) => bail!("{} is a symlink", link.display()),
+        None => Ok(path),
+    }
+}
+
 /// First symlink from `root` to `path`.
 pub fn first_link_below(root: &Path, path: &Path) -> Option<PathBuf> {
     let rel = path.strip_prefix(root).ok()?;

@@ -17,6 +17,17 @@ use steam_vent_proto::steammessages_publishedfile_steamclient::{
 /// SteamID64 of individual account 0.
 const INDIVIDUAL_BASE: u64 = 76_561_197_960_265_728;
 
+/// Steam's name for an `EUserUGCList`.
+pub fn user_list_type(list: u32) -> Option<&'static str> {
+    Some(match list {
+        0 => "myfiles",
+        5 => "myfavorites",
+        6 => "mysubscriptions",
+        8 => "myfollowedfiles",
+        _ => return None,
+    })
+}
+
 /// One extra preview of an item.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UgcPreview {
@@ -263,11 +274,13 @@ impl SteamClient {
         ))
     }
 
-    /// Items an account published.
-    pub async fn ugc_published_by(
+    /// One of an account's item lists.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ugc_user_list(
         &self,
         app_id: u32,
         account: u32,
+        kind: &str,
         page: u32,
         tags: &[String],
         excluded: &[String],
@@ -279,7 +292,7 @@ impl SteamClient {
         request.set_appid(app_id);
         request.set_page(page.max(1));
         request.set_numperpage(per_page.clamp(1, 50));
-        request.set_type("myfiles".to_string());
+        request.set_type(kind.to_string());
         request.requiredtags = tags.to_vec();
         request.excludedtags = excluded.to_vec();
         request.set_return_tags(true);

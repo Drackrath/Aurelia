@@ -33,6 +33,7 @@ pub mod cmd {
     pub const UGC_FAVORITE: u8 = 181;
     pub const PUBLISH_CLOUD_ITEM: u8 = 182;
     pub const UPDATE_CLOUD_ITEM: u8 = 183;
+    pub const DELETE_FILE: u8 = 184;
     pub const PARTY_CREATE: u8 = 185;
     pub const PARTY_JOIN: u8 = 186;
     pub const PARTY_SLOTS: u8 = 187;
@@ -160,6 +161,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
             })
         }
         cmd::SHARE_FILE => GameCall::ShareFile(text(f)?),
+        cmd::DELETE_FILE => GameCall::DeleteCloudFile(text(f)?),
         cmd::SHARED_FILE => GameCall::SharedFile(f.u64()?),
         cmd::UGC_VOTE => GameCall::Vote {
             item: f.u64()?,
@@ -222,7 +224,7 @@ pub fn parse(command: u8, body: &[u8]) -> Option<GameCall> {
 
 /// Known command numbers.
 pub fn known(command: u8) -> bool {
-    matches!(command, cmd::STEAM_LEVEL..=cmd::UPDATE_CLOUD_ITEM | cmd::PARTY_CREATE..=cmd::FOLLOWING)
+    (cmd::STEAM_LEVEL..=cmd::FOLLOWING).contains(&command)
 }
 
 fn put_len(out: &mut Vec<u8>, n: usize) {

@@ -230,9 +230,11 @@ pub(crate) enum ConfigCommand {
             long,
             value_name = "MODE",
             long_help = "Let stand-in games write and delete Steam Cloud files \
-                (ISteamRemoteStorage). Off by default: games can only read their \
-                Cloud files. Written files reach Steam with the after-exit Cloud \
-                sync. Turning it on asks for confirmation."
+                (ISteamRemoteStorage). On by default. Written files reach Steam \
+                with the after-exit Cloud sync, or at once when the game shares \
+                or publishes them; deleted files are removed from Steam Cloud too. \
+                Off: games can only read their Cloud files. Turning it on asks for \
+                confirmation."
         )]
         cloud_write: Option<OnOffArg>,
         /// Let games publish Workshop items.

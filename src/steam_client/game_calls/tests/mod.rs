@@ -95,3 +95,23 @@ fn steam_id_request_is_fixed64() {
 }
 
 const SID: u64 = 76_561_197_960_287_930;
+
+#[test]
+fn shared_and_published_files_upload_first() {
+    let files = |call: GameCall| call.cloud_files();
+    assert_eq!(files(GameCall::ShareFile("a.sav".into())), ["a.sav"]);
+    let item = CloudItem {
+        file: Some("map.bin".into()),
+        preview: Some("map.png".into()),
+        ..CloudItem::default()
+    };
+    assert_eq!(
+        files(GameCall::PublishCloudItem(item)),
+        ["map.bin", "map.png"]
+    );
+    assert!(files(GameCall::DeleteCloudFile("a.sav".into())).is_empty());
+    assert_eq!(
+        GameCall::DeleteCloudFile("a.sav".into()).gate(),
+        Gate::Cloud
+    );
+}
