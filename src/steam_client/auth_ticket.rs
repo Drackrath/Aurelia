@@ -427,7 +427,12 @@ fn with_store<R>(session: i32, f: impl FnOnce(&mut AuthTickets) -> R) -> R {
     drop(servers);
     let mut guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     if guard.as_ref().is_none_or(|(id, _)| *id != session) {
-        *guard = Some((session, AuthTickets::new(Instant::now())));
+        let mut tickets = AuthTickets::new(Instant::now());
+        // Running games still hold old handles.
+        if let Some((_, old)) = guard.as_ref() {
+            tickets.next_handle = old.next_handle;
+        }
+        *guard = Some((session, tickets));
     }
     let (_, state) = guard.as_mut().expect("store just set");
     f(state)

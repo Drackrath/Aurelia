@@ -334,3 +334,10 @@ fn peer_tickets_list_and_end() {
     assert_eq!(event.handle, Some(again.handle));
     assert_eq!(state.tickets().len(), 1);
 }
+
+#[test]
+fn handles_survive_a_new_session() {
+    let begin = |session| with_store(session, |s| s.begin_peer(480, 1, 7, vec![1, 2, 3]).handle);
+    let before = begin(-9001);
+    assert!(begin(-9002) > before, "old handles are never reused");
+}
