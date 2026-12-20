@@ -1,3 +1,5 @@
+mod copies;
+
 use super::super::workshop_manifest::InstalledWorkshopItem;
 use super::*;
 use steam_vent_proto::steammessages_publishedfile_steamclient::published_file_details::{

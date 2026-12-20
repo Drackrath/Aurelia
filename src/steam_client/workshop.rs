@@ -1,6 +1,6 @@
 //! `SteamClient` methods for the Steam Workshop: published-file metadata
 //! (`PublishedFile.GetDetails`), collection expansion, subscription enumeration
-//! (`ClientUCMEnumerateUserSubscribedFilesWithUpdates`) and (un)subscribe.
+//! (`PublishedFile.GetUserFiles`) and (un)subscribe.
 //!
 //! Only metadata + subscription state live here; downloading a Workshop item's
 //! content (its SteamPipe depot manifest) is the install pipeline's job.
@@ -13,7 +13,6 @@ use crate::core::models::{
     WorkshopItemKind, WorkshopItemPage, WorkshopMedia,
 };
 use steam_vent_proto::enums::ECommentThreadType;
-use steam_vent_proto::steammessages_clientserver_ucm::CMsgClientUCMEnumerateUserSubscribedFilesWithUpdates;
 use steam_vent_proto::steammessages_community_steamclient::{
     CCommunity_GetCommentThread_Request, CCommunity_GetCommentThread_Response,
     CCommunity_PostCommentToThread_Request, CCommunity_PostCommentToThread_Response,
@@ -137,8 +136,71 @@ const PREVIEW_TYPE_IMAGE: u32 = 0;
 /// `k_EItemPreviewType_YouTubeVideo`.
 const PREVIEW_TYPE_YOUTUBE: u32 = 1;
 
+/// Subscriptions list; unset subscribes to nothing.
+const LIST_SUBSCRIBED: u32 = 1;
+
 /// Favourites list (probed live: 1 is subscriptions).
 const LIST_FAVORITED: u32 = 2;
+
+/// Subscribed items per page.
+const SUBSCRIBED_PAGE_SIZE: u32 = 100;
+
+/// Stops a list that never ends.
+const SUBSCRIBED_PAGES: u32 = 100;
+
+fn subscribe_request(id: u64, app_id: u32) -> CPublishedFile_Subscribe_Request {
+    let mut request = CPublishedFile_Subscribe_Request::new();
+    request.set_publishedfileid(id);
+    request.set_list_type(LIST_SUBSCRIBED);
+    request.set_appid(app_id as i32);
+    request.set_notify_client(true);
+    request
+}
+
+fn unsubscribe_request(id: u64, app_id: u32) -> CPublishedFile_Unsubscribe_Request {
+    let mut request = CPublishedFile_Unsubscribe_Request::new();
+    request.set_publishedfileid(id);
+    request.set_list_type(LIST_SUBSCRIBED);
+    request.set_appid(app_id as i32);
+    request.set_notify_client(true);
+    request
+}
+
+/// One page of our subscriptions.
+fn subscribed_request(
+    steam_id: u64,
+    app_id: u32,
+    page: u32,
+) -> CPublishedFile_GetUserFiles_Request {
+    let mut request = CPublishedFile_GetUserFiles_Request::new();
+    request.set_steamid(steam_id);
+    request.set_appid(app_id);
+    request.set_type("mysubscriptions".to_string());
+    request.set_page(page);
+    request.set_numperpage(SUBSCRIBED_PAGE_SIZE);
+    request.set_return_vote_data(false);
+    request.set_return_kv_tags(false);
+    request.set_return_short_description(false);
+    request
+}
+
+/// Collects new ids; false ends it.
+fn add_subscribed_page(
+    ids: &mut Vec<u64>,
+    response: &CPublishedFile_GetUserFiles_Response,
+) -> bool {
+    let before = ids.len();
+    for id in response
+        .publishedfiledetails
+        .iter()
+        .map(|d| d.publishedfileid())
+    {
+        if id != 0 && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids.len() > before && ids.len() < response.total() as usize
+}
 
 /// Main preview, then images and videos.
 fn detail_media(detail: &PublishedFileDetails) -> Vec<WorkshopMedia> {
@@ -630,34 +692,22 @@ impl SteamClient {
         Ok(result)
     }
 
-    /// Enumerate the logged-in user's subscribed Workshop published files for
-    /// `app_id`, returning their publishedfileids. Sent as a UCM *client*
-    /// message (a job), not a service method.
+    /// The logged-in user's subscribed Workshop items for `app_id`.
+    ///
+    /// The UCM enumerate message answers with an empty list.
     pub async fn fetch_subscribed_items(&self, app_id: u32) -> Result<Vec<u64>> {
         let connection = self.require_connection()?;
-
-        let mut request = CMsgClientUCMEnumerateUserSubscribedFilesWithUpdates::new();
-        request.set_app_id(app_id);
-        request.set_start_index(0);
-
-        let response: steam_vent_proto::steammessages_clientserver_ucm::CMsgClientUCMEnumerateUserSubscribedFilesWithUpdatesResponse = connection
-            .job(request)
-            .await
-            .context("failed enumerating subscribed Workshop files")?;
-
-        if response.eresult() != 1 {
-            tracing::warn!(
-                "EnumerateUserSubscribedFiles for app {app_id} returned eresult {}",
-                response.eresult()
-            );
+        let mut ids: Vec<u64> = Vec::new();
+        for page in 1..=SUBSCRIBED_PAGES {
+            let request = subscribed_request(u64::from(connection.steam_id()), app_id, page);
+            let response: CPublishedFile_GetUserFiles_Response = connection
+                .service_method(request)
+                .await
+                .context("failed listing subscribed Workshop items")?;
+            if !add_subscribed_page(&mut ids, &response) {
+                break;
+            }
         }
-
-        let ids: Vec<u64> = response
-            .subscribed_files
-            .iter()
-            .map(|f| f.published_file_id())
-            .filter(|&id| id != 0)
-            .collect();
         tracing::debug!(
             "user has {} subscribed Workshop items for app {app_id}",
             ids.len()
@@ -669,10 +719,7 @@ impl SteamClient {
     pub async fn subscribe_published_file(&self, id: u64, app_id: u32) -> Result<()> {
         let connection = self.require_connection()?;
 
-        let mut request = CPublishedFile_Subscribe_Request::new();
-        request.set_publishedfileid(id);
-        request.set_appid(app_id as i32);
-        request.set_notify_client(true);
+        let request = subscribe_request(id, app_id);
 
         let _response: CPublishedFile_Subscribe_Response = connection
             .service_method(request)
@@ -687,10 +734,7 @@ impl SteamClient {
     pub async fn unsubscribe_published_file(&self, id: u64, app_id: u32) -> Result<()> {
         let connection = self.require_connection()?;
 
-        let mut request = CPublishedFile_Unsubscribe_Request::new();
-        request.set_publishedfileid(id);
-        request.set_appid(app_id as i32);
-        request.set_notify_client(true);
+        let request = unsubscribe_request(id, app_id);
 
         let _response: CPublishedFile_Unsubscribe_Response = connection
             .service_method(request)

@@ -182,6 +182,44 @@ pub(crate) fn install_state(
     }
 }
 
+/// An item's record and content folder.
+type InstalledCopy = (super::workshop_manifest::InstalledWorkshopItem, PathBuf);
+
+/// Copies of an item across libraries.
+///
+/// Steam keeps items beside the game.
+pub(crate) fn installed_copies(
+    roots: &[PathBuf],
+    app_id: u32,
+    id: u64,
+) -> Result<Vec<InstalledCopy>> {
+    use super::workshop_manifest as manifest;
+    let mut found: Vec<InstalledCopy> = Vec::new();
+    for root in roots {
+        let folder = manifest::workshop_content_dir(root, app_id, id);
+        if !folder.is_dir() || found.iter().any(|(_, f)| *f == folder) {
+            continue;
+        }
+        let path = manifest::workshop_manifest_path(root, app_id);
+        let items = manifest::read_workshop_manifest(&path)?;
+        if let Some(record) = items.into_iter().find(|i| i.published_file_id == id) {
+            found.push((record, folder));
+        }
+    }
+    Ok(found)
+}
+
+/// State of the current copy, else first.
+pub(crate) fn best_copy(found: &[InstalledCopy], current_manifest: Option<u64>) -> UgcInstall {
+    let current = found
+        .iter()
+        .find(|(record, _)| Some(record.manifest_id) == current_manifest);
+    match current.or(found.first()) {
+        Some((record, folder)) => install_state(Some(record), folder, current_manifest),
+        None => UgcInstall::default(),
+    }
+}
+
 /// One `QueryFiles` page request.
 pub struct UgcPageQuery<'a> {
     pub query_type: u32,
@@ -303,20 +341,18 @@ impl SteamClient {
     /// Install state; manifest from Steam.
     pub async fn ugc_install_state(&self, app_id: u32, id: u64) -> Result<UgcInstall> {
         let cfg = load_launcher_config().await?;
-        let root = PathBuf::from(&cfg.steam_library_path);
-        let path = super::workshop_manifest::workshop_manifest_path(&root, app_id);
-        let items = super::workshop_manifest::read_workshop_manifest(&path)?;
-        let record = items.iter().find(|i| i.published_file_id == id);
-        let folder = super::workshop_manifest::workshop_content_dir(&root, app_id, id);
-        let current = match record {
-            Some(_) => self.ugc_details(&[id]).await.ok().and_then(|d| {
-                d.into_iter()
-                    .find(|d| d.id == id && d.result == 1)
-                    .map(|d| d.file)
-            }),
-            None => None,
-        };
-        Ok(install_state(record, &folder, current))
+        let ours = PathBuf::from(&cfg.steam_library_path);
+        let game = crate::core::paths::game_library_root(&cfg, app_id, None);
+        let found = installed_copies(&[ours, game], app_id, id)?;
+        if found.is_empty() {
+            return Ok(UgcInstall::default());
+        }
+        let current = self.ugc_details(&[id]).await.ok().and_then(|d| {
+            d.into_iter()
+                .find(|d| d.id == id && d.result == 1)
+                .map(|d| d.file)
+        });
+        Ok(best_copy(&found, current))
     }
 
     /// Downloads one item; waits.
