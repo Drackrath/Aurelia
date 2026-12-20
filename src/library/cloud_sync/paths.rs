@@ -24,7 +24,12 @@ pub struct CloudPathResolver {
     pub(super) steam_id: Option<u64>,
     /// Upload new `remote` folder files.
     pub(super) remote_uploads: bool,
+    /// Prefix used only by the stand-in.
+    pub(super) stand_in_prefix: bool,
 }
+
+/// Marks baselines of the stand-in prefix.
+const STAND_IN_KEY: &str = "stand-in:";
 
 impl CloudPathResolver {
     pub fn new(remote_root: PathBuf, install_dir: Option<PathBuf>) -> Self {
@@ -35,7 +40,39 @@ impl CloudPathResolver {
             overrides: Vec::new(),
             steam_id: None,
             remote_uploads: false,
+            stand_in_prefix: false,
         }
+    }
+
+    /// Whether only the stand-in uses this prefix.
+    #[must_use]
+    pub fn with_stand_in_prefix(mut self, on: bool) -> Self {
+        self.stand_in_prefix = on;
+        self
+    }
+
+    /// Baseline key; prefixes never share one.
+    pub(super) fn baseline_key(&self, name: &str, path: &Path) -> String {
+        let own = self.stand_in_prefix
+            && self
+                .wine_prefix
+                .as_deref()
+                .is_some_and(|prefix| path.starts_with(prefix));
+        if own {
+            format!("{STAND_IN_KEY}{name}")
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// Baseline whose file is gone everywhere.
+    pub(super) fn baseline_expired(&self, key: &str, in_cloud: impl Fn(&str) -> bool) -> bool {
+        let name = key.strip_prefix(STAND_IN_KEY).unwrap_or(key);
+        let Ok(path) = self.resolve(name) else {
+            return false;
+        };
+        // Other prefix: cannot tell.
+        self.baseline_key(name, &path) == key && !in_cloud(name) && !path.exists()
     }
 
     /// Also offer new `remote` files.

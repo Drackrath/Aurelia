@@ -18,6 +18,13 @@ pub struct CloudClient {
     pub(super) http: reqwest::Client,
 }
 
+/// A save's Cloud name and baseline key.
+#[derive(Clone, Copy)]
+pub(super) struct SaveName<'a> {
+    pub(super) cloud: &'a str,
+    pub(super) key: &'a str,
+}
+
 impl CloudClient {
     pub fn new(mut connection: Connection) -> Self {
         let steam_id = u64::from(connection.steam_id());
@@ -161,12 +168,29 @@ impl CloudClient {
             };
             let local = read_local_info(&local_path);
 
-            match plan_action(baseline.files.get(&name), local.as_ref(), cloud) {
+            let key = resolver.baseline_key(&name, &local_path);
+            let save = SaveName {
+                cloud: &name,
+                key: &key,
+            };
+
+            match plan_action(baseline.files.get(&key), local.as_ref(), cloud) {
+                PlannedAction::RemoteDeleted => {
+                    if let (ConflictPolicy::TakeLocal, Some(l)) = (policy, &local) {
+                        self.apply_upload(appid, save, &local_path, l, &mut baseline, &mut outcome)
+                            .await;
+                    } else {
+                        tracing::info!(
+                            "'{name}' was deleted from the Cloud elsewhere; local copy kept, \
+                             not uploaded"
+                        );
+                    }
+                }
                 PlannedAction::Skip => {
                     // In sync (or nothing to do) — record the agreed fingerprint so
                     // a later one-sided edit is recognised as such.
                     if let (Some(l), Some(_)) = (&local, cloud) {
-                        baseline.files.insert(name.clone(), l.as_baseline());
+                        baseline.files.insert(key, l.as_baseline());
                     }
                 }
                 PlannedAction::Download => {
@@ -178,7 +202,7 @@ impl CloudClient {
                         path: &local_path,
                         strict: resolver.strict_root(&local_path),
                     };
-                    self.apply_download(appid, &name, target, c, &mut baseline, &mut outcome)
+                    self.apply_download(appid, save, target, c, &mut baseline, &mut outcome)
                         .await;
                 }
                 PlannedAction::Upload => {
@@ -186,7 +210,7 @@ impl CloudClient {
                         continue;
                     }
                     let Some(l) = &local else { continue };
-                    self.apply_upload(appid, &name, &local_path, l, &mut baseline, &mut outcome)
+                    self.apply_upload(appid, save, &local_path, l, &mut baseline, &mut outcome)
                         .await;
                 }
                 PlannedAction::Conflict => {
@@ -213,7 +237,7 @@ impl CloudClient {
                             };
                             self.apply_download(
                                 appid,
-                                &name,
+                                save,
                                 target,
                                 c,
                                 &mut baseline,
@@ -224,7 +248,7 @@ impl CloudClient {
                         ConflictPolicy::TakeLocal => {
                             self.apply_upload(
                                 appid,
-                                &name,
+                                save,
                                 &local_path,
                                 l,
                                 &mut baseline,
@@ -237,6 +261,10 @@ impl CloudClient {
             }
         }
 
+        // A recreated save must upload again.
+        baseline
+            .files
+            .retain(|key, _| !resolver.baseline_expired(key, |name| remote_map.contains_key(name)));
         baseline.save(appid);
         Ok(outcome)
     }
@@ -247,13 +275,14 @@ impl CloudClient {
     pub(super) async fn apply_download(
         &self,
         appid: u32,
-        name: &str,
+        save: SaveName<'_>,
         target: LocalTarget<'_>,
         cloud: &CloudFileEntry,
         baseline: &mut SyncBaseline,
         outcome: &mut SyncOutcome,
     ) {
         let local_path = target.path;
+        let name = save.cloud;
         match self
             .download_to(appid, name, local_path, target.strict.as_deref(), cloud)
             .await
@@ -261,7 +290,7 @@ impl CloudClient {
             Ok(()) => {
                 baseline
                     .files
-                    .insert(name.to_string(), cloud_baseline(cloud, local_path));
+                    .insert(save.key.to_string(), cloud_baseline(cloud, local_path));
                 outcome.downloaded.push(name.to_string());
             }
             Err(e) => outcome.record_failure(name, "down", &e),
@@ -272,18 +301,21 @@ impl CloudClient {
     pub(super) async fn apply_upload(
         &self,
         appid: u32,
-        name: &str,
+        save: SaveName<'_>,
         local_path: &Path,
         local: &LocalInfo,
         baseline: &mut SyncBaseline,
         outcome: &mut SyncOutcome,
     ) {
+        let name = save.cloud;
         match self
             .upload_from(appid, name, local_path, local.timestamp)
             .await
         {
             Ok(()) => {
-                baseline.files.insert(name.to_string(), local.as_baseline());
+                baseline
+                    .files
+                    .insert(save.key.to_string(), local.as_baseline());
                 outcome.uploaded.push(name.to_string());
             }
             Err(e) => outcome.record_failure(name, "up", &e),

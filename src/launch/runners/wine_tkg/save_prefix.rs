@@ -52,6 +52,20 @@ pub fn launch_save_prefix(request: &SavePrefixRequest<'_>) -> PathBuf {
     runner_prefix(&layout, kind)
 }
 
+/// Whether only stand-in launches use `prefix`.
+pub fn is_stand_in_prefix(request: &SavePrefixRequest<'_>, prefix: &std::path::Path) -> bool {
+    if !request.config.aureliaworks {
+        return false;
+    }
+    let mut plain = request.config.clone();
+    plain.aureliaworks = false;
+    let usual = launch_save_prefix(&SavePrefixRequest {
+        config: &plain,
+        ..*request
+    });
+    usual != prefix
+}
+
 /// umu runs inside `WINEPREFIX` itself.
 fn umu_prefix(layout: &SteamLayout, umu_env: &[(String, String)]) -> PathBuf {
     umu_env

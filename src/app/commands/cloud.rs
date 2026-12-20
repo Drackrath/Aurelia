@@ -43,7 +43,11 @@ pub(crate) async fn cmd_cloud_sync(
     // Guard too, like play_game.
     if launcher_config.aureliaworks {
         use aurelia::launch::stand_in_guard as guard;
-        let categories = client.fetch_category_ids(app_id).await.ok().flatten();
+        // Guessing could sync the wrong prefix.
+        let categories = client
+            .fetch_category_ids(app_id)
+            .await
+            .context("could not tell which Wine prefix holds the saves")?;
         let anticheats = install_path
             .as_deref()
             .map(|p| aurelia::compat::anticheat::detect(std::path::Path::new(p)))
@@ -70,7 +74,7 @@ pub(crate) async fn cmd_cloud_sync(
         || !aurelia::core::paths::proton_compat_prefix(&launcher_config, app_id, install_dir)
             .join("drive_c")
             .is_dir();
-    let wine_prefix = save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+    let prefix_request = save_prefix::SavePrefixRequest {
         config: &launcher_config,
         app_id,
         install_path: install_dir,
@@ -79,7 +83,9 @@ pub(crate) async fn cmd_cloud_sync(
         steam_enabled,
         umu: aurelia::compat::umu::pinned(&launcher_config, app_id),
         umu_env: &[],
-    });
+    };
+    let wine_prefix = save_prefix::launch_save_prefix(&prefix_request);
+    let stand_in_prefix = save_prefix::is_stand_in_prefix(&prefix_request, &wine_prefix);
     // UFS rules and per-OS overrides.
     let ufs = client.fetch_ufs_config(app_id).await.unwrap_or_default();
     let target_os = cloud_target_os(&mut client, game.as_ref(), &launcher_config).await;
@@ -88,6 +94,7 @@ pub(crate) async fn cmd_cloud_sync(
         install_path.map(PathBuf::from),
     )
     .with_wine_prefix((target_os == "windows").then(|| wine_prefix.clone()))
+    .with_stand_in_prefix(stand_in_prefix)
     .with_root_overrides(&ufs.root_overrides, target_os)
     .with_steam_id(cloud.steam_id());
 

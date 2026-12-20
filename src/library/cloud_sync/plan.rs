@@ -93,6 +93,8 @@ pub(super) enum PlannedAction {
     Download,
     /// The local copy is the one that moved on — push it.
     Upload,
+    /// Synced before, then deleted from Cloud.
+    RemoteDeleted,
     /// Both copies changed independently — needs a Take-Cloud/Take-Local decision.
     Conflict,
 }
@@ -188,6 +190,10 @@ pub(super) fn plan_action(
                 }
             }
         },
+        // Unchanged since synced: deleted elsewhere.
+        (Some(l), None) if baseline.is_some_and(|b| hash_eq(&b.hash, &l.hash)) => {
+            PlannedAction::RemoteDeleted
+        }
         // Present on only one side: move it the only way it can go.
         (Some(_), None) => PlannedAction::Upload,
         (None, Some(_)) => PlannedAction::Download,

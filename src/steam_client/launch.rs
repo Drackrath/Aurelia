@@ -664,7 +664,7 @@ impl SteamClient {
             // Native builds have no prefix.
             let wine_prefix = chosen_proton_path.map(|proton| {
                 use crate::launch::runners::wine_tkg::save_prefix;
-                save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+                let request = save_prefix::SavePrefixRequest {
                     config: &launcher_config,
                     app_id: app.app_id,
                     install_path: app.install_path.as_deref().map(std::path::Path::new),
@@ -675,11 +675,17 @@ impl SteamClient {
                         || umu.is_set()
                         || crate::compat::umu::pinned(&launcher_config, app.app_id),
                     umu_env: &umu.env,
-                })
+                };
+                let prefix = save_prefix::launch_save_prefix(&request);
+                let own = save_prefix::is_stand_in_prefix(&request, &prefix);
+                (prefix, own)
             });
+            let stand_in_prefix = wine_prefix.as_ref().is_some_and(|(_, own)| *own);
+            let wine_prefix = wine_prefix.map(|(prefix, _)| prefix);
             let resolver =
                 CloudPathResolver::new(remote_root, app.install_path.as_ref().map(PathBuf::from))
                     .with_wine_prefix(wine_prefix)
+                    .with_stand_in_prefix(stand_in_prefix)
                     .with_root_overrides(&ufs.root_overrides, target_os)
                     .with_steam_id(client.steam_id())
                     .with_remote_uploads(super::remote_storage::stand_in_cloud_writes(
