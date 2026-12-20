@@ -484,6 +484,12 @@ impl SteamClient {
         if stand_in && steam_enabled {
             tracing::warn!("{}", crate::launch::stand_in_guard::REPLACES_STEAM_NOTE);
         }
+        if stand_in
+            && let Some(warning) =
+                crate::launch::stand_in_guard::switched_off_warning(&launcher_config)
+        {
+            tracing::warn!("{warning}");
+        }
         steam_enabled =
             crate::launch::stand_in_guard::wants_valve_steam(steam_enabled, true, stand_in);
 

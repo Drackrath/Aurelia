@@ -180,3 +180,18 @@ fn refused_auto_game_uses_the_compat_prefix() {
     let after = crate::core::paths::stand_in_save_prefix(&cfg, None, &compat, None, &master);
     assert_eq!(after, None, "falls back to the normal prefix rules");
 }
+
+#[test]
+fn warns_about_switches_turned_off() {
+    let mut config = LauncherConfig::default();
+    assert_eq!(switched_off_warning(&config), None);
+    config.aureliaworks_stats_writes = false;
+    config.aureliaworks_cloud_write = false;
+    let warning = switched_off_warning(&config).unwrap();
+    assert!(warning.contains("unstable"), "{warning}");
+    assert!(
+        warning.ends_with("aurelia config aureliaworks --stats-writes on --cloud-write on"),
+        "{warning}"
+    );
+    assert!(!warning.contains("--ticket-check"), "{warning}");
+}

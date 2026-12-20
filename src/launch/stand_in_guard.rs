@@ -66,6 +66,28 @@ pub fn evaluate(app_id: u32, found: Vec<Protection>, config: &LauncherConfig) ->
     }
 }
 
+/// Warning while recommended switches are off.
+pub fn switched_off_warning(config: &LauncherConfig) -> Option<String> {
+    let off: Vec<&str> = [
+        (config.aureliaworks_ticket_check, "--ticket-check"),
+        (config.aureliaworks_stats_writes, "--stats-writes"),
+        (config.aureliaworks_cloud_write, "--cloud-write"),
+        (config.aureliaworks_workshop_publish, "--workshop-publish"),
+    ]
+    .into_iter()
+    .filter_map(|(on, flag)| (!on).then_some(flag))
+    .collect();
+    if off.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "stand-in: {} off. Games expect these to work and can become unstable or lose \
+         progress without them. Turn back on: aurelia config aureliaworks {} on",
+        off.join(", "),
+        off.join(" on ")
+    ))
+}
+
 /// Logged when `--steam` is dropped.
 pub const REPLACES_STEAM_NOTE: &str = "stand-in: replaces Steam for this launch; not starting or \
      bridging to Valve's Steam client (Family Sharing is answered by the daemon)";

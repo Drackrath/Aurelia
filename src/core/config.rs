@@ -272,10 +272,16 @@ pub struct LauncherConfig {
     )]
     pub aureliaworks_cloud_write: bool,
     /// Games may store stats, achievements.
-    #[serde(default, alias = "steamworks_stats_writes")]
+    #[serde(
+        default = "crate::core::models::default_true",
+        alias = "steamworks_stats_writes"
+    )]
     pub aureliaworks_stats_writes: bool,
     /// Games may create, edit Workshop items.
-    #[serde(default, alias = "steamworks_workshop_publish")]
+    #[serde(
+        default = "crate::core::models::default_true",
+        alias = "steamworks_workshop_publish"
+    )]
     pub aureliaworks_workshop_publish: bool,
     /// Steam cell id to download from; 0 automatic.
     #[serde(default)]
@@ -402,8 +408,8 @@ impl Default for LauncherConfig {
             aureliaworks_path: None,
             aureliaworks_allowed_protected: Vec::new(),
             aureliaworks_cloud_write: true,
-            aureliaworks_stats_writes: false,
-            aureliaworks_workshop_publish: false,
+            aureliaworks_stats_writes: true,
+            aureliaworks_workshop_publish: true,
             download_region: 0,
             dlc_list_cache_secs: DLC_LIST_TTL_SECS,
             dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,

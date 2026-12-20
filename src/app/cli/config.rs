@@ -201,8 +201,8 @@ pub(crate) enum ConfigCommand {
             value_name = "on|off",
             long_help = "Before a stand-in launch, report the game as playing and ask \
                 Steam for its app ownership ticket; refuse the launch when Steam issues \
-                none (default on). Turn off for games that run without Steam auth, or \
-                use `play --no-ticket-check` once."
+                none. On by default; keep it on. For a game that runs without Steam \
+                auth, use `play --no-ticket-check` once."
         )]
         ticket_check: Option<OnOffArg>,
         /// Let games write stats and achievements.
@@ -211,7 +211,8 @@ pub(crate) enum ConfigCommand {
             value_name = "on|off",
             long_help = "Let games store stats and unlock achievements on the \
                 account through the stand-in (StoreStats, SetAchievement, \
-                ResetAllStats). Off by default: games read stats but writes fail."
+                ResetAllStats). On by default. Off: games read stats but writes fail, \
+                which can make them unstable."
         )]
         stats_writes: Option<OnOffArg>,
         /// Allow one anti-cheat game anyway.
@@ -233,8 +234,8 @@ pub(crate) enum ConfigCommand {
                 (ISteamRemoteStorage). On by default. Written files reach Steam \
                 with the after-exit Cloud sync, or at once when the game shares \
                 or publishes them; deleted files are removed from Steam Cloud too. \
-                Off: games can only read their Cloud files. Turning it on asks for \
-                confirmation."
+                Off: games can only read their Cloud files, which can make them \
+                unstable or lose progress."
         )]
         cloud_write: Option<OnOffArg>,
         /// Let games publish Workshop items.
@@ -243,7 +244,8 @@ pub(crate) enum ConfigCommand {
             value_name = "on|off",
             long_help = "Let stand-in games create Workshop items, upload their \
                 content and previews, and change their details (ISteamUGC \
-                CreateItem, SubmitItemUpdate). Off by default."
+                CreateItem, SubmitItemUpdate). On by default. Off: these calls fail, \
+                which can make games unstable."
         )]
         workshop_publish: Option<OnOffArg>,
         /// Skip the confirmation prompt.

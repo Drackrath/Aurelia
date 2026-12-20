@@ -111,13 +111,19 @@ fn stand_in_path_follows_the_moved_folder() {
 }
 
 #[test]
-fn cloud_writes_default_on() {
-    assert!(LauncherConfig::default().aureliaworks_cloud_write);
+fn recommended_switches_default_on() {
     let mut value = serde_json::to_value(LauncherConfig::default()).unwrap();
-    value
-        .as_object_mut()
-        .unwrap()
-        .remove("aureliaworks_cloud_write");
+    let obj = value.as_object_mut().unwrap();
+    for key in [
+        "aureliaworks_ticket_check",
+        "aureliaworks_stats_writes",
+        "aureliaworks_cloud_write",
+        "aureliaworks_workshop_publish",
+    ] {
+        let default = obj.remove(key);
+        assert_eq!(default, Some(serde_json::json!(true)), "{key}");
+    }
     let c = parse_launcher_config(&value.to_string()).unwrap();
-    assert!(c.aureliaworks_cloud_write, "missing key means on");
+    assert!(c.aureliaworks_ticket_check && c.aureliaworks_stats_writes);
+    assert!(c.aureliaworks_cloud_write && c.aureliaworks_workshop_publish);
 }

@@ -533,14 +533,6 @@ pub(crate) struct AureliaworksArgs {
     pub yes: bool,
 }
 
-/// Warning before enabling Cloud writes.
-pub(crate) fn cloud_write_enable_prompt() -> String {
-    "Let stand-in games write and delete their Steam Cloud files? Files they \
-     write are uploaded by the Cloud sync after the game exits; a game that \
-     writes a broken save spreads it to every device. [y/N] "
-        .to_string()
-}
-
 /// `config aureliaworks [on|off] [--path]`.
 pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) -> Result<()> {
     // Move an old install folder first.
@@ -548,10 +540,6 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
     if let Some(app_id) = args.allow {
         let prompt = aurelia::launch::stand_in_guard::allow_prompt(app_id);
         confirm_write("allow an anti-cheat game", &prompt, args.yes, json)?;
-    }
-    if matches!(args.cloud_write, Some(OnOffArg::On)) {
-        let prompt = cloud_write_enable_prompt();
-        confirm_write("enable Cloud writes", &prompt, args.yes, json)?;
     }
     let AureliaworksArgs {
         mode,
@@ -635,6 +623,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         .aureliaworks_path
         .clone()
         .or_else(|| default_dir.clone());
+    let warning = aurelia::launch::stand_in_guard::switched_off_warning(&config);
     if json {
         print_json(&serde_json::json!({
             "aureliaworks": config.aureliaworks,
@@ -651,6 +640,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
             "aureliaworks_workshop_publish": config.aureliaworks_workshop_publish,
             "aureliaworks_steam_install": config.aureliaworks_steam_install,
             "aureliaworks_ticket_check": config.aureliaworks_ticket_check,
+            "warning": warning,
         }));
         return Ok(());
     }
@@ -705,6 +695,12 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         "off"
     };
     cli_println!("Workshop publishing: {publish}");
+    let cloud = if config.aureliaworks_cloud_write {
+        "on (games may write and delete their Cloud files)"
+    } else {
+        "off (games read Cloud files only)"
+    };
+    cli_println!("Cloud writes: {cloud}");
     if !config.aureliaworks_allowed_protected.is_empty() {
         let ids: Vec<String> = config
             .aureliaworks_allowed_protected
@@ -712,6 +708,9 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
             .map(u32::to_string)
             .collect();
         cli_println!("Anti-cheat games allowed: {}", ids.join(", "));
+    }
+    if let Some(warning) = warning {
+        cli_eprintln!("Warning: {warning}");
     }
     if changed {
         cli_println!("Saved. Applies to the next launch.");
