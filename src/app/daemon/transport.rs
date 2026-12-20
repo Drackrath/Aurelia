@@ -12,11 +12,11 @@ pub fn endpoint() -> String {
 
 /// Endpoint suffix for non-default config.
 fn config_dir_tag() -> Option<String> {
-    let dir = std::env::var_os("AURELIA_CONFIG_DIR").filter(|v| !v.is_empty())?;
-    let default = aurelia::core::config::home_dir()
+    let dir = aurelia::core::config::config_dir().ok()?;
+    let default = aurelia::core::config::home_config_dir()
         .ok()
-        .map(|h| canonical(&h.join(".config").join("Aurelia")));
-    config_tag_for(&canonical(std::path::Path::new(&dir)), default.as_deref())
+        .map(|d| canonical(&d));
+    config_tag_for(&canonical(&dir), default.as_deref())
 }
 
 /// Canonical path, else the input.

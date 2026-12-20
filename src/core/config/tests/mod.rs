@@ -4,3 +4,4 @@ mod round_trip;
 mod stand_in_keys;
 mod test_dir;
 mod unknown_keys;
+mod xdg_dir;

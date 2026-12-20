@@ -525,9 +525,31 @@ pub fn config_dir() -> Result<PathBuf> {
             std::sync::LazyLock::new(|| tempfile::tempdir().expect("test config dir").keep());
         Ok(TEST_DIR.clone())
     }
-    // Joined per component so Windows paths don't mix separators.
     #[cfg(not(test))]
+    resolve_config_dir(std::env::var_os("XDG_CONFIG_HOME"), home_config_dir())
+}
+
+/// `~/.config/Aurelia`, ignoring `XDG_CONFIG_HOME`.
+pub fn home_config_dir() -> Result<PathBuf> {
+    // Per component: no mixed Windows separators.
     Ok(home_dir()?.join(".config").join("Aurelia"))
+}
+
+/// XDG dir, unless only `~/.config/Aurelia` exists.
+fn resolve_config_dir(
+    xdg: Option<std::ffi::OsString>,
+    home_config: Result<PathBuf>,
+) -> Result<PathBuf> {
+    // The spec ignores relative paths.
+    let Some(xdg) = xdg.map(PathBuf::from).filter(|p| p.is_absolute()) else {
+        return home_config;
+    };
+    let dir = xdg.join("Aurelia");
+    match home_config {
+        // Keep existing sessions and prefixes.
+        Ok(old) if !dir.exists() && old.is_dir() => Ok(old),
+        _ => Ok(dir),
+    }
 }
 
 pub async fn ensure_config_dirs() -> Result<()> {
