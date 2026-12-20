@@ -80,10 +80,11 @@ fn refusals_end_the_queue() {
     let store = store(&dir);
     store.save(480, &stats()).unwrap();
     store.enqueue(480, &[(1, 9)]).unwrap();
+    let sent = store.queue(480).unwrap();
     for _ in 1..MAX_TRIES {
-        assert!(!store.refused(480).unwrap());
+        assert!(!store.refused(480, &sent).unwrap());
     }
-    assert!(store.refused(480).unwrap());
+    assert!(store.refused(480, &sent).unwrap());
     assert!(store.waiting().is_empty());
 }
 
@@ -109,4 +110,31 @@ fn accounts_do_not_mix() {
     store(&dir).save(480, &stats()).unwrap();
     let other = StatsStore::new(dir.path(), ACCOUNT + 1);
     assert!(other.load(480).is_none());
+}
+
+#[test]
+fn changes_made_while_sending_stay_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    store.save(480, &stats()).unwrap();
+    store.enqueue(480, &[(1, 9), (10, 0b011)]).unwrap();
+    let sent = store.queue(480).unwrap();
+    store.enqueue(480, &[(10, 0b111)]).unwrap();
+    store.done(480, &sent);
+    let left = store.queue(480).unwrap().changes;
+    assert_eq!(left.len(), 1, "sent stat is gone");
+    assert_eq!((left[&10].value, left[&10].base), (0b111, 0b011));
+    store.done(480, &store.queue(480).unwrap());
+    assert!(store.waiting().is_empty());
+}
+
+#[test]
+fn online_stores_replace_queued_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    store.save(480, &stats()).unwrap();
+    store.enqueue(480, &[(1, 9), (10, 0b011)]).unwrap();
+    store.superseded(480, &[(1, 12)]);
+    let left = store.queue(480).unwrap().changes;
+    assert!(!left.contains_key(&1) && left.contains_key(&10));
 }

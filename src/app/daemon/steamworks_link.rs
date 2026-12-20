@@ -87,6 +87,7 @@ pub async fn store_own<B: Backend>(
         {
             Ok(outcome) => {
                 if let Some(store) = store.filter(|_| outcome.eresult == OK) {
+                    store.superseded(app_id, &changes);
                     store.stored(app_id, &changes, &outcome, now_rtime());
                 }
                 return Ok(outcome);
@@ -132,12 +133,12 @@ pub async fn drain_app<B: Backend>(backend: &B, account: u64, app_id: u32) {
     };
     let changes = stats_store::merge(&fresh, &queue);
     if changes.is_empty() {
-        return store.done(app_id);
+        return store.done(app_id, &queue);
     }
     let sent = backend.store_stats(app_id, fresh.crc, false, changes.clone());
     match sent.await {
         Ok(outcome) if outcome.eresult == OK => {
-            store.done(app_id);
+            store.done(app_id, &queue);
             if store.save(app_id, &fresh).is_ok() {
                 store.stored(app_id, &changes, &outcome, now_rtime());
             }
@@ -149,7 +150,7 @@ pub async fn drain_app<B: Backend>(backend: &B, account: u64, app_id: u32) {
             );
         }
         Ok(outcome) => {
-            let dropped = store.refused(app_id).unwrap_or(false);
+            let dropped = store.refused(app_id, &queue).unwrap_or(false);
             tracing::warn!(
                 app_id,
                 eresult = outcome.eresult,
@@ -220,6 +221,8 @@ pub async fn watch<B: Backend>(
         }
         drain_app(&*conn.backend, conn.account, conn.app_id).await;
         conn.online.store(true, Ordering::SeqCst);
+        // Stores queued during the first run.
+        drain_app(&*conn.backend, conn.account, conn.app_id).await;
         tracing::info!(app_id = conn.app_id, "steamworks: game is online");
         let _ = conn.push_tx.send(push(true));
         wait = RETRY_FIRST;

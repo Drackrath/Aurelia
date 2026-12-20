@@ -29,6 +29,13 @@ pub struct Queue {
     pub tries: u32,
 }
 
+/// Queue edits never interleave.
+static QUEUE_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn edit_queue() -> std::sync::MutexGuard<'static, ()> {
+    QUEUE_EDIT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// One account's folder.
 #[derive(Debug, Clone)]
 pub struct StatsStore {
@@ -145,6 +152,7 @@ impl StatsStore {
 
     /// Keeps changes; false without known stats.
     pub fn enqueue(&self, app_id: u32, changes: &[(u32, u32)]) -> Result<bool> {
+        let _edit = edit_queue();
         let Some(known) = self.load(app_id) else {
             return Ok(false);
         };
@@ -179,19 +187,55 @@ impl StatsStore {
         files.flatten().filter_map(app).collect()
     }
 
-    /// Steam has the queue.
-    pub fn done(&self, app_id: u32) {
-        let _ = std::fs::remove_file(self.queue_path(app_id));
+    /// Steam has `sent`; later changes stay.
+    pub fn done(&self, app_id: u32, sent: &Queue) {
+        let _edit = edit_queue();
+        self.remove_sent(app_id, sent);
+    }
+
+    fn remove_sent(&self, app_id: u32, sent: &Queue) {
+        let mut queue = self.queue(app_id).unwrap_or_default();
+        queue.tries = 0;
+        queue.changes.retain(|id, change| {
+            let Some(sent) = sent.changes.get(id) else {
+                return true;
+            };
+            change.base = sent.value;
+            change.value != sent.value
+        });
+        self.replace_queue(app_id, &queue);
+    }
+
+    /// A newer online store replaced these.
+    pub fn superseded(&self, app_id: u32, changes: &[(u32, u32)]) {
+        let _edit = edit_queue();
+        let Some(mut queue) = self.queue(app_id) else {
+            return;
+        };
+        for (id, _) in changes {
+            queue.changes.remove(id);
+        }
+        self.replace_queue(app_id, &queue);
+    }
+
+    /// An empty queue has no file.
+    fn replace_queue(&self, app_id: u32, queue: &Queue) {
+        if queue.changes.is_empty() {
+            let _ = std::fs::remove_file(self.queue_path(app_id));
+        } else if let Err(e) = self.write_queue(app_id, queue) {
+            tracing::warn!(app_id, "stats queue not saved: {e:#}");
+        }
     }
 
     /// Counts a refusal; true when dropped.
-    pub fn refused(&self, app_id: u32) -> Result<bool> {
+    pub fn refused(&self, app_id: u32, sent: &Queue) -> Result<bool> {
+        let _edit = edit_queue();
         let Some(mut queue) = self.queue(app_id) else {
             return Ok(true);
         };
         queue.tries += 1;
         if queue.tries >= MAX_TRIES {
-            self.done(app_id);
+            self.remove_sent(app_id, sent);
             return Ok(true);
         }
         self.write_queue(app_id, &queue)?;
