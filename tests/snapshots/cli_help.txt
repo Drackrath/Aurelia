@@ -520,6 +520,9 @@ Options:
       --path <PATH>
           Install a built stand-in into Aurelia's own directory. PATH is a libsteamclient.so of any name (its ELF header picks sdk64 or sdk32), a steamclient DLL (its PE machine picks win64/steamclient64.dll or win32/steamclient.dll), the aureliaworks-host.exe helper, a directory in that layout, or an aureliaworks checkout or its target directory (Linux and x86_64/i686-pc-windows-gnu release builds are taken when built). Libraries must export CreateInterface. They are copied, so later rebuilds need --path again. Does not turn the stand-in on. Pass "" to drop a custom directory from older versions.
 
+      --install
+          Download the latest aureliaworks release from GitHub and install it into Aurelia's own directory: the 64-bit and 32-bit .so files (Linux only), the 64-bit Wine DLL and its helper. Every file is checked against the release's SHA256SUMS before any is installed. Run it again to update. Does not turn the stand-in on; add `on` or `auto` for that. Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup.
+
       --steam-install <host|in-wine|auto>
           Which Steam install stand-in launches pair with. `in-wine`: Aurelia's in-Wine Steam prefix (its steamclient DLLs are shadowed with Proton-ready ones for the launch). `host`: the host Steam's compatdata prefix, with Proton installing Valve's steamclient files from the host Steam. `auto` (default): in-wine if installed, else host.
 

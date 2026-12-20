@@ -184,6 +184,18 @@ pub(crate) enum ConfigCommand {
                 Pass \"\" to drop a custom directory from older versions."
         )]
         path: Option<String>,
+        /// Download and install the latest release.
+        #[arg(
+            long,
+            conflicts_with = "path",
+            long_help = "Download the latest aureliaworks release from GitHub and install \
+                it into Aurelia's own directory: the 64-bit and 32-bit .so files (Linux \
+                only), the 64-bit Wine DLL and its helper. Every file is checked against \
+                the release's SHA256SUMS before any is installed. Run it again to \
+                update. Does not turn the stand-in on; add `on` or `auto` for that. \
+                Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup."
+        )]
+        install: bool,
         /// Steam install stand-in launches use.
         #[arg(
             long,

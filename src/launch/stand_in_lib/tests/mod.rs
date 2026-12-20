@@ -64,11 +64,11 @@ fn fixture(wide: bool, machine: u16, symbols: &[(&str, bool)]) -> Vec<u8> {
     out
 }
 
-fn lib64() -> Vec<u8> {
+pub(crate) fn lib64() -> Vec<u8> {
     fixture(true, 62, &[("malloc", false), (ENTRY_SYMBOL, true)])
 }
 
-fn lib32() -> Vec<u8> {
+pub(crate) fn lib32() -> Vec<u8> {
     fixture(false, 3, &[(ENTRY_SYMBOL, true)])
 }
 

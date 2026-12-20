@@ -193,6 +193,11 @@ impl Resolved {
         self.slots().iter().all(|(slot, _)| slot.is_none())
     }
 
+    /// The slot installed at `rel`.
+    pub(crate) fn has(&self, rel: &str) -> bool {
+        self.slots().iter().any(|(f, at)| *at == rel && f.is_some())
+    }
+
     /// Slots with their install paths.
     fn slots(&self) -> [(&Option<PathBuf>, &'static str); 5] {
         [
@@ -430,7 +435,7 @@ pub fn verify(lib: &Path) -> Result<()> {
     if !lib.is_file() {
         bail!(
             "stand-in library {} is missing; reinstall it with \
-             `aurelia config aureliaworks --path <libsteamclient.so>`",
+             `aurelia config aureliaworks --install` (or `--path <libsteamclient.so>`)",
             lib.display()
         );
     }
@@ -438,7 +443,7 @@ pub fn verify(lib: &Path) -> Result<()> {
     let expected = std::fs::read_to_string(&sidecar).map_err(|_| {
         anyhow!(
             "no recorded hash for the stand-in library {} ({} missing); reinstall it with \
-             `aurelia config aureliaworks --path <libsteamclient.so>`",
+             `aurelia config aureliaworks --install` (or `--path <libsteamclient.so>`)",
             lib.display(),
             sidecar.display()
         )
@@ -524,4 +529,4 @@ pub fn remap_old_dir(path: &Path, base: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

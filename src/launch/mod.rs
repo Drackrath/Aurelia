@@ -12,6 +12,7 @@ pub mod shaders;
 pub mod stages;
 pub mod stand_in_auto;
 pub mod stand_in_dll;
+pub mod stand_in_download;
 pub mod stand_in_guard;
 pub mod stand_in_install;
 pub mod stand_in_lib;

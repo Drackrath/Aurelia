@@ -73,7 +73,7 @@ fn apply_sets_the_launch_flag_only() {
 fn notes_name_the_path_and_reason() {
     assert!(Choice::StandIn.note().unwrap().starts_with("stand-in:"));
     assert!(Choice::SteamRunning.note().unwrap().contains("running"));
-    assert!(Choice::NotInstalled.note().unwrap().contains("--path"));
+    assert!(Choice::NotInstalled.note().unwrap().contains("--install"));
     let note = Choice::Unverified.note().unwrap();
     assert!(
         note.contains("hash") && note.contains("normal way"),

@@ -68,6 +68,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "daemon.owner_pid",
     // `overlay` streams stand-in game requests.
     "overlay.events",
+    // `config aureliaworks --install` downloads releases.
+    "aureliaworks.install",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

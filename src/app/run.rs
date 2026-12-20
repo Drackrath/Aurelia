@@ -723,6 +723,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::Aureliaworks {
                 mode,
                 path,
+                install,
                 stats_writes,
                 allow,
                 disallow,
@@ -736,6 +737,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                     AureliaworksArgs {
                         mode,
                         path,
+                        install,
                         steam_install,
                         ticket_check,
                         stats_writes,

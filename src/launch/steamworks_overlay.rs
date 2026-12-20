@@ -283,8 +283,8 @@ pub fn resolve_client_libs(path: &Path) -> Result<ClientLibs, LaunchError> {
         return Err(LaunchError::new(
             LaunchErrorKind::Dependency,
             format!(
-                "aureliaworks is on but {} is missing; build aureliaworks \
-                 and install it with `aurelia config aureliaworks --path \
+                "aureliaworks is on but {} is missing; run `aurelia config aureliaworks \
+                 --install`, or pass your own build with `--path \
                  <libsteamclient.so or checkout>`",
                 sdk64.display()
             ),
