@@ -364,7 +364,9 @@ pins a Proton version per game, and can route launches through
 
 Yes. Native Mac builds run directly, including games whose launch entry is an `.app` bundle.
 Windows builds run through the [Steam-Wine](https://github.com/Drackrath/Aurelia/wiki/Steam-Wine)
-client (`aurelia steam-wine install`). Steam Cloud saves sync and running games are tracked
+client (`aurelia steam-wine install`), or standalone with `--steam-mode none` or
+`--proton <wine build>`. The experimental aureliaworks stand-in works only with standalone
+launches. Steam Cloud saves sync and running games are tracked
 on macOS just as on Linux. Proton, umu-launcher and luxtorpeda are Linux-only.
 
 ### Do I need the official Steam client installed?

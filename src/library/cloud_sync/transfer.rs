@@ -18,6 +18,13 @@ pub struct CloudClient {
     pub(super) http: reqwest::Client,
 }
 
+/// A save's Cloud name and baseline key.
+#[derive(Clone, Copy)]
+pub(super) struct SaveName<'a> {
+    pub(super) cloud: &'a str,
+    pub(super) key: &'a str,
+}
+
 impl CloudClient {
     pub fn new(mut connection: Connection) -> Self {
         let steam_id = u64::from(connection.steam_id());
@@ -126,7 +133,10 @@ impl CloudClient {
         // surface that aren't in the cloud yet (so first-time uploads are included).
         let mut names: BTreeSet<String> = remote_map.keys().cloned().collect();
         let mut local_only: HashMap<String, PathBuf> = HashMap::new();
-        for (cloud_name, local_path) in discover_local_saves(specs, resolver) {
+        let found = discover_local_saves(specs, resolver)
+            .into_iter()
+            .chain(resolver.remote_files());
+        for (cloud_name, local_path) in found {
             if !remote_map.contains_key(&cloud_name) {
                 names.insert(cloud_name.clone());
                 local_only.insert(cloud_name, local_path);
@@ -158,12 +168,29 @@ impl CloudClient {
             };
             let local = read_local_info(&local_path);
 
-            match plan_action(baseline.files.get(&name), local.as_ref(), cloud) {
+            let key = resolver.baseline_key(&name, &local_path);
+            let save = SaveName {
+                cloud: &name,
+                key: &key,
+            };
+
+            match plan_action(baseline.files.get(&key), local.as_ref(), cloud) {
+                PlannedAction::RemoteDeleted => {
+                    if let (ConflictPolicy::TakeLocal, Some(l)) = (policy, &local) {
+                        self.apply_upload(appid, save, &local_path, l, &mut baseline, &mut outcome)
+                            .await;
+                    } else {
+                        tracing::info!(
+                            "'{name}' was deleted from the Cloud elsewhere; local copy kept, \
+                             not uploaded"
+                        );
+                    }
+                }
                 PlannedAction::Skip => {
                     // In sync (or nothing to do) — record the agreed fingerprint so
                     // a later one-sided edit is recognised as such.
                     if let (Some(l), Some(_)) = (&local, cloud) {
-                        baseline.files.insert(name.clone(), l.as_baseline());
+                        baseline.files.insert(key, l.as_baseline());
                     }
                 }
                 PlannedAction::Download => {
@@ -171,7 +198,11 @@ impl CloudClient {
                         continue; // a pending down-change we're not applying now
                     }
                     let Some(c) = cloud else { continue };
-                    self.apply_download(appid, &name, &local_path, c, &mut baseline, &mut outcome)
+                    let target = LocalTarget {
+                        path: &local_path,
+                        strict: resolver.strict_root(&local_path),
+                    };
+                    self.apply_download(appid, save, target, c, &mut baseline, &mut outcome)
                         .await;
                 }
                 PlannedAction::Upload => {
@@ -179,7 +210,7 @@ impl CloudClient {
                         continue;
                     }
                     let Some(l) = &local else { continue };
-                    self.apply_upload(appid, &name, &local_path, l, &mut baseline, &mut outcome)
+                    self.apply_upload(appid, save, &local_path, l, &mut baseline, &mut outcome)
                         .await;
                 }
                 PlannedAction::Conflict => {
@@ -200,10 +231,14 @@ impl CloudClient {
                             });
                         }
                         ConflictPolicy::TakeCloud => {
+                            let target = LocalTarget {
+                                path: &local_path,
+                                strict: resolver.strict_root(&local_path),
+                            };
                             self.apply_download(
                                 appid,
-                                &name,
-                                &local_path,
+                                save,
+                                target,
                                 c,
                                 &mut baseline,
                                 &mut outcome,
@@ -213,7 +248,7 @@ impl CloudClient {
                         ConflictPolicy::TakeLocal => {
                             self.apply_upload(
                                 appid,
-                                &name,
+                                save,
                                 &local_path,
                                 l,
                                 &mut baseline,
@@ -226,6 +261,10 @@ impl CloudClient {
             }
         }
 
+        // A recreated save must upload again.
+        baseline
+            .files
+            .retain(|key, _| !resolver.baseline_expired(key, |name| remote_map.contains_key(name)));
         baseline.save(appid);
         Ok(outcome)
     }
@@ -236,17 +275,22 @@ impl CloudClient {
     pub(super) async fn apply_download(
         &self,
         appid: u32,
-        name: &str,
-        local_path: &Path,
+        save: SaveName<'_>,
+        target: LocalTarget<'_>,
         cloud: &CloudFileEntry,
         baseline: &mut SyncBaseline,
         outcome: &mut SyncOutcome,
     ) {
-        match self.download_to(appid, name, local_path, cloud).await {
+        let local_path = target.path;
+        let name = save.cloud;
+        match self
+            .download_to(appid, name, local_path, target.strict.as_deref(), cloud)
+            .await
+        {
             Ok(()) => {
                 baseline
                     .files
-                    .insert(name.to_string(), cloud_baseline(cloud, local_path));
+                    .insert(save.key.to_string(), cloud_baseline(cloud, local_path));
                 outcome.downloaded.push(name.to_string());
             }
             Err(e) => outcome.record_failure(name, "down", &e),
@@ -257,18 +301,21 @@ impl CloudClient {
     pub(super) async fn apply_upload(
         &self,
         appid: u32,
-        name: &str,
+        save: SaveName<'_>,
         local_path: &Path,
         local: &LocalInfo,
         baseline: &mut SyncBaseline,
         outcome: &mut SyncOutcome,
     ) {
+        let name = save.cloud;
         match self
             .upload_from(appid, name, local_path, local.timestamp)
             .await
         {
             Ok(()) => {
-                baseline.files.insert(name.to_string(), local.as_baseline());
+                baseline
+                    .files
+                    .insert(save.key.to_string(), local.as_baseline());
                 outcome.uploaded.push(name.to_string());
             }
             Err(e) => outcome.record_failure(name, "up", &e),
@@ -280,9 +327,11 @@ impl CloudClient {
         appid: u32,
         filename: &str,
         local_path: &Path,
+        strict: Option<&Path>,
         cloud: &CloudFileEntry,
     ) -> Result<()> {
-        if let Some(parent) = local_path.parent() {
+        // Strict writes make their own dirs.
+        if let (None, Some(parent)) = (strict, local_path.parent()) {
             tokio::fs::create_dir_all(parent).await.with_context(|| {
                 format!("failed to create parent directory {}", parent.display())
             })?;
@@ -295,9 +344,12 @@ impl CloudClient {
         })
         .await
         .with_context(|| format!("failed downloading cloud file '{filename}' for app {appid}"))?;
-        tokio::fs::write(local_path, &body)
-            .await
-            .with_context(|| format!("failed writing {}", local_path.display()))?;
+        let written = match strict {
+            // Dir fds: no link window.
+            Some(root) => write_under(root, local_path, &body),
+            None => tokio::fs::write(local_path, &body).await,
+        };
+        written.with_context(|| format!("failed writing {}", local_path.display()))?;
         set_file_mtime_secs(local_path, cloud.timestamp);
         Ok(())
     }
@@ -315,6 +367,63 @@ impl CloudClient {
         self.upload_file(appid, filename, local_timestamp, data)
             .await
             .with_context(|| format!("failed uploading cloud file '{filename}' for app {appid}"))
+    }
+
+    /// One Cloud file; None when absent.
+    pub async fn get_file(&self, appid: u32, filename: &str) -> Result<Option<Vec<u8>>> {
+        let files = self.get_file_list(appid).await?;
+        let Some(entry) = files.iter().find(|f| f.filename == filename) else {
+            return Ok(None);
+        };
+        self.download_file(appid, filename, entry.sha_hash.as_deref())
+            .await
+            .map(Some)
+    }
+
+    /// Removes one Cloud file.
+    pub async fn delete_file(&self, appid: u32, filename: &str) -> Result<()> {
+        let request = CCloud_ClientDeleteFile_Request {
+            appid: Some(appid),
+            filename: Some(filename.to_string()),
+            is_explicit_delete: Some(true),
+            ..Default::default()
+        };
+        let _: CCloud_ClientDeleteFile_Response = self
+            .connection
+            .service_method(request)
+            .await
+            .context("failed calling Cloud.ClientDeleteFile")?;
+        Ok(())
+    }
+
+    /// Uploads files whose Cloud copy differs.
+    pub async fn push_files(&self, appid: u32, root: &Path, names: &[String]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let known = self.get_file_list(appid).await?;
+        for name in names {
+            let path = file_below(root, name)?;
+            let local = read_local_info(&path)
+                .ok_or_else(|| anyhow!("no local Cloud file '{name}' for app {appid}"))?;
+            let same = known.iter().any(|f| {
+                f.filename == *name
+                    && (f.sha_hash.as_deref()).is_some_and(|s| s.eq_ignore_ascii_case(&local.hash))
+            });
+            if !same {
+                self.upload_from(appid, name, &path, local.timestamp)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces one Cloud file.
+    pub async fn put_file(&self, appid: u32, filename: &str, data: Vec<u8>) -> Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.upload_file(appid, filename, now, data).await
     }
 
     pub(super) async fn download_file(

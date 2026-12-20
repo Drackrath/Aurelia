@@ -247,7 +247,8 @@ pub(crate) enum Command {
     /// Launch a game and wait for it to exit.
     Play {
         app_id: u32,
-        /// Force a specific Proton/Wine runner (Linux only; implies Windows target).
+        /// Force a specific Proton/Wine runner for Windows builds (implies Windows target).
+        /// On macOS this takes a Wine build and implies `--steam-mode none`.
         #[arg(short, long)]
         proton: Option<String>,
         /// Run the Windows executable directly with no Proton/Wine layer.
@@ -303,6 +304,12 @@ pub(crate) enum Command {
         /// Overrides the configured Steam-Wine policy.
         #[arg(short = 'm', long)]
         steam_mode: Option<SteamModeArg>,
+        /// Stand-in Steam install, this launch.
+        #[arg(long, value_name = "host|in-wine|auto")]
+        steam_install: Option<StandInInstallArg>,
+        /// Launch even without a Steam ticket.
+        #[arg(long)]
+        no_ticket_check: bool,
         /// Start this entry from `aurelia launch-options`, by its id, instead of
         /// the default one.
         #[arg(long, value_name = "ID")]
@@ -577,6 +584,55 @@ pub(crate) enum Command {
     },
     /// Show your Steam Wallet balance.
     Wallet,
+    /// Join a friend's game or lobby.
+    #[command(long_about = "Join a friend's game, like Steam's \"Join Game\".\n\n\
+        Uses the friend's lobby, or the `connect` string from their rich presence; \
+        `--lobby` and `--connect` (from an invite) override that. If the game runs \
+        with Aurelia's stand-in steamclient.so, it gets the join request directly; \
+        otherwise Aurelia starts it with `+connect_lobby <id>` or the connect string.")]
+    Join {
+        /// Friend name or SteamID.
+        friend: String,
+        /// Connect string from an invite.
+        #[arg(long, conflicts_with = "lobby")]
+        connect: Option<String>,
+        /// Lobby SteamID to join.
+        #[arg(long)]
+        lobby: Option<u64>,
+        /// Game to join; default friend's.
+        #[arg(long, value_name = "APPID")]
+        app: Option<u32>,
+        /// Only signal a running game.
+        #[arg(long)]
+        no_launch: bool,
+    },
+    /// Approve in-game purchases without the overlay.
+    #[command(
+        long_about = "Approve in-game purchases without the Steam overlay.\n\n\
+        When a game started with the stand-in steamclient.so asks to buy something, \
+        Steam sends a purchase prompt that normally shows in the overlay. The daemon \
+        opens Steam's web checkout for it instead (or logs the link). Approve the \
+        purchase there, then tell the game with `aurelia microtxn approve <order>`; \
+        `deny` cancels it in the game. Steam completes the purchase only if it was \
+        approved on the checkout page. Needs the session daemon."
+    )]
+    Microtxn {
+        #[command(subcommand)]
+        command: MicrotxnCommand,
+    },
+    /// Show a stand-in game's overlay requests in a launcher.
+    #[command(
+        long_about = "Show a stand-in game's overlay requests in a launcher.\n\n\
+        Games started with the stand-in steamclient.so have no Steam overlay. This command \
+        prints what such a game asks for as JSON lines (overlay dialogs, text input for \
+        controllers, achievements, timeline events, purchases) and reads the launcher's \
+        answers as JSON lines from stdin. It runs until stdin closes. Needs the session daemon."
+    )]
+    Overlay {
+        /// Game to serve.
+        #[arg(value_name = "APPID")]
+        app_id: u32,
+    },
     /// Steam Community Market: prices, search, and your listings.
     Market {
         #[command(subcommand)]

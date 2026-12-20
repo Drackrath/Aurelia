@@ -707,3 +707,32 @@ fn url_entry_counts_as_installed_and_is_selected() {
     assert_eq!(picked.executable, url);
     assert_eq!(picked.target, LaunchTarget::WindowsProton);
 }
+
+#[test]
+fn only_explicit_valve_modes_drop_the_stand_in() {
+    use crate::core::models::{SteamWinePolicy, UserAppConfig};
+    use crate::steam_client::launch::asks_for_valve_steam;
+    let config = crate::core::config::LauncherConfig {
+        aureliaworks: true,
+        ..Default::default()
+    };
+    let asks = |policy, wants_host_steam, windows| {
+        let user = UserAppConfig {
+            steam_wine_policy: policy,
+            wants_host_steam,
+            ..Default::default()
+        };
+        asks_for_valve_steam(Some(&user), &config, true, windows)
+    };
+    assert!(!asks_for_valve_steam(None, &config, true, true));
+    assert!(
+        !asks(SteamWinePolicy::Auto, false, true),
+        "--steam is replaced"
+    );
+    assert!(
+        !asks(SteamWinePolicy::Disabled, false, true),
+        "stored setting"
+    );
+    let host = crate::core::steam_host::host_steam_client_path().is_some();
+    assert_eq!(asks(SteamWinePolicy::Disabled, true, true), host);
+}

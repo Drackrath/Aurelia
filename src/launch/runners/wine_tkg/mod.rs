@@ -10,7 +10,9 @@ mod prefix;
 pub mod save_prefix;
 pub mod steam_mode;
 
-use steam_mode::{SteamMode, resolve_steam_mode_for};
+pub use steam_mode::{
+    STAND_IN_SOURCE, SteamMode, keeps_lsteamclient, resolve_steam_mode_for, stand_in_client_active,
+};
 
 pub struct WineTkgRunner;
 
@@ -50,18 +52,57 @@ struct SteamLayout {
     steam_prefix_mode: crate::core::models::SteamPrefixMode,
     compat_data_path: PathBuf,
     game_prefix: PathBuf,
+    /// Stand-in install, when one applies.
+    stand_in: Option<StandIn>,
 }
+
+/// Chosen stand-in install and its layout.
+type StandIn = (
+    crate::launch::stand_in_install::Install,
+    crate::launch::stand_in_install::Layout,
+);
 
 impl SteamLayout {
     /// Derive the layout from `ctx`.
-    fn derive(ctx: &LaunchContext) -> Self {
-        Self::resolve(
+    fn derive(ctx: &LaunchContext) -> std::result::Result<Self, LaunchError> {
+        let mut layout = Self::resolve(
             &ctx.launcher_config,
             ctx.app.app_id,
             ctx.app.install_path.as_deref().map(Path::new),
             ctx.user_config.as_ref(),
             ctx.steam_enabled,
-        )
+        );
+        let proton = resolve_proton_required(ctx).ok();
+        layout.apply_stand_in(
+            &ctx.launcher_config,
+            ctx.user_config.as_ref(),
+            proton,
+            ctx.use_umu,
+        )?;
+        Ok(layout)
+    }
+
+    /// One prefix for Proton and Wine.
+    fn apply_stand_in(
+        &mut self,
+        config: &crate::core::config::LauncherConfig,
+        user_config: Option<&crate::core::models::UserAppConfig>,
+        proton: Option<&str>,
+        use_umu: bool,
+    ) -> std::result::Result<(), LaunchError> {
+        self.stand_in = stand_in_install(
+            config,
+            user_config,
+            proton,
+            use_umu,
+            self.steam_mode,
+            &self.compat_data_path,
+        )?;
+        if let Some((_, layout)) = &self.stand_in {
+            self.compat_data_path = layout.compat_data.clone();
+            self.game_prefix = layout.prefix.clone();
+        }
+        Ok(())
     }
 
     /// Layout without a launch context.
@@ -111,8 +152,59 @@ impl SteamLayout {
             steam_prefix_mode,
             compat_data_path,
             game_prefix,
+            stand_in: None,
         }
     }
+}
+
+/// Stand-in flavour of the game runner.
+fn runner_flavour(
+    config: &crate::core::config::LauncherConfig,
+    proton: Option<&str>,
+    use_umu: bool,
+) -> crate::launch::stand_in_dll::Flavour {
+    use crate::launch::stand_in_dll::{Flavour, wine_flavour};
+    let macos = cfg!(target_os = "macos");
+    if use_umu && !macos {
+        return Flavour::So;
+    }
+    let library_root = PathBuf::from(&config.steam_library_path);
+    let program = proton
+        .map(|p| crate::core::runner::resolve_runner(p, &library_root))
+        .and_then(|r| crate::core::runner::build_runner_command(&r).ok())
+        .map(|c| PathBuf::from(c.get_program()))
+        .unwrap_or_default();
+    wine_flavour(macos, &program)
+}
+
+/// Stand-in Standalone launches only.
+fn stand_in_install(
+    config: &crate::core::config::LauncherConfig,
+    user_config: Option<&crate::core::models::UserAppConfig>,
+    proton: Option<&str>,
+    use_umu: bool,
+    steam_mode: SteamMode,
+    host_compat_data: &Path,
+) -> std::result::Result<Option<StandIn>, LaunchError> {
+    use crate::launch::stand_in_install as si;
+    if steam_mode != SteamMode::Standalone || !stand_in_client_active(config) {
+        return Ok(None);
+    }
+    // The DLL needs no Steam files.
+    if runner_flavour(config, proton, use_umu) == crate::launch::stand_in_dll::Flavour::Dll {
+        return Ok(None);
+    }
+    let master = crate::core::steam_host::get_master_steam_config().wine_prefix;
+    let install = si::choose(
+        config.aureliaworks_steam_install,
+        user_config.and_then(|c| c.stand_in_steam_install),
+        crate::core::steam_host::host_steam_client_path(),
+        &master,
+        crate::core::steam_host::is_steam_running,
+    )
+    .map_err(|msg| LaunchError::new(LaunchErrorKind::Dependency, msg))?;
+    let layout = si::layout(&install, host_compat_data);
+    Ok(Some((install, layout)))
 }
 
 #[async_trait::async_trait]

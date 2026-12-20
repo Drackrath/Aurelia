@@ -32,22 +32,33 @@ serde_json = "1"
 steam-vdf-parser = "0.1.1" # Needed for raw binary PICS VDF parsing (not supported by keyvalues-serde or steam-vent yet)
 steam-vent = { package = "aurelia-steam-vent", version = "0.8.0" } # Fork with per-session logon IDs
 steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "0.6.1" } # proto is no longer re-exported as steam_vent::proto since 0.5; depend on it directly
+bytes = "1" # Raw message bodies for steam-vent decoders
+steam-vent-core = { package = "aurelia-steam-vent-core", version = "0.2" } # Name EncodableMessage for app-routed sends
 steam-vent-proto-common = { package = "aurelia-steam-vent-proto-common", version = "0.6.1" } # RpcMethod/RpcMessage traits, to hand-wire the CloudConfigStore RPC (library collections) not shipped in steam-vent-proto
 steam-vent-chat = { package = "aurelia-steam-vent-chat", version = "0.9.0" } # Fork on aurelia-steam-vent 0.8
 steamid-ng = "3" # Construct SteamIDs (from u64 / string) to pass to steam-vent-chat; matches steam-vent's steamid-ng
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "net", "io-util", "sync", "io-std", "process"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] } # Split the game server websocket
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] } # Own transport for game server logons; matches steam-vent
 tokio-stream = "0.1" # Consume steam-vent's notification broadcast streams (friend chat events)
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 walkdir = "3"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Deflate only: Steam zips nothing else.
+zune-jpeg = "0.5" # Decode friend avatars for stand-in games
 tar = "0.4" # Extract downloaded Proton/Wine-GE runtime tarballs (.tar.gz/.tar.xz)
 hex = "0.4"
-sha1 = "0.11"
+crc32fast = "1" # Auth ticket CRCs for ClientAuthList
+sha1 = { version = "0.11", features = ["oid"] } # oid for RSA PKCS#1 verify
+sha2 = "0.11" # Stand-in library hashes
+rsa = "0.10" # Verify ownership ticket signatures; matches steam-vent
 flate2 = "1"
 xz2 = "0.1"
-cbc = "0.2"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 aes = "0.9"
+base64 = "0.22" # Encrypted file names in depot manifests
+tempfile = "3" # Holds built Workshop chunks until they are sent
+zstd = { version = "0.13", default-features = false } # Workshop chunks for upload
 steam-cdn = { package = "aurelia-steam-cdn", version = "5.4.1" } # Fork on aurelia-steam-vent 0.8
 libc = "0.2"
 regex = "1"
@@ -56,8 +67,10 @@ qrcode = { version = "0.15", default-features = false } # Terminal QR rendering 
 chacha20poly1305 = "0.11"
 argon2 = "0.6"
 zeroize = "1" # Wipe secrets on drop
+ring = "0.17" # Ed25519 networking keys; already via rustls
 keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust", "windows-native", "apple-native"] }
 unicode-width = "0.2" # Display width for CLI table columns
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tga"] } # Screenshots of stand-in games
 
 [build-dependencies]
 # Pure-Rust protobuf codegen (no protoc) for the CloudConfigStore messages used by
@@ -82,7 +95,6 @@ panic = "abort"      # drop unwinding tables & landing pads
 strip = "symbols"    # strip symbol/debug info from the binary
 
 [dev-dependencies]
-tempfile = "3"
 http = "1" # Build reqwest responses offline in tests
 
 [package.metadata.deb]

@@ -22,7 +22,14 @@ pub struct CloudPathResolver {
     /// Overrides for the target OS only.
     pub(super) overrides: Vec<UfsRootOverride>,
     pub(super) steam_id: Option<u64>,
+    /// Upload new `remote` folder files.
+    pub(super) remote_uploads: bool,
+    /// Prefix used only by the stand-in.
+    pub(super) stand_in_prefix: bool,
 }
+
+/// Marks baselines of the stand-in prefix.
+const STAND_IN_KEY: &str = "stand-in:";
 
 impl CloudPathResolver {
     pub fn new(remote_root: PathBuf, install_dir: Option<PathBuf>) -> Self {
@@ -32,7 +39,70 @@ impl CloudPathResolver {
             wine_prefix: None,
             overrides: Vec::new(),
             steam_id: None,
+            remote_uploads: false,
+            stand_in_prefix: false,
         }
+    }
+
+    /// Whether only the stand-in uses this prefix.
+    #[must_use]
+    pub fn with_stand_in_prefix(mut self, on: bool) -> Self {
+        self.stand_in_prefix = on;
+        self
+    }
+
+    /// Baseline key; prefixes never share one.
+    pub(super) fn baseline_key(&self, name: &str, path: &Path) -> String {
+        let own = self.stand_in_prefix
+            && self
+                .wine_prefix
+                .as_deref()
+                .is_some_and(|prefix| path.starts_with(prefix));
+        if own {
+            format!("{STAND_IN_KEY}{name}")
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// Baseline whose file is gone everywhere.
+    pub(super) fn baseline_expired(&self, key: &str, in_cloud: impl Fn(&str) -> bool) -> bool {
+        let name = key.strip_prefix(STAND_IN_KEY).unwrap_or(key);
+        let Ok(path) = self.resolve(name) else {
+            return false;
+        };
+        // Other prefix: cannot tell.
+        self.baseline_key(name, &path) == key && !in_cloud(name) && !path.exists()
+    }
+
+    /// Also offer new `remote` files.
+    ///
+    /// For games writing via ISteamRemoteStorage.
+    #[must_use]
+    pub fn with_remote_uploads(mut self, on: bool) -> Self {
+        self.remote_uploads = on;
+        self
+    }
+
+    /// Files under the classic root.
+    pub fn remote_files(&self) -> Vec<(String, PathBuf)> {
+        if !self.remote_uploads || !self.remote_root.is_dir() {
+            return Vec::new();
+        }
+        walkdir::WalkDir::new(&self.remote_root)
+            .min_depth(1)
+            // Symlinks never upload.
+            .follow_links(false)
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .filter_map(|e| {
+                let rel = e.path().strip_prefix(&self.remote_root).ok()?;
+                let name = rel.to_string_lossy().replace('\\', "/");
+                // Partial writes never upload.
+                (!name.ends_with(".aurelia-tmp")).then(|| (name, e.path().to_path_buf()))
+            })
+            .collect()
     }
 
     /// Keep overrides matching `target_os`.
@@ -105,8 +175,28 @@ impl CloudPathResolver {
                 })?;
                 Ok(join_relative(&base, &self.transform_path(token, rest)))
             }
-            None => Ok(join_relative(&self.remote_root, filename)),
+            None => {
+                let path = join_relative(&self.remote_root, filename);
+                // The remote folder never follows links.
+                if let Some(link) = first_link_below(&self.remote_root, &path) {
+                    bail!(
+                        "Cloud file '{filename}' refused: {} is a symlink",
+                        link.display()
+                    );
+                }
+                Ok(path)
+            }
         }
+    }
+
+    /// `path` lies in the remote folder.
+    pub fn is_remote(&self, path: &Path) -> bool {
+        path.starts_with(&self.remote_root)
+    }
+
+    /// Remote root when `path` is inside.
+    pub fn strict_root(&self, path: &Path) -> Option<PathBuf> {
+        self.is_remote(path).then(|| self.remote_root.clone())
     }
 
     /// Resolve a bare root token (e.g. `WinAppDataLocalLow`) to its OS directory, or

@@ -15,6 +15,22 @@ pub(crate) enum FriendsCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum MicrotxnCommand {
+    /// List purchases awaiting approval.
+    List,
+    /// Tell the game you approved.
+    Approve {
+        /// Order ID from `list`.
+        order: u64,
+    },
+    /// Tell the game to cancel.
+    Deny {
+        /// Order ID from `list`.
+        order: u64,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum MarketCommand {
     /// Item price (community web; no CM equivalent).
     Price {

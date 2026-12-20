@@ -67,10 +67,15 @@ use steam_vent_proto::steammessages_storebrowse_steamclient::{
 use tokio::io::{AsyncWriteExt, duplex, sink};
 use tokio::sync::mpsc::Receiver;
 
+pub mod account_info;
 mod achievements;
+pub mod clans;
 pub mod connection;
+pub mod coplay;
 mod dlc;
 mod download;
+pub mod game_server;
+pub mod inventory;
 pub mod licence_list;
 pub mod pics;
 #[cfg(windows)]
@@ -89,6 +94,7 @@ use pics::*;
 use registry::*;
 pub use store_mapping::*;
 pub use types::*;
+pub use ufs::CloudQuota;
 use ufs::*;
 
 #[derive(Clone)]
@@ -109,7 +115,36 @@ pub struct SteamClient {
 
 // SteamClient methods are implemented across these submodules.
 mod anticheat;
+pub mod auth_ticket;
+pub mod avatars;
+pub use auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
+pub mod binary_kv;
+pub mod family_lock;
+pub mod game_calls;
+pub mod gc_relay;
+pub mod global_stats;
 mod linux_runtime;
+pub mod lobbies;
+pub mod microtxn;
+pub mod networking_cert;
+pub mod p2p_signaling;
+pub mod peer_ticket;
+pub mod persona_events;
+pub mod playing;
+pub mod remote_storage;
+pub mod rich_presence;
+pub mod screenshots;
+pub mod sdr_config;
+pub mod server_browser;
+pub mod server_favorites;
+pub mod server_time;
+pub mod stats_store;
+pub mod steamworks_info;
+pub mod ticket_cache;
+pub mod ticket_check;
+pub mod user_stats;
+pub mod workshop_publish;
+pub mod workshop_ugc;
 
 mod chat;
 
@@ -130,6 +165,7 @@ mod content;
 
 mod depots;
 
+mod depot_build;
 mod depot_files;
 
 pub(crate) use content::ContentHost;
@@ -148,6 +184,8 @@ pub use stage::{
 mod launch;
 
 mod library;
+#[cfg(test)]
+pub(crate) use library::category_ids_from_pics;
 
 mod manage;
 

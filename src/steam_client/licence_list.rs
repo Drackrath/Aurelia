@@ -54,6 +54,11 @@ impl OwnedApps {
                 .any(|apps| apps.contains(&base) && apps.contains(&dlc))
     }
 
+    /// Earliest own purchase of `app`.
+    pub fn purchased(&self, app: u32) -> Option<u32> {
+        self.time_created.get(&(app, None)).copied()
+    }
+
     /// Group package apps by licence source.
     pub(crate) fn from_packages(
         licences: &[Licence],

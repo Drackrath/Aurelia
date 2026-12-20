@@ -89,6 +89,7 @@ fn shared_inwine_steam_uses_the_master_prefix() {
             &master,
         ),
         game_prefix: master.clone(),
+        stand_in: None,
     };
     assert_eq!(runner_prefix(&layout, RunnerKind::Proton), master);
 }
@@ -142,4 +143,22 @@ fn umu_pin_needs_the_feature_enabled() {
         cfg!(target_os = "linux")
     );
     assert!(!crate::compat::umu::pinned(&config, 6));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn in_wine_stand_in_moves_both_prefixes() {
+    use crate::core::models::{StandInSteamInstall, UserAppConfig};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ctx = context(tmp.path(), runner(tmp.path(), "P", "proton"));
+    let plain = resolved(&ctx);
+    ctx.launcher_config.aureliaworks = true;
+    ctx.user_config = Some(UserAppConfig {
+        stand_in_steam_install: Some(StandInSteamInstall::InWine),
+        ..Default::default()
+    });
+    let master = crate::core::steam_host::get_master_steam_config().wine_prefix;
+    let ready = crate::launch::stand_in_install::in_wine_ready(&master);
+    // Without in-Wine Steam the launch refuses.
+    assert_eq!(resolved(&ctx), if ready { master } else { plain });
 }

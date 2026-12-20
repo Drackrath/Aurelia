@@ -86,3 +86,12 @@ fn one_sided_presence_moves_the_only_way_it_can() {
         PlannedAction::Download
     );
 }
+
+#[test]
+fn saves_deleted_elsewhere_stay_deleted() {
+    let action = plan_action(Some(&base("llll")), Some(&local("LLLL", 300)), None);
+    assert_eq!(action, PlannedAction::RemoteDeleted);
+    // Edited since: the edit wins.
+    let action = plan_action(Some(&base("oldd")), Some(&local("llll", 300)), None);
+    assert_eq!(action, PlannedAction::Upload);
+}

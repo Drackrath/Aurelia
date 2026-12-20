@@ -543,10 +543,10 @@ NoSavePersonalInfo=1
         };
         let mut game = launch_info.command(&install_dir);
 
-        if let Some(config) = user_config.filter(|c| !c.launch_options.trim().is_empty()) {
-            use crate::launch::stages::user_launch_options::parse_launch_options;
-            let options = parse_launch_options(&config.launch_options)
-                .map_err(|e| anyhow!("invalid launch options: {e}"))?;
+        if let Some(config) = user_config {
+            use crate::launch::stages::user_launch_options::options_for;
+            let options =
+                options_for(config).map_err(|e| anyhow!("invalid launch options: {e}"))?;
             // Direct spawn: arguments only.
             if !options.env.is_empty() || !options.wrappers.is_empty() {
                 tracing::warn!(
@@ -654,7 +654,7 @@ NoSavePersonalInfo=1
         launcher_config: &crate::core::config::LauncherConfig,
         user_config: Option<&crate::core::models::UserAppConfig>,
         flags: super::LaunchFlags,
-    ) -> Result<std::process::Child> {
+    ) -> Result<SpawnedGame> {
         let super::LaunchFlags {
             force_native_engine,
             force_umu,
@@ -697,8 +697,14 @@ NoSavePersonalInfo=1
         let pipeline = LaunchPipeline::with_default_stages();
         pipeline.run(&mut ctx).await.map_err(|e| anyhow!(e))?;
 
-        ctx.child
-            .ok_or_else(|| anyhow!("Pipeline finished without spawning a process"))
+        let child = ctx
+            .child
+            .ok_or_else(|| anyhow!("Pipeline finished without spawning a process"))?;
+        Ok(SpawnedGame {
+            child,
+            log: ctx.steamworks_log,
+            dll: ctx.stand_in_dll,
+        })
     }
 
     /// Internal legacy ad-hoc launch path.
@@ -773,4 +779,13 @@ NoSavePersonalInfo=1
             }
         }
     }
+}
+
+/// Spawned game plus stand-in state.
+pub(crate) struct SpawnedGame {
+    pub child: std::process::Child,
+    /// Stand-in log path.
+    pub log: Option<PathBuf>,
+    /// DLL stand-in to finish.
+    pub dll: Option<crate::launch::stand_in_dll::Session>,
 }

@@ -82,15 +82,17 @@ pub(super) async fn access_with_retry(
             let unauthenticated =
                 steam_vent::connection::UnAuthenticatedConnection::connect(server_list).await?;
             let licences = super::licence_list::subscribe(&unauthenticated);
+            let account = super::account_info::subscribe(&unauthenticated);
             let connection = unauthenticated
                 .login_with_refresh_token_and_logon_id(&token, logon_id)
                 .await?;
-            Ok::<_, ConnectionError>((connection, licences))
+            Ok::<_, ConnectionError>((connection, licences, account))
         };
         match tokio::time::timeout(CM_CONNECT_TIMEOUT, logon).await {
-            Ok(Ok((connection, licences))) => {
+            Ok(Ok((connection, licences, account))) => {
                 tracing::debug!("Refresh-token authentication succeeded");
                 super::licence_list::watch(licences, u64::from(connection.steam_id()));
+                super::account_info::watch(account, u64::from(connection.steam_id()));
                 return Ok(connection);
             }
             // Retrying these only deepens a lockout.

@@ -1,4 +1,5 @@
 use crate::core::dll_overrides::{dll_override_entries, merge_dll_overrides};
+use crate::core::models::UserAppConfig;
 use crate::launch::runners::CommandSpec;
 use crate::launch::{
     context::PipelineContext,
@@ -50,6 +51,15 @@ pub fn parse_launch_options(raw: &str) -> Result<LaunchOptions, String> {
     parsed.wrappers = prefix.collect();
     parsed.args = game_args(split_command_line(after)?);
     Ok(parsed)
+}
+
+/// Parsed options plus literal arguments.
+///
+/// `extra_args` may be a stranger's text.
+pub fn options_for(config: &UserAppConfig) -> Result<LaunchOptions, String> {
+    let mut options = parse_launch_options(&config.launch_options)?;
+    options.args.extend(config.extra_args.iter().cloned());
+    Ok(options)
 }
 
 /// Drop Aurelia's own MangoHud switch.
@@ -172,20 +182,18 @@ impl PipelineStage for UserLaunchOptionsStage {
     }
 
     async fn execute(&self, ctx: &mut PipelineContext) -> std::result::Result<(), LaunchError> {
-        let Some(raw) = ctx
-            .user_config
-            .as_ref()
-            .map(|c| c.launch_options.clone())
-            .filter(|o| !o.trim().is_empty())
-        else {
+        let Some(config) = ctx.user_config.as_ref() else {
             return Ok(());
         };
-        let options = parse_launch_options(&raw).map_err(|e| {
+        let options = options_for(config).map_err(|e| {
             LaunchError::new(
                 LaunchErrorKind::Validation,
-                format!("invalid launch options {raw:?}: {e}"),
+                format!("invalid launch options {:?}: {e}", config.launch_options),
             )
         })?;
+        if options.is_empty() {
+            return Ok(());
+        }
         let Some(spec) = ctx.command_spec.as_mut() else {
             return Ok(());
         };

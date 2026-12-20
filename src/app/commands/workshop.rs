@@ -7,6 +7,7 @@ use crate::app::output::table::Table;
 use anyhow::{Context, Result, bail};
 use aurelia::core::models::DownloadState;
 use aurelia::steam_client::SteamClient;
+use aurelia::steam_client::workshop_publish::{ItemChanges, VISIBILITY_PRIVATE, stage};
 use std::sync::{Arc, RwLock};
 
 /// Human label for a Workshop entry kind.
@@ -638,6 +639,102 @@ pub(crate) async fn cmd_workshop_comment(id: u64, text: String, json: bool) -> R
         }));
     } else {
         cli_println!("Posted comment {comment_id} to Workshop item {id}.");
+    }
+    Ok(())
+}
+
+/// `workshop publish`: creates or updates an item.
+pub(crate) async fn cmd_workshop_publish(
+    app_id: u32,
+    mut changes: ItemChanges,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    if changes.id == 0 && changes.visibility.is_none() {
+        changes.visibility = Some(VISIBILITY_PRIVATE);
+    }
+    let only_id = ItemChanges {
+        id: changes.id,
+        ..ItemChanges::default()
+    };
+    if changes == only_id {
+        bail!("nothing to change: give at least one of --content, --title and so on");
+    }
+    // The daemon runs in another folder.
+    changes.content = changes.content.map(|p| crate::app::output::user_path(&p));
+    changes.preview = changes.preview.map(|p| crate::app::output::user_path(&p));
+    // Fail before Steam creates anything.
+    if let Some(dir) = changes.content.as_deref().filter(|d| !d.is_dir()) {
+        bail!("{} is not a folder", dir.display());
+    }
+    if let Some(file) = changes.preview.as_deref().filter(|f| !f.is_file()) {
+        bail!("{} is not a file", file.display());
+    }
+    let what = match changes.id {
+        0 => format!("publish a new Workshop item for app {app_id}"),
+        id => format!("update Workshop item {id}"),
+    };
+    confirm_write(&what, &format!("Really {what}? [y/N] "), yes, json)?;
+    let client = authed_client().await?;
+    let created = changes.id == 0;
+    if created {
+        changes.id = client.create_workshop_item(app_id, 0).await?.0;
+    }
+    let id = changes.id;
+    let shown = std::sync::Mutex::new((0, 0));
+    let progress = |status: u32, done: u64, total: u64| {
+        let percent = (done * 100).checked_div(total).unwrap_or(0);
+        let mut shown = shown.lock().unwrap();
+        if json || *shown == (status, percent) {
+            return;
+        }
+        *shown = (status, percent);
+        cli_eprintln!(
+            "{}",
+            match status {
+                stage::PREPARING_CONTENT => "Preparing the content...".to_owned(),
+                stage::UPLOADING_CONTENT => format!("Uploading the content: {percent}%"),
+                stage::UPLOADING_PREVIEW => "Uploading the preview...".to_owned(),
+                _ => "Saving the changes...".to_owned(),
+            }
+        );
+    };
+    let outcome = client
+        .publish_workshop_changes(app_id, &changes, &progress)
+        .await;
+    let done = outcome.with_context(|| {
+        if created {
+            format!("item {id} was created but is unfinished; retry with --item {id}")
+        } else {
+            format!("updating Workshop item {id} failed")
+        }
+    })?;
+    if done.eresult != 1 {
+        bail!(
+            "Steam refused the changes to Workshop item {id} (EResult {})",
+            done.eresult
+        );
+    }
+    let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
+    if json {
+        print_json(&serde_json::json!({
+            "id": id,
+            "created": created,
+            "manifest_id": (done.manifest != 0).then(|| done.manifest.to_string()),
+            "needs_legal_agreement": done.needs_agreement,
+            "url": url,
+        }));
+        return Ok(());
+    }
+    cli_println!(
+        "{} Workshop item {id}: {url}",
+        if created { "Published" } else { "Updated" }
+    );
+    if done.needs_agreement {
+        cli_println!(
+            "Others see it only after you accept the Workshop agreement: \
+             https://steamcommunity.com/sharedfiles/workshoplegalagreement"
+        );
     }
     Ok(())
 }

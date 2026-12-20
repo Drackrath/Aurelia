@@ -10,7 +10,11 @@
 use super::*;
 use std::sync::RwLock;
 use steam_vent::ReceivableMessage;
-use steam_vent_proto::steammessages_clientserver_2::CMsgClientPlayingSessionState;
+use steam_vent_proto::steammessages_clientserver::CMsgClientClanState;
+use steam_vent_proto::steammessages_clientserver_2::{
+    CMsgClientPlayingSessionState, CMsgClientSharedLibraryLockStatus,
+    CMsgClientSharedLibraryStopPlaying,
+};
 use steam_vent_proto::steammessages_clientserver_friends::{
     CMsgClientAddFriend, CMsgClientAddFriendResponse, CMsgClientChangeStatus,
     CMsgClientFriendsList, CMsgClientPersonaState, CMsgClientRemoveFriend,
@@ -66,9 +70,19 @@ pub struct Friend {
     pub game_app_id: Option<u32>,
     /// Name of the game the friend is currently playing, if known.
     pub game_name: Option<String>,
+    /// Avatar hash as hex.
+    pub avatar_hash: Option<String>,
+    /// Lobby the friend is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_lobby_id: Option<u64>,
 }
 
 impl Friend {
+    /// Accepted friend, not a group.
+    pub fn is_friend(&self) -> bool {
+        self.relationship == RELATIONSHIP_FRIEND && !super::clans::is_clan(self.steam_id)
+    }
+
     /// A bare entry with only its id and relationship set; persona fields are
     /// filled in later from `CMsgClientPersonaState`.
     fn new(steam_id: u64, relationship: u32) -> Self {
@@ -79,6 +93,8 @@ impl Friend {
             persona_state: None,
             game_app_id: None,
             game_name: None,
+            avatar_hash: None,
+            game_lobby_id: None,
         }
     }
 }
@@ -125,7 +141,16 @@ fn add_friend_error(eresult: i32) -> String {
 fn friend_ids(roster: &Roster) -> Vec<u64> {
     roster
         .values()
-        .filter(|f| f.relationship == RELATIONSHIP_FRIEND)
+        .filter(|f| f.is_friend())
+        .map(|f| f.steam_id)
+        .collect()
+}
+
+/// Groups still lacking a name.
+fn unnamed_clan_ids(roster: &Roster) -> Vec<u64> {
+    roster
+        .values()
+        .filter(|f| super::clans::is_clan(f.steam_id) && f.persona_name.is_none())
         .map(|f| f.steam_id)
         .collect()
 }
@@ -134,7 +159,7 @@ fn friend_ids(roster: &Roster) -> Vec<u64> {
 fn unnamed_friend_ids(roster: &Roster) -> Vec<u64> {
     roster
         .values()
-        .filter(|f| f.relationship == RELATIONSHIP_FRIEND && f.persona_name.is_none())
+        .filter(|f| f.is_friend() && f.persona_name.is_none())
         .map(|f| f.steam_id)
         .collect()
 }
@@ -192,10 +217,17 @@ pub fn apply_persona_state(roster: &mut Roster, msg: &CMsgClientPersonaState) {
             };
             if entry.game_app_id.is_none() {
                 entry.game_name = None;
+                entry.game_lobby_id = None;
             }
         }
         if fr.has_game_name() && entry.game_app_id.is_some() {
             entry.game_name = nonempty(fr.game_name());
+        }
+        if let Some(hex) = super::avatars::avatar_hex(fr.avatar_hash()) {
+            entry.avatar_hash = Some(hex);
+        }
+        if fr.has_game_lobby_id() {
+            entry.game_lobby_id = Some(fr.game_lobby_id()).filter(|l| *l != 0);
         }
     }
 }
@@ -217,6 +249,7 @@ pub fn host_steam_owns_presence() -> bool {
 fn drain_unprocessed_into(connection: &Connection, roster: &mut Roster) {
     let mut lists = Vec::new();
     let mut personas = Vec::new();
+    let mut clans = Vec::new();
     for raw in connection.take_unprocessed() {
         if raw.kind == <CMsgClientFriendsList as ReceivableMessage>::KIND {
             if let Ok(msg) = raw.into_message::<CMsgClientFriendsList>() {
@@ -226,11 +259,22 @@ fn drain_unprocessed_into(connection: &Connection, roster: &mut Roster) {
             if let Ok(msg) = raw.into_message::<CMsgClientPersonaState>() {
                 personas.push(msg);
             }
+        } else if raw.kind == <CMsgClientClanState as ReceivableMessage>::KIND {
+            if let Ok(msg) = raw.into_message::<CMsgClientClanState>() {
+                clans.push(msg);
+            }
         } else if raw.kind == <CMsgClientPlayingSessionState as ReceivableMessage>::KIND {
             // Keep it for game invites.
             if let Ok(msg) = raw.into_message::<CMsgClientPlayingSessionState>() {
                 super::chat::record_playing_session(connection.session_id(), &msg);
             }
+        } else if raw.kind == <CMsgClientSharedLibraryLockStatus as ReceivableMessage>::KIND {
+            // Family Sharing locks.
+            if let Ok(msg) = raw.into_message::<CMsgClientSharedLibraryLockStatus>() {
+                super::family_lock::record_lock_status(connection.session_id(), &msg);
+            }
+        } else {
+            super::auth_ticket::absorb_unprocessed(connection.session_id(), raw);
         }
     }
     for list in &lists {
@@ -238,6 +282,9 @@ fn drain_unprocessed_into(connection: &Connection, roster: &mut Roster) {
     }
     for persona in &personas {
         apply_persona_state(roster, persona);
+    }
+    for clan in &clans {
+        super::clans::apply_clan_state(roster, clan);
     }
 }
 
@@ -317,15 +364,15 @@ impl SteamClient {
     /// failures are logged when `log_request_errors` is set, otherwise skipped
     /// silently; either way the chunk is skipped. Shared by [`Self::run_friends_watcher`]
     /// and [`Self::collect_friends`].
-    async fn drain_persona_data<S, E>(
+    async fn drain_persona_data<S, M, E>(
         &self,
         persona_stream: &mut S,
         ids: &[u64],
         deadline: Option<tokio::time::Instant>,
         log_request_errors: bool,
-        mut apply: impl FnMut(&CMsgClientPersonaState),
+        mut apply: impl FnMut(&M),
     ) where
-        S: tokio_stream::Stream<Item = std::result::Result<CMsgClientPersonaState, E>> + Unpin,
+        S: tokio_stream::Stream<Item = std::result::Result<M, E>> + Unpin,
     {
         for chunk in ids.chunks(PERSONA_REQUEST_CHUNK) {
             if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
@@ -363,7 +410,10 @@ impl SteamClient {
         let connection = self.require_connection_owned()?;
         let mut friends_stream = connection.on::<CMsgClientFriendsList>();
         let mut persona_stream = connection.on::<CMsgClientPersonaState>();
+        let mut clan_stream = connection.on::<CMsgClientClanState>();
         let mut playing_stream = connection.on::<CMsgClientPlayingSessionState>();
+        let mut lock_stream = connection.on::<CMsgClientSharedLibraryLockStatus>();
+        let mut stop_stream = connection.on::<CMsgClientSharedLibraryStopPlaying>();
         let mut logoff_stream = connection.on::<CMsgClientLoggedOff>();
 
         // Announcing here signs out other clients.
@@ -380,6 +430,13 @@ impl SteamClient {
         self.drain_persona_data(&mut persona_stream, &initial_ids, None, true, |state| {
             let mut guard = roster.write().expect("roster lock poisoned");
             apply_persona_state(&mut guard, state);
+        })
+        .await;
+
+        let unnamed = unnamed_clan_ids(&roster.read().expect("roster lock poisoned"));
+        self.drain_persona_data(&mut clan_stream, &unnamed, None, true, |state| {
+            let mut guard = roster.write().expect("roster lock poisoned");
+            super::clans::apply_clan_state(&mut guard, state);
         })
         .await;
 
@@ -429,8 +486,18 @@ impl SteamClient {
                     tracing::warn!(eresult = logoff.eresult(), "Steam logged this session off");
                     return Ok(WatcherEnd::LoggedOff(logoff.eresult()));
                 }
+                Some(Ok(state)) = clan_stream.next() => {
+                    let mut guard = roster.write().expect("roster lock poisoned");
+                    super::clans::apply_clan_state(&mut guard, &state);
+                }
                 Some(Ok(state)) = playing_stream.next() => {
                     super::chat::record_playing_session(connection.session_id(), &state);
+                }
+                Some(Ok(locks)) = lock_stream.next() => {
+                    super::family_lock::record_lock_status(connection.session_id(), &locks);
+                }
+                Some(Ok(stop)) = stop_stream.next() => {
+                    super::family_lock::note_stop_playing(&stop);
                 }
                 state = persona_stream.next() => {
                     match state {

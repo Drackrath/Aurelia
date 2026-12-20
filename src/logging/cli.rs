@@ -60,8 +60,19 @@ pub fn init_daemon_logging(verbosity: u8) {
         .log_internal_errors(false)
         .with_filter(resolve_filter(verbosity));
 
+    // Persist the daemon's own events.
+    let file = super::daemon_file::daemon_log_path().map(|path| {
+        let writer = super::daemon_file::RotatingFile::new(
+            path,
+            super::daemon_file::MAX_BYTES,
+            super::daemon_file::KEEP,
+        );
+        super::daemon_file::file_layer(writer, verbosity)
+    });
+
     tracing_subscriber::registry()
         .with(own)
+        .with(file)
         .with(relay_layers())
         .with(daemon_watch_layers())
         .init();

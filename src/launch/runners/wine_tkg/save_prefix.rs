@@ -25,22 +25,45 @@ pub struct SavePrefixRequest<'a> {
 ///
 /// Correct before the first launch too.
 pub fn launch_save_prefix(request: &SavePrefixRequest<'_>) -> PathBuf {
-    let layout = SteamLayout::resolve(
+    let mut layout = SteamLayout::resolve(
         request.config,
         request.app_id,
         request.install_path,
         request.user_config,
         request.steam_enabled,
     );
+    let proton = forced_version(request.config, request.app_id).unwrap_or(request.proton);
+    // A refused launch syncs nowhere new.
+    if let Err(e) = layout.apply_stand_in(
+        request.config,
+        request.user_config,
+        Some(proton),
+        request.umu,
+    ) {
+        tracing::debug!("stand-in prefix unresolved: {e}");
+    }
     if request.umu {
         return umu_prefix(&layout, request.umu_env);
     }
-    let proton = forced_version(request.config, request.app_id).unwrap_or(request.proton);
     let kind = resolve_runner_opt(proton, &layout.library_root)
         .map_or(RunnerKind::Unknown, |runner| {
             classify_runner(&derive_runner_root(&runner))
         });
     runner_prefix(&layout, kind)
+}
+
+/// Whether only stand-in launches use `prefix`.
+pub fn is_stand_in_prefix(request: &SavePrefixRequest<'_>, prefix: &std::path::Path) -> bool {
+    if !request.config.aureliaworks {
+        return false;
+    }
+    let mut plain = request.config.clone();
+    plain.aureliaworks = false;
+    let usual = launch_save_prefix(&SavePrefixRequest {
+        config: &plain,
+        ..*request
+    });
+    usual != prefix
 }
 
 /// umu runs inside `WINEPREFIX` itself.

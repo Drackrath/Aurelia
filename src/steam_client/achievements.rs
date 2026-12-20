@@ -4,7 +4,7 @@ use super::*;
 
 /// Build the full Steam Community CDN URL for an achievement icon hash. Returns
 /// it unchanged if it's already a URL, and empty for an empty hash.
-pub(super) fn achievement_icon_url(appid: u32, icon: &str) -> String {
+pub(crate) fn achievement_icon_url(appid: u32, icon: &str) -> String {
     if icon.is_empty() {
         String::new()
     } else if icon.starts_with("http") {

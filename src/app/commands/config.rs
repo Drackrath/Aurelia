@@ -519,6 +519,285 @@ pub(crate) async fn cmd_config_linux_runtime_auto_install(
     Ok(())
 }
 
+/// `config aureliaworks` arguments.
+pub(crate) struct AureliaworksArgs {
+    pub mode: Option<StandInModeArg>,
+    pub path: Option<String>,
+    pub stats_writes: Option<OnOffArg>,
+    pub allow: Option<u32>,
+    pub disallow: Option<u32>,
+    pub cloud_write: Option<OnOffArg>,
+    pub workshop_publish: Option<OnOffArg>,
+    pub steam_install: Option<StandInInstallArg>,
+    pub ticket_check: Option<OnOffArg>,
+    pub yes: bool,
+}
+
+/// `config aureliaworks [on|off] [--path]`.
+pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) -> Result<()> {
+    // Move an old install folder first.
+    let _ = steamworks_default_dir();
+    if let Some(app_id) = args.allow {
+        let prompt = aurelia::launch::stand_in_guard::allow_prompt(app_id);
+        confirm_write("allow an anti-cheat game", &prompt, args.yes, json)?;
+    }
+    let AureliaworksArgs {
+        mode,
+        path,
+        stats_writes,
+        allow,
+        disallow,
+        cloud_write,
+        workshop_publish,
+        steam_install,
+        ticket_check,
+        ..
+    } = args;
+    let any = steam_install.is_some()
+        || ticket_check.is_some()
+        || mode.is_some()
+        || path.is_some()
+        || stats_writes.is_some()
+        || allow.is_some()
+        || disallow.is_some()
+        || cloud_write.is_some()
+        || workshop_publish.is_some();
+    // Install first; never save broken paths.
+    let installed = match path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => Some(install_stand_in(p)?),
+        _ => None,
+    };
+    let reset_path = path.as_deref().is_some_and(|p| p.trim().is_empty());
+    if matches!(mode, Some(StandInModeArg::On | StandInModeArg::Auto)) {
+        ensure_stand_in_installed(installed.is_some() || reset_path).await?;
+    }
+    let path_change = installed.is_some() || reset_path;
+    let change = any.then_some((
+        mode,
+        path_change,
+        stats_writes,
+        allow,
+        disallow,
+        cloud_write,
+        (workshop_publish, steam_install, ticket_check),
+    ));
+    let (config, changed) = view_or_set(
+        change,
+        |c, (mode, path, writes, allow, disallow, cloud_write, (publish, install, check))| {
+            if let Some(check) = check {
+                c.aureliaworks_ticket_check = matches!(check, OnOffArg::On);
+            }
+            if let Some(install) = install {
+                c.aureliaworks_steam_install = install.into();
+            }
+            if let Some(mode) = mode {
+                c.aureliaworks = matches!(mode, StandInModeArg::On);
+                c.aureliaworks_auto = matches!(mode, StandInModeArg::Auto);
+            }
+            if let Some(writes) = writes {
+                c.aureliaworks_stats_writes = matches!(writes, OnOffArg::On);
+            }
+            // Aurelia's own directory again.
+            if path {
+                c.aureliaworks_path = None;
+            }
+            let allowed = &mut c.aureliaworks_allowed_protected;
+            if let Some(id) = allow.filter(|id| !allowed.contains(id)) {
+                allowed.push(id);
+                allowed.sort_unstable();
+            }
+            if let Some(id) = disallow {
+                allowed.retain(|a| *a != id);
+            }
+            if let Some(cloud_write) = cloud_write {
+                c.aureliaworks_cloud_write = matches!(cloud_write, OnOffArg::On);
+            }
+            if let Some(publish) = publish {
+                c.aureliaworks_workshop_publish = matches!(publish, OnOffArg::On);
+            }
+        },
+    )
+    .await?;
+    let default_dir = steamworks_default_dir();
+    let effective_path = config
+        .aureliaworks_path
+        .clone()
+        .or_else(|| default_dir.clone());
+    let warning = aurelia::launch::stand_in_guard::switched_off_warning(&config);
+    if json {
+        print_json(&serde_json::json!({
+            "aureliaworks": config.aureliaworks,
+            "aureliaworks_mode": stand_in_mode_name(&config),
+            "aureliaworks_path": config.aureliaworks_path,
+            "effective_path": effective_path,
+            "installed": installed.as_ref().map(|i| serde_json::json!({
+                "sdk64": i.sdk64,
+                "sdk32": i.sdk32,
+            })),
+            "aureliaworks_allowed_protected": config.aureliaworks_allowed_protected,
+            "aureliaworks_cloud_write": config.aureliaworks_cloud_write,
+            "aureliaworks_stats_writes": config.aureliaworks_stats_writes,
+            "aureliaworks_workshop_publish": config.aureliaworks_workshop_publish,
+            "aureliaworks_steam_install": config.aureliaworks_steam_install,
+            "aureliaworks_ticket_check": config.aureliaworks_ticket_check,
+            "warning": warning,
+        }));
+        return Ok(());
+    }
+    let label = match stand_in_mode_name(&config) {
+        "on" => "on (`play` loads the stand-in steamclient.so in a private namespace)",
+        "auto" => "auto (stand-in only while Valve's Steam client is not running)",
+        _ => "off",
+    };
+    cli_println!("Stand-in steamclient.so: {label}");
+    cli_println!(
+        "Steam install: {}",
+        steam_install_label(config.aureliaworks_steam_install)
+    );
+    let check = if config.aureliaworks_ticket_check {
+        "on (stand-in launches need an ownership ticket from Steam)"
+    } else {
+        "off"
+    };
+    cli_println!("Ticket check: {check}");
+    if let Some(i) = &installed {
+        let show = |p: &Option<std::path::PathBuf>| {
+            p.as_ref()
+                .map_or("none".to_string(), |p| p.display().to_string())
+        };
+        cli_println!("Installed 64-bit: {}", show(&i.sdk64));
+        cli_println!("Installed 32-bit: {}", show(&i.sdk32));
+        if i.win64.is_some() || i.win32.is_some() || i.host.is_some() {
+            cli_println!("Installed Wine 64-bit DLL: {}", show(&i.win64));
+            cli_println!("Installed Wine 32-bit DLL: {}", show(&i.win32));
+            cli_println!("Installed Wine helper: {}", show(&i.host));
+        }
+        cli_println!(
+            "Checked: ELF/PE architecture and {} export OK",
+            aurelia::launch::stand_in_lib::ENTRY_SYMBOL
+        );
+        if stand_in_mode_name(&config) == "off" {
+            cli_println!("Turn it on with `aurelia config aureliaworks on` (or `auto`).");
+        }
+    }
+    if let Some(path) = effective_path {
+        cli_println!("Path: {path}");
+    }
+    let writes = if config.aureliaworks_stats_writes {
+        "on (games may store stats and unlock achievements)"
+    } else {
+        "off (games read stats only)"
+    };
+    cli_println!("Stats writes: {writes}");
+    let publish = if config.aureliaworks_workshop_publish {
+        "on (games may create and edit Workshop items)"
+    } else {
+        "off"
+    };
+    cli_println!("Workshop publishing: {publish}");
+    let cloud = if config.aureliaworks_cloud_write {
+        "on (games may write and delete their Cloud files)"
+    } else {
+        "off (games read Cloud files only)"
+    };
+    cli_println!("Cloud writes: {cloud}");
+    if !config.aureliaworks_allowed_protected.is_empty() {
+        let ids: Vec<String> = config
+            .aureliaworks_allowed_protected
+            .iter()
+            .map(u32::to_string)
+            .collect();
+        cli_println!("Anti-cheat games allowed: {}", ids.join(", "));
+    }
+    if let Some(warning) = warning {
+        cli_eprintln!("Warning: {warning}");
+    }
+    if changed {
+        cli_println!("Saved. Applies to the next launch.");
+    }
+    Ok(())
+}
+
+/// `host`, `in-wine` or `auto`.
+pub(crate) fn steam_install_label(v: aurelia::core::models::StandInSteamInstall) -> &'static str {
+    use aurelia::core::models::StandInSteamInstall as S;
+    match v {
+        S::Auto => "auto (in-Wine Steam if installed, else host Steam)",
+        S::Host => "host (host Steam compatdata; Proton installs its steamclient files)",
+        S::InWine => "in-wine (Aurelia's in-Wine Steam prefix, DLLs shadowed per launch)",
+    }
+}
+
+/// `on`, `off` or `auto`.
+pub(crate) fn stand_in_mode_name(config: &aurelia::core::config::LauncherConfig) -> &'static str {
+    if config.aureliaworks {
+        "on"
+    } else if config.aureliaworks_auto {
+        "auto"
+    } else {
+        "off"
+    }
+}
+
+/// Resolves, checks, copies `input`.
+fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolved> {
+    use aurelia::launch::stand_in_lib;
+    let dir = steamworks_default_dir().ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
+    // Client cwd, not the daemon's.
+    let cwd = crate::app::output::user_path(std::path::Path::new("."));
+    let home = aurelia::core::config::home_dir()?;
+    let mut found = stand_in_lib::resolve(input, &cwd, &home)?;
+    if !cfg!(target_os = "linux") {
+        // macOS runs only Wine games.
+        found.sdk64 = None;
+        found.sdk32 = None;
+        if found.win64.is_none() && found.win32.is_none() {
+            anyhow::bail!(
+                "no Windows steamclient DLL in {input}; on this OS the stand-in is the DLL \
+                 (build aureliaworks for x86_64-pc-windows-gnu)"
+            );
+        }
+    }
+    stand_in_lib::install(&found, std::path::Path::new(&dir))
+}
+
+/// Error off Linux and macOS.
+const STAND_IN_UNSUPPORTED: &str =
+    "the aureliaworks stand-in runs on Linux, and on macOS for Wine games";
+
+/// `on` needs an installed library.
+async fn ensure_stand_in_installed(default_dir: bool) -> Result<()> {
+    let config = load_launcher_config().await?;
+    let dir = match default_dir {
+        false => aurelia::launch::stand_in_lib::configured_client_dir(&config)
+            .map(|d| d.to_string_lossy().into_owned()),
+        true => steamworks_default_dir(),
+    }
+    .ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
+    let dir_path = std::path::Path::new(&dir);
+    let dll = aurelia::launch::stand_in_dll::resolve_wine_libs(dir_path).is_ok();
+    #[cfg(target_os = "linux")]
+    let so = aurelia::launch::steamworks_overlay::resolve_client_libs(dir_path).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let so = false;
+    if !so && !dll {
+        anyhow::bail!(
+            "no stand-in is installed in {dir}; build aureliaworks and run `aurelia config \
+             aureliaworks --path <libsteamclient.so, steamclient.dll or checkout>` first \
+             (the Windows DLL comes from the x86_64-pc-windows-gnu target)"
+        );
+    }
+    Ok(())
+}
+
+/// Default stand-in directory, Linux and macOS.
+fn steamworks_default_dir() -> Option<String> {
+    if !aurelia::launch::stand_in_guard::os_supported() {
+        return None;
+    }
+    aurelia::launch::stand_in_lib::default_client_dir().map(|d| d.to_string_lossy().into_owned())
+}
+
 /// Human form of a kbit/s limit.
 pub(crate) fn describe_download_limit(kbit: u64) -> String {
     if kbit == 0 {
@@ -962,6 +1241,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         prefix,
         no_prefix,
         linux_runtime,
+        steam_install,
     } = args;
     let prefix = prefix.map(absolute_prefix_dir).transpose()?;
     if let Some(line) = &launch_options {
@@ -1013,6 +1293,9 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         }
         if let Some(pm) = steam_prefix_mode {
             ua.steam_prefix_mode = pm.into();
+        }
+        if let Some(si) = steam_install {
+            ua.stand_in_steam_install = Some(si.into());
         }
         if no_launch_options {
             ua.launch_options.clear();
@@ -1156,6 +1439,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "launch_script": entry.launch_script,
             "steam_wine_policy": steam_wine_name,
             "steam_prefix_mode": prefix_mode_label,
+            "stand_in_steam_install": ua.stand_in_steam_install,
             "launch_options": ua.launch_options,
             "cloud_sync": entry.cloud_sync,
             "cloud_sync_effective": cloud_sync_effective,
@@ -1192,6 +1476,10 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         );
         cli_println!("  Steam-Wine: {steam_wine_label}");
         cli_println!("  Prefix mode  : {prefix_mode_label}");
+        let install = ua
+            .stand_in_steam_install
+            .map_or("(global)", steam_install_label);
+        cli_println!("  Steam install: {install}");
         cli_println!("  Cloud sync   : {cloud_sync_label}");
         cli_println!(
             "  Linux runtime: {}",

@@ -36,7 +36,7 @@ fn render_all_help() -> String {
 fn cli_help_matches_snapshot() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/cli_help.txt");
-    let actual = render_all_help();
+    let actual = with_big_stack(render_all_help);
     if std::env::var_os("AURELIA_UPDATE_SNAPSHOTS").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &actual).unwrap();

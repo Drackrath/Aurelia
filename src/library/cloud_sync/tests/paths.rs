@@ -348,3 +348,32 @@ fn default_cloud_root_is_mac_steam_userdata() {
     let root = default_cloud_root(76561197960287930, 1145360).unwrap();
     assert!(root.ends_with("Library/Application Support/Steam/userdata/22202/1145360"));
 }
+
+#[test]
+fn prefixes_keep_their_own_baselines() {
+    let root = PathBuf::from("/r/remote");
+    let resolver = |on| {
+        CloudPathResolver::new(root.clone(), None)
+            .with_wine_prefix(Some("/wine/pfx".into()))
+            .with_stand_in_prefix(on)
+    };
+    let save = Path::new("/wine/pfx/drive_c/save.dat");
+    let name = "%WinMyDocuments%save.dat";
+    assert_eq!(resolver(false).baseline_key(name, save), name);
+    assert_ne!(resolver(true).baseline_key(name, save), name);
+    // The remote folder is shared.
+    let shared = root.join("slot.sav");
+    assert_eq!(resolver(true).baseline_key("slot.sav", &shared), "slot.sav");
+}
+
+#[test]
+fn baselines_expire_with_their_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("here.sav"), b"x").unwrap();
+    let resolver = CloudPathResolver::new(dir.path().to_path_buf(), None);
+    assert!(resolver.baseline_expired("gone.sav", |_| false));
+    assert!(!resolver.baseline_expired("gone.sav", |_| true));
+    assert!(!resolver.baseline_expired("here.sav", |_| false));
+    // Another prefix's entry is kept.
+    assert!(!resolver.baseline_expired("stand-in:gone.sav", |_| false));
+}

@@ -440,10 +440,16 @@ impl SteamClient {
             on_runtime,
             on_cloud,
         } = flags;
-        let steam_enabled = steam_enabled || forced_steam_reason(app).is_some();
+        let steam_flag = steam_enabled;
+        let mut steam_enabled = crate::launch::stand_in_guard::wants_valve_steam(
+            steam_enabled,
+            forced_steam_reason(app).is_none(),
+            false,
+        );
 
         // Reject bad entries before starting Steam.
-        let (launch_options, installed) = self.get_product_info(app).await?;
+        let (launch_options, installed, category_ids) =
+            self.get_product_info_and_categories(app).await?;
         let launch_options = match launch_option {
             Some(id) => {
                 let entry = find_launch_option(&launch_options, id)?;
@@ -452,6 +458,94 @@ impl SteamClient {
             }
             None => launch_options,
         };
+
+        let mut launcher_config = load_launcher_config().await?;
+        // Auto picks per launch.
+        let choice = crate::launch::stand_in_auto::apply(
+            &mut launcher_config,
+            crate::core::steam_host::is_steam_running,
+            crate::launch::stand_in_auto::installed,
+        );
+        if let Some(note) = choice.note() {
+            tracing::warn!("{note}");
+        }
+        let prefer_windows_target = force_windows || proton_path.is_some();
+        let launch_info = select_launch_entry(
+            &launch_options,
+            app,
+            installed,
+            prefer_windows_target,
+            prefer_native_target,
+        )
+        .ok_or_else(|| anyhow!("no launch options"))?;
+
+        // Proton/Wine only exists on Linux. On Windows, a Windows game runs natively, so
+        // run its executable directly instead of routing through the Proton pipeline.
+        let native_windows = force_windows
+            || (cfg!(target_os = "windows") && launch_info.target == LaunchTarget::WindowsProton);
+        // macOS: Wine launches only.
+        let windows_build = launch_info.target == LaunchTarget::WindowsProton && !native_windows;
+        let stand_in_supported =
+            crate::launch::stand_in_dll::target_supported(cfg!(target_os = "macos"), windows_build);
+        if launcher_config.aureliaworks
+            && asks_for_valve_steam(user_config, &launcher_config, steam_flag, windows_build)
+        {
+            launcher_config.aureliaworks = false;
+        }
+        if stand_in_supported {
+            guard_stand_in(
+                app,
+                &mut launcher_config,
+                category_ids.as_deref(),
+                force_native_engine,
+            )?;
+        }
+        // Stand-in replaces every Steam client.
+        let stand_in = stand_in_supported
+            && crate::launch::stand_in_guard::stand_in_applies(
+                &launcher_config,
+                app.app_id,
+                force_native_engine,
+            );
+        if !stand_in_supported
+            && crate::launch::stand_in_guard::stand_in_applies(
+                &launcher_config,
+                app.app_id,
+                force_native_engine,
+            )
+        {
+            tracing::warn!("stand-in: native macOS games run without it");
+            launcher_config.aureliaworks = false;
+        }
+        if stand_in && steam_enabled {
+            tracing::warn!("{}", crate::launch::stand_in_guard::REPLACES_STEAM_NOTE);
+        }
+        if stand_in
+            && let Some(warning) =
+                crate::launch::stand_in_guard::switched_off_warning(&launcher_config)
+        {
+            tracing::warn!("{warning}");
+        }
+        steam_enabled =
+            crate::launch::stand_in_guard::wants_valve_steam(steam_enabled, true, stand_in);
+
+        // No ticket: refuse, don't hang.
+        let skip_check = user_config.is_some_and(|c| c.skip_ticket_check);
+        if stand_in
+            && launcher_config.aureliaworks_ticket_check
+            && !skip_check
+            && !self.is_offline()
+        {
+            super::ticket_check::check_ticket(self, app.app_id, &app.name).await?;
+        } else if stand_in && !self.is_offline() {
+            // Say which switch skipped it.
+            let why = if skip_check {
+                "--no-ticket-check"
+            } else {
+                "aurelia config aureliaworks --ticket-check off"
+            };
+            tracing::warn!(appid = app.app_id, "stand-in: ticket check skipped ({why})");
+        }
 
         // With Steam integration the game talks to the host Steam client; start it
         // silently and wait for it to sign in so Steamworks/Family-Sharing can
@@ -476,23 +570,6 @@ impl SteamClient {
                 );
             }
         }
-
-        let prefer_windows_target = force_windows || proton_path.is_some();
-        let launch_info = select_launch_entry(
-            &launch_options,
-            app,
-            installed,
-            prefer_windows_target,
-            prefer_native_target,
-        )
-        .ok_or_else(|| anyhow!("no launch options"))?;
-
-        let launcher_config = load_launcher_config().await?;
-
-        // Proton/Wine only exists on Linux. On Windows, a Windows game runs natively, so
-        // run its executable directly instead of routing through the Proton pipeline.
-        let native_windows = force_windows
-            || (cfg!(target_os = "windows") && launch_info.target == LaunchTarget::WindowsProton);
 
         match launch_info.target {
             _ if native_windows => {
@@ -593,7 +670,7 @@ impl SteamClient {
             // Native builds have no prefix.
             let wine_prefix = chosen_proton_path.map(|proton| {
                 use crate::launch::runners::wine_tkg::save_prefix;
-                save_prefix::launch_save_prefix(&save_prefix::SavePrefixRequest {
+                let request = save_prefix::SavePrefixRequest {
                     config: &launcher_config,
                     app_id: app.app_id,
                     install_path: app.install_path.as_deref().map(std::path::Path::new),
@@ -604,13 +681,22 @@ impl SteamClient {
                         || umu.is_set()
                         || crate::compat::umu::pinned(&launcher_config, app.app_id),
                     umu_env: &umu.env,
-                })
+                };
+                let prefix = save_prefix::launch_save_prefix(&request);
+                let own = save_prefix::is_stand_in_prefix(&request, &prefix);
+                (prefix, own)
             });
+            let stand_in_prefix = wine_prefix.as_ref().is_some_and(|(_, own)| *own);
+            let wine_prefix = wine_prefix.map(|(prefix, _)| prefix);
             let resolver =
                 CloudPathResolver::new(remote_root, app.install_path.as_ref().map(PathBuf::from))
                     .with_wine_prefix(wine_prefix)
+                    .with_stand_in_prefix(stand_in_prefix)
                     .with_root_overrides(&ufs.root_overrides, target_os)
-                    .with_steam_id(client.steam_id());
+                    .with_steam_id(client.steam_id())
+                    .with_remote_uploads(super::remote_storage::stand_in_cloud_writes(
+                        &launcher_config,
+                    ));
             tracing::info!(appid = app.app_id, "Syncing Cloud...");
             // Conflict-safe: a divergent save is left untouched (never clobbered),
             // so the user can resolve it via `cloud sync` / the Heroic chooser. The
@@ -668,32 +754,37 @@ impl SteamClient {
         }
 
         let steam_exit_sync = crate::core::steam_host::SteamExitSync::before_launch(app.app_id);
-        let mut child = if native_windows {
-            self.spawn_windows_native(app, &launch_info, user_config)
-                .await?
-        } else {
-            self.spawn_game_process(
-                app,
-                &launch_info,
-                chosen_proton_path,
-                &launcher_config,
-                user_config,
-                LaunchFlags {
-                    force_windows,
-                    force_native_engine,
-                    force_umu,
-                    umu,
-                    launch_script_override,
-                    disable_launch_script,
-                    steam_enabled,
-                    prefer_native_target,
-                    shaders,
-                    on_runtime,
-                    on_cloud: None,
-                },
+        let (mut child, stand_in_log, stand_in_dll) = if native_windows {
+            (
+                self.spawn_windows_native(app, &launch_info, user_config)
+                    .await?,
+                None,
+                None,
             )
-            .await?
-            .into()
+        } else {
+            let spawned = self
+                .spawn_game_process(
+                    app,
+                    &launch_info,
+                    chosen_proton_path,
+                    &launcher_config,
+                    user_config,
+                    LaunchFlags {
+                        force_windows,
+                        force_native_engine,
+                        force_umu,
+                        umu,
+                        launch_script_override,
+                        disable_launch_script,
+                        steam_enabled,
+                        prefer_native_target,
+                        shaders,
+                        on_runtime,
+                        on_cloud: None,
+                    },
+                )
+                .await?;
+            (spawned.child.into(), spawned.log, spawned.dll)
         };
 
         // Record the launch so a separate `aurelia stop <app_id>` invocation can
@@ -719,9 +810,13 @@ impl SteamClient {
             app.name.clone(),
             child.id(),
             wineprefix,
-        );
+        )
+        .with_stand_in(stand_in);
         if let Err(e) = crate::compat::running::record_launch(&record) {
             tracing::warn!(appid = app.app_id, "could not record running game: {e:#}");
+        }
+        if stand_in {
+            crate::compat::running::capture_launch_namespace(app.app_id, child.id());
         }
 
         // On the blocking pool: `Child::wait` blocks its thread for the game's whole
@@ -738,10 +833,17 @@ impl SteamClient {
             let Some(&pid) = survivors.first() else { break };
             let mut record = record.clone();
             record.set_pid(pid);
-            let _ = crate::compat::running::record_launch(&record);
+            let _ = crate::compat::running::update_launch(&record);
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         crate::compat::running::clear(app.app_id);
+        if let Some(dll) = stand_in_dll {
+            dll.finish().await;
+        }
+        report_stand_in_log(
+            stand_in_log.as_deref(),
+            app.is_family_shared || !app.is_owned,
+        );
         wait_result?;
 
         if cloud_enabled
@@ -1111,6 +1213,86 @@ impl SteamClient {
 
         Ok(rx)
     }
+}
+
+/// An explicit Steam mode picks Valve's client.
+pub(super) fn asks_for_valve_steam(
+    user_config: Option<&crate::core::models::UserAppConfig>,
+    config: &crate::core::config::LauncherConfig,
+    steam_flag: bool,
+    windows_build: bool,
+) -> bool {
+    use crate::core::models::SteamWinePolicy;
+    use crate::launch::runners::wine_tkg::steam_mode::{SteamMode, resolve_steam_mode_for};
+    let Some(user) = user_config else {
+        return false;
+    };
+    // Steamworks games set `steam_flag` themselves.
+    if user.steam_wine_policy != SteamWinePolicy::Enabled && !user.wants_host_steam {
+        return false;
+    }
+    match resolve_steam_mode_for(user_config, config, steam_flag).0 {
+        // Native games never run in Wine.
+        SteamMode::InWineSteam => windows_build,
+        SteamMode::HostBridge => true,
+        SteamMode::Standalone => false,
+    }
+}
+
+/// Refuse protected games in stand-in mode.
+fn guard_stand_in(
+    app: &LibraryGame,
+    config: &mut crate::core::config::LauncherConfig,
+    category_ids: Option<&[u32]>,
+    force_native_engine: bool,
+) -> Result<()> {
+    use crate::launch::stand_in_guard::{self as guard, Verdict};
+    if !guard::stand_in_applies(config, app.app_id, force_native_engine) {
+        return Ok(());
+    }
+    let anticheats = app
+        .install_path
+        .as_deref()
+        .map(|p| crate::compat::anticheat::detect(Path::new(p)))
+        .unwrap_or_default();
+    let found = guard::protections(category_ids, &anticheats);
+    match guard::evaluate(app.app_id, found, config) {
+        Verdict::Clear => Ok(()),
+        Verdict::Allowed(found) => {
+            tracing::warn!("{}", guard::allowed_warning(app.app_id, &app.name, &found));
+            Ok(())
+        }
+        // Auto: normal launch instead.
+        Verdict::Refused(found) if config.aureliaworks_auto => {
+            config.aureliaworks = false;
+            let labels = guard::labels(&found);
+            let note =
+                crate::launch::stand_in_auto::refused_fallback_note(app.app_id, &app.name, &labels);
+            tracing::warn!("{note}");
+            Ok(())
+        }
+        Verdict::Refused(found) => Err(crate::core::error::TypedError::new(
+            crate::core::error::ErrorKind::AccessDenied,
+            guard::refusal_message(app.app_id, &app.name, &found),
+        )
+        .into()),
+    }
+}
+
+/// Surface the stand-in log summary.
+fn report_stand_in_log(log: Option<&Path>, borrowed: bool) {
+    #[cfg(target_os = "linux")]
+    if let Some(log) = log {
+        for line in crate::launch::steamworks_overlay::summarize_log_file(log, borrowed) {
+            tracing::warn!("{line}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if let Some(log) = log {
+        tracing::info!("stand-in log: {}", log.display());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = borrowed;
 }
 
 /// Report Steam's takeover; downloads keep stage.

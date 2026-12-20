@@ -90,6 +90,39 @@ pub(crate) enum WorkshopCommand {
         #[arg(short = 'R', long)]
         no_recurse: bool,
     },
+    /// Publish a folder as a new Workshop item, or update one of yours.
+    #[command(
+        long_about = "Publish a folder as a new Workshop item, or update one of yours.\n\n\
+            Without --item a new item is created; it stays private unless \
+            --visibility says otherwise. With --item only the given parts change."
+    )]
+    Publish {
+        app_id: u32,
+        /// Your existing item to update.
+        #[arg(long, value_name = "ID")]
+        item: Option<u64>,
+        /// Folder with the item's files.
+        #[arg(long, value_name = "DIR", required_unless_present = "item")]
+        content: Option<std::path::PathBuf>,
+        #[arg(long, required_unless_present = "item")]
+        title: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        /// Main preview image.
+        #[arg(long, value_name = "FILE")]
+        preview: Option<std::path::PathBuf>,
+        /// Tag of the item (repeatable); replaces all its tags.
+        #[arg(short = 't', long = "tag")]
+        tags: Vec<String>,
+        #[arg(long, value_enum)]
+        visibility: Option<VisibilityArg>,
+        /// Change note shown on the item's page.
+        #[arg(long, value_name = "TEXT")]
+        change_note: Option<String>,
+        /// Skip the confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Subscribe to one or more Workshop items (or collections).
     Subscribe {
         #[arg(required = true)]
