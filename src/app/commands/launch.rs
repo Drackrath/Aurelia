@@ -40,10 +40,17 @@ pub(crate) struct PlayWait {
 /// Default in-Wine Steam launch wait.
 const DEFAULT_LAUNCH_TIMEOUT_SECS: u64 = 300;
 
-/// macOS runs Windows builds only through the Steam-Wine client.
-#[cfg(target_os = "macos")]
-fn mac_steam_mode(mode: Option<SteamModeArg>) -> Result<SteamModeArg> {
+/// Steam mode of a Windows build on macOS.
+///
+/// Steam in Wine ignores `--proton`.
+#[cfg(any(target_os = "macos", test))]
+fn mac_steam_mode(mode: Option<SteamModeArg>, proton: bool) -> Result<SteamModeArg> {
     match mode {
+        Some(SteamModeArg::Wine) if proton => bail!(
+            "--proton can't be combined with `--steam-mode wine` on macOS: the Steam-Wine \
+             client runs the game with its own runner; use `--steam-mode none`"
+        ),
+        None if proton => Ok(SteamModeArg::None),
         None | Some(SteamModeArg::Wine) => Ok(SteamModeArg::Wine),
         Some(SteamModeArg::None) => Ok(SteamModeArg::None),
         Some(SteamModeArg::Host) => bail!(
@@ -51,6 +58,11 @@ fn mac_steam_mode(mode: Option<SteamModeArg>) -> Result<SteamModeArg> {
              use `--steam-mode wine` or `--steam-mode none`"
         ),
     }
+}
+
+/// macOS has no host-Steam bridge.
+fn mac_launch_target(id: &str) -> bool {
+    id != "windows-host"
 }
 
 /// Fail before a launch when the Steam-Wine client is not ready.
@@ -328,6 +340,12 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
         &launcher_config,
         steam,
     );
+    // Plain `play` on macOS uses Steam-Wine.
+    let default_mode = if cfg!(target_os = "macos") {
+        aurelia::launch::runners::wine_tkg::steam_mode::SteamMode::InWineSteam
+    } else {
+        default_mode
+    };
     let mut targets = aurelia::steam_client::launch_targets(
         &options,
         &game,
@@ -345,9 +363,8 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
         targets.retain(|t| t.id != "windows-wine");
     }
-    // macOS runs Windows builds only through the Steam-Wine client.
     if cfg!(target_os = "macos") {
-        targets.retain(|t| t.id != "windows-host" && t.id != "windows-standalone");
+        targets.retain(|t| mac_launch_target(t.id));
     }
     if !targets.iter().any(|t| t.default)
         && let Some(first) = targets.iter_mut().find(|t| t.available)
@@ -551,10 +568,10 @@ pub(crate) async fn cmd_play(
     if linux_target && proton.is_some() {
         bail!("--platform linux runs the native build; it can't be combined with --proton");
     }
-    // macOS runs Windows builds only through the Steam-Wine client.
+    // macOS: Steam in Wine or standalone.
     #[cfg(target_os = "macos")]
     if matches!(target.platform, Some(PlatformArg::Windows)) {
-        target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
+        target.steam_mode = Some(mac_steam_mode(target.steam_mode, proton.is_some())?);
         if matches!(target.steam_mode, Some(SteamModeArg::Wine)) {
             ensure_master_steam_wine().await?;
         }
@@ -665,15 +682,14 @@ pub(crate) async fn cmd_play(
         );
     }
 
-    // Plain `play` on macOS: the installed Windows build has only one launch
-    // path, so do not fall through to the Proton pipeline.
+    // Plain `play`: same choice for Windows builds.
     #[cfg(target_os = "macos")]
     if target.platform.is_none() {
         let install_path = game.install_path.as_deref().unwrap_or_default();
         if crate::app::commands::library::detect_installed_platform(install_path).as_deref()
             == Some(DepotPlatform::Windows.as_str())
         {
-            target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
+            target.steam_mode = Some(mac_steam_mode(target.steam_mode, proton.is_some())?);
             if matches!(target.steam_mode, Some(SteamModeArg::Wine)) {
                 ensure_master_steam_wine().await?;
             }
@@ -1257,3 +1273,6 @@ async fn stand_in_expected() -> Result<bool> {
     );
     Ok(aurelia::launch::stand_in_guard::os_supported() && config.aureliaworks)
 }
+
+#[cfg(test)]
+mod tests;
