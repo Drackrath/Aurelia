@@ -19,6 +19,7 @@ type Upload = (u32, i32, i32, i32, Vec<u8>);
 /// Scriptable daemon state.
 #[derive(Default)]
 struct Fake {
+    hosting: game_servers::Hosting,
     publish: bool,
     ugc_updates: Mutex<Vec<(u32, UgcUpdate)>>,
     steam_id: Mutex<Option<u64>>,
@@ -75,6 +76,16 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    type Server = game_servers::FakeServer;
+
+    async fn log_on_server(
+        &self,
+        logon: ServerLogon,
+        events: mpsc::UnboundedSender<ServerEvent>,
+    ) -> Result<game_servers::FakeServer, i32> {
+        game_servers::log_on(self, logon, events)
+    }
+
     async fn game_call(&self, app_id: u32, call: GameCall) -> Result<Outcome> {
         let reply = game_calls::scripted(&call)?;
         self.game_calls.lock().unwrap().push((app_id, call));
@@ -2907,6 +2918,7 @@ fn bare_conn(backend: Arc<Fake>) -> Conn<Fake> {
         lobbies: Mutex::default(),
         peers: Mutex::default(),
         http: Default::default(),
+        server: Default::default(),
         push_tx,
     }
 }
@@ -2968,6 +2980,7 @@ async fn cloud_quota_from_pics() {
     game.hang_up().await;
 }
 
+mod game_servers;
 mod inventory;
 mod isteamapps;
 mod launchers;

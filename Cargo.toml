@@ -38,6 +38,8 @@ steam-vent-proto-common = { package = "aurelia-steam-vent-proto-common", version
 steam-vent-chat = { package = "aurelia-steam-vent-chat", version = "0.9.0" } # Fork on aurelia-steam-vent 0.8
 steamid-ng = "3" # Construct SteamIDs (from u64 / string) to pass to steam-vent-chat; matches steam-vent's steamid-ng
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "net", "io-util", "sync", "io-std", "process"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] } # Split the game server websocket
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] } # Own transport for game server logons; matches steam-vent
 tokio-stream = "0.1" # Consume steam-vent's notification broadcast streams (friend chat events)
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }

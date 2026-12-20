@@ -29,7 +29,7 @@ fKaNRbV3WZAU3ve4wATT7KuUlCY0y+QYO722HA7yPGAn
 -----END RSA PRIVATE KEY-----
 ";
 
-const PEER: u64 = SID + 7;
+pub const PEER: u64 = SID + 7;
 
 fn private_key() -> RsaPrivateKey {
     RsaPrivateKey::from_pkcs1_pem(TEST_KEY).unwrap()
@@ -74,12 +74,12 @@ fn ticket(steam_id: u64, app_id: u32, expires: u32) -> Vec<u8> {
     build_session_ticket(&build_auth_part(&token, &header), &body)
 }
 
-fn valid(app_id: u32) -> Vec<u8> {
+pub fn valid(app_id: u32) -> Vec<u8> {
     ticket(PEER, app_id, u32::MAX)
 }
 
 /// Result, handle, acked, DLCs.
-fn begun(reply: &[u8]) -> (u32, u32, u8, Vec<u32>) {
+pub fn begun(reply: &[u8]) -> (u32, u32, u8, Vec<u32>) {
     let mut f = Fields::new(reply);
     let head = (f.u32().unwrap(), f.u32().unwrap(), f.u8().unwrap());
     let dlcs = (0..f.u32().unwrap()).map(|_| f.u32().unwrap()).collect();

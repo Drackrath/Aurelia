@@ -74,6 +74,7 @@ pub mod connection;
 pub mod coplay;
 mod dlc;
 mod download;
+pub mod game_server;
 pub mod inventory;
 pub mod licence_list;
 pub mod pics;

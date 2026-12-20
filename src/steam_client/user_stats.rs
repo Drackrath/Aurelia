@@ -294,12 +294,25 @@ impl SteamClient {
         reset: bool,
         changes: &[(u32, u32)],
     ) -> Result<StoreOutcome> {
+        let own = self.steam_id().context("not logged in")?;
+        self.store_stats_for(appid, own, crc, reset, changes).await
+    }
+
+    /// Stores changed stats of `steam_id`.
+    pub async fn store_stats_for(
+        &self,
+        appid: u32,
+        steam_id: u64,
+        crc: u32,
+        reset: bool,
+        changes: &[(u32, u32)],
+    ) -> Result<StoreOutcome> {
         let connection = self.require_connection()?;
         let own = self.steam_id().context("not logged in")?;
         let mut request = CMsgClientStoreUserStats2::new();
         request.set_game_id(u64::from(appid));
         request.set_settor_steam_id(own);
-        request.set_settee_steam_id(own);
+        request.set_settee_steam_id(steam_id);
         request.set_crc_stats(crc);
         request.set_explicit_reset(reset);
         request.stats = changes

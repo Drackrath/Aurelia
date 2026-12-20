@@ -33,6 +33,7 @@ pub use steamworks_launcher::LauncherCommand;
 mod steamworks_link;
 mod steamworks_lobbies;
 mod steamworks_screenshots;
+mod steamworks_servers;
 mod steamworks_sessions;
 mod steamworks_stats;
 mod transport;

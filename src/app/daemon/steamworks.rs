@@ -17,6 +17,7 @@ use aurelia::steam_client::auth_ticket::{
     AuthSessionTicket, PeerSession, TicketAuthEvent, TicketKind,
 };
 use aurelia::steam_client::avatars::{Avatar, AvatarSize, download_jpeg, fetch_avatar};
+use aurelia::steam_client::game_server::{GameServer, ServerEvent, ServerLogon};
 use aurelia::steam_client::gc_relay::GcMessage;
 use aurelia::steam_client::microtxn::{self, MicroTxnRequest};
 use aurelia::steam_client::networking_cert::{CertCache, CertGrant, KeyFormat};
@@ -44,6 +45,7 @@ use super::steamworks_launcher as launcher;
 use super::steamworks_link as link;
 use super::steamworks_lobbies as lobby;
 use super::steamworks_screenshots as screenshots;
+use super::steamworks_servers::{self as servers, ServerSession};
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
 use aurelia::steam_client::game_calls::{GameCall, GameReply, Gate, Outcome};
@@ -885,6 +887,14 @@ const PROMPT_WAIT: Duration = Duration::from_secs(3);
 
 /// What the daemon offers games.
 pub trait Backend: Send + Sync + 'static {
+    /// A hosted game server.
+    type Server: ServerSession;
+    /// Own Steam session; Err is `EResult`.
+    fn log_on_server(
+        &self,
+        logon: ServerLogon,
+        events: mpsc::UnboundedSender<ServerEvent>,
+    ) -> impl Future<Output = Result<Self::Server, i32>> + Send;
     /// Peer is part of an `app_id` launch.
     fn check_peer(&self, pid: Option<u32>, app_id: u32) -> impl Future<Output = PeerCheck> + Send;
     /// Account and session; never logs on.
@@ -1391,7 +1401,7 @@ pub async fn pump_events<B: Backend>(backend: Arc<B>, router: Arc<Router>) {
 }
 
 /// Per-connection shared context.
-pub struct Conn<B> {
+pub struct Conn<B: Backend> {
     pub backend: Arc<B>,
     router: Arc<Router>,
     pub app_id: u32,
@@ -1405,10 +1415,12 @@ pub struct Conn<B> {
     peers: Mutex<HashMap<u64, u32>>,
     /// Game HTTP transfers in flight.
     http: http::Transfers,
+    /// Game server this game hosts.
+    pub server: servers::Slot<B::Server>,
     pub push_tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
-impl<B> Conn<B> {
+impl<B: Backend> Conn<B> {
     /// Account while offline.
     fn offline(&self) -> Option<u64> {
         let online = self.online.load(std::sync::atomic::Ordering::SeqCst);
@@ -1611,6 +1623,7 @@ where
         lobbies: Mutex::new(HashSet::new()),
         peers: Mutex::new(HashMap::new()),
         http: http::Transfers::default(),
+        server: servers::Slot::default(),
         push_tx,
     });
     conn.router
@@ -1677,6 +1690,7 @@ where
         }
     }
     conn.router.unregister_game(conn_id);
+    servers::close(&conn).await;
     let peers: Vec<u64> = conn.peers.lock().unwrap().keys().copied().collect();
     for peer in peers {
         end_peer(&conn, peer).await;
@@ -1761,6 +1775,10 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         };
         let reached = conn.router.launchers.deliver(conn.app_id, &event);
         return (status::OK, vec![u8::from(reached)]);
+    }
+    // Has its own Steam session.
+    if req.command == servers::cmd::GAME_SERVER {
+        return servers::answer(conn, req.pipe, &req.body).await;
     }
     // Local files; works offline too.
     if req.command == screenshots::cmd::SCREENSHOT {
@@ -2534,6 +2552,23 @@ fn not_logged_in() -> anyhow::Error {
 }
 
 impl Backend for DaemonBackend {
+    type Server = GameServer;
+
+    async fn log_on_server(
+        &self,
+        logon: ServerLogon,
+        events: mpsc::UnboundedSender<ServerEvent>,
+    ) -> Result<GameServer, i32> {
+        // Any client; only lists CM servers.
+        let client = match super::current_client().await {
+            Some(client) => Ok(client),
+            None => SteamClient::new(),
+        };
+        let client =
+            client.map_err(|_| aurelia::steam_client::game_server::eresult::NO_CONNECTION)?;
+        servers::log_on(client, logon, events).await
+    }
+
     async fn check_peer(&self, pid: Option<u32>, app_id: u32) -> PeerCheck {
         peer_check(
             pid.and_then(aurelia::compat::running::stand_in_launch_of),

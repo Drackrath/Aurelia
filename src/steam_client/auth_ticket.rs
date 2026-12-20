@@ -400,7 +400,31 @@ static STORE: Mutex<Option<(i32, AuthTickets)>> = Mutex::new(None);
 static TOKENS_ARRIVED: Notify = Notify::const_new();
 
 /// Run `f` on the session's state.
+/// Game server sessions beside the user's.
+static SERVERS: Mutex<Vec<(i32, AuthTickets)>> = Mutex::new(Vec::new());
+/// Server handles never meet ours.
+const SERVER_HANDLES: u32 = 0x4000_0000;
+
+/// Tickets of one server session.
+pub(super) fn add_server_session(session: i32) {
+    let mut tickets = AuthTickets::new(Instant::now());
+    tickets.next_handle = SERVER_HANDLES | (rand::random::<u32>() >> 2);
+    let mut servers = SERVERS.lock().unwrap_or_else(|e| e.into_inner());
+    servers.retain(|(id, _)| *id != session);
+    servers.push((session, tickets));
+}
+
+pub(super) fn remove_server_session(session: i32) {
+    let mut servers = SERVERS.lock().unwrap_or_else(|e| e.into_inner());
+    servers.retain(|(id, _)| *id != session);
+}
+
 fn with_store<R>(session: i32, f: impl FnOnce(&mut AuthTickets) -> R) -> R {
+    let mut servers = SERVERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, state)) = servers.iter_mut().find(|(id, _)| *id == session) {
+        return f(state);
+    }
+    drop(servers);
     let mut guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     if guard.as_ref().is_none_or(|(id, _)| *id != session) {
         *guard = Some((session, AuthTickets::new(Instant::now())));
