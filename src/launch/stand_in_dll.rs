@@ -27,9 +27,9 @@ pub const ACTIVE_PROCESS_KEY: &str = r"Software\Valve\Steam\ActiveProcess";
 
 /// Message when no DLL is installed.
 pub const MISSING_DLL: &str = "aureliaworks is on and this Wine launch needs the Windows \
-     stand-in DLL, but none is installed; build aureliaworks for x86_64-pc-windows-gnu (and \
-     i686-pc-windows-gnu for 32-bit games) and run `aurelia config aureliaworks --path \
-     <steamclient.dll or checkout>`";
+     stand-in DLL, but none is installed; run `aurelia config aureliaworks --install`, or build \
+     aureliaworks for x86_64-pc-windows-gnu (i686-pc-windows-gnu for 32-bit games, which the \
+     releases lack) and pass it with `--path <steamclient.dll or checkout>`";
 
 /// Which stand-in a launch uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

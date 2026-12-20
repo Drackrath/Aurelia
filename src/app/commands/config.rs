@@ -523,6 +523,7 @@ pub(crate) async fn cmd_config_linux_runtime_auto_install(
 pub(crate) struct AureliaworksArgs {
     pub mode: Option<StandInModeArg>,
     pub path: Option<String>,
+    pub install: bool,
     pub stats_writes: Option<OnOffArg>,
     pub allow: Option<u32>,
     pub disallow: Option<u32>,
@@ -533,7 +534,7 @@ pub(crate) struct AureliaworksArgs {
     pub yes: bool,
 }
 
-/// `config aureliaworks [on|off] [--path]`.
+/// `config aureliaworks [on|off] [--path|--install]`.
 pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) -> Result<()> {
     // Move an old install folder first.
     let _ = steamworks_default_dir();
@@ -544,6 +545,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
     let AureliaworksArgs {
         mode,
         path,
+        install,
         stats_writes,
         allow,
         disallow,
@@ -557,15 +559,20 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         || ticket_check.is_some()
         || mode.is_some()
         || path.is_some()
+        || install
         || stats_writes.is_some()
         || allow.is_some()
         || disallow.is_some()
         || cloud_write.is_some()
         || workshop_publish.is_some();
     // Install first; never save broken paths.
-    let installed = match path.as_deref().map(str::trim) {
-        Some(p) if !p.is_empty() => Some(install_stand_in(p)?),
-        _ => None,
+    let (installed, release) = match path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => (Some(install_stand_in(p)?), None),
+        _ if install => {
+            let done = download_stand_in(json).await?;
+            (Some(done.files), Some(done.tag))
+        }
+        _ => (None, None),
     };
     let reset_path = path.as_deref().is_some_and(|p| p.trim().is_empty());
     if matches!(mode, Some(StandInModeArg::On | StandInModeArg::Auto)) {
@@ -633,7 +640,11 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
             "installed": installed.as_ref().map(|i| serde_json::json!({
                 "sdk64": i.sdk64,
                 "sdk32": i.sdk32,
+                "win64": i.win64,
+                "win32": i.win32,
+                "host": i.host,
             })),
+            "release": release,
             "aureliaworks_allowed_protected": config.aureliaworks_allowed_protected,
             "aureliaworks_cloud_write": config.aureliaworks_cloud_write,
             "aureliaworks_stats_writes": config.aureliaworks_stats_writes,
@@ -660,6 +671,9 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         "off"
     };
     cli_println!("Ticket check: {check}");
+    if let Some(tag) = &release {
+        cli_println!("Installed release: {tag}");
+    }
     if let Some(i) = &installed {
         let show = |p: &Option<std::path::PathBuf>| {
             p.as_ref()
@@ -761,6 +775,25 @@ fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolv
     stand_in_lib::install(&found, std::path::Path::new(&dir))
 }
 
+/// Installs the latest aureliaworks release.
+async fn download_stand_in(json: bool) -> Result<aurelia::launch::stand_in_download::Installed> {
+    let dir = steamworks_default_dir().ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
+    if !json {
+        cli_println!("Downloading aureliaworks ...");
+    }
+    let mut on_progress = byte_progress_printer(json);
+    let done = aurelia::launch::stand_in_download::install_latest(
+        std::path::Path::new(&dir),
+        &mut on_progress,
+    )
+    .await;
+    if !json {
+        // Ends the progress line.
+        cli_println!();
+    }
+    done
+}
+
 /// Error off Linux and macOS.
 const STAND_IN_UNSUPPORTED: &str =
     "the aureliaworks stand-in runs on Linux, and on macOS for Wine games";
@@ -782,9 +815,9 @@ async fn ensure_stand_in_installed(default_dir: bool) -> Result<()> {
     let so = false;
     if !so && !dll {
         anyhow::bail!(
-            "no stand-in is installed in {dir}; build aureliaworks and run `aurelia config \
-             aureliaworks --path <libsteamclient.so, steamclient.dll or checkout>` first \
-             (the Windows DLL comes from the x86_64-pc-windows-gnu target)"
+            "no stand-in is installed in {dir}; add `--install` to download the latest release, \
+             or pass your own build with `--path <libsteamclient.so, steamclient.dll or \
+             checkout>`"
         );
     }
     Ok(())

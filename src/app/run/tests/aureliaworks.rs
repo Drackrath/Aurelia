@@ -72,3 +72,23 @@ fn old_stand_in_command_still_parses_and_warns() {
         "steamworks-client"
     ])));
 }
+
+#[test]
+fn install_excludes_path() {
+    let parse = |extra: &[&str]| {
+        let mut argv = vec!["aurelia", "config", "aureliaworks"];
+        argv.extend_from_slice(extra);
+        Cli::try_parse_from(argv).map(|cli| cli.command)
+    };
+    assert!(matches!(
+        parse(&["on", "--install"]).unwrap(),
+        Command::Config {
+            command: ConfigCommand::Aureliaworks {
+                install: true,
+                mode: Some(_),
+                ..
+            }
+        }
+    ));
+    assert!(parse(&["--install", "--path", "x"]).is_err());
+}

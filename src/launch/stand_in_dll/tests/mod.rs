@@ -77,6 +77,7 @@ fn resolve_wine_libs_needs_a_dll() {
     let err = resolve_wine_libs(dir.path()).unwrap_err().to_string();
     assert!(err.contains("x86_64-pc-windows-gnu"), "{err}");
     assert!(err.contains("--path"), "{err}");
+    assert!(err.contains("--install"), "{err}");
 }
 
 #[test]

@@ -43,12 +43,12 @@ impl Choice {
             }
             Self::NotInstalled => Some(
                 "Valve Steam: no stand-in library installed (aurelia config \
-                 aureliaworks --path ...)",
+                 aureliaworks --install)",
             ),
             Self::Unverified => Some(
                 "Valve Steam: the stand-in library has no recorded hash or changed since \
                  it was installed, so this launch uses the normal way; reinstall it with \
-                 `aurelia config aureliaworks --path ...`",
+                 `aurelia config aureliaworks --install` (or `--path ...`)",
             ),
             Self::Off | Self::On => None,
         }
