@@ -45,9 +45,10 @@ const DEFAULT_LAUNCH_TIMEOUT_SECS: u64 = 300;
 fn mac_steam_mode(mode: Option<SteamModeArg>) -> Result<SteamModeArg> {
     match mode {
         None | Some(SteamModeArg::Wine) => Ok(SteamModeArg::Wine),
-        Some(SteamModeArg::Host) | Some(SteamModeArg::None) => bail!(
-            "Windows builds on macOS only run through the Steam-Wine client; \
-             use `--steam-mode wine`"
+        Some(SteamModeArg::None) => Ok(SteamModeArg::None),
+        Some(SteamModeArg::Host) => bail!(
+            "Windows builds on macOS run through the Steam-Wine client or standalone; \
+             use `--steam-mode wine` or `--steam-mode none`"
         ),
     }
 }
@@ -554,7 +555,9 @@ pub(crate) async fn cmd_play(
     #[cfg(target_os = "macos")]
     if matches!(target.platform, Some(PlatformArg::Windows)) {
         target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
-        ensure_master_steam_wine().await?;
+        if matches!(target.steam_mode, Some(SteamModeArg::Wine)) {
+            ensure_master_steam_wine().await?;
+        }
     }
     // Steam mode decides --steam.
     let steam = match target.steam_mode {
@@ -669,7 +672,9 @@ pub(crate) async fn cmd_play(
             == Some(DepotPlatform::Windows.as_str())
         {
             target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
-            ensure_master_steam_wine().await?;
+            if matches!(target.steam_mode, Some(SteamModeArg::Wine)) {
+                ensure_master_steam_wine().await?;
+            }
             target.platform = Some(PlatformArg::Windows);
         }
     }
@@ -904,9 +909,18 @@ pub(crate) async fn cmd_play(
 
     // Resolution order: explicit `--proton` flag → the game's stored version →
     // (when the game targets Windows) the global default. None means run natively.
-    let proton_path = proton
-        .or(forced_proton)
-        .or_else(|| prefers_windows.then(|| launcher_config.proton_version.clone()));
+    let proton_path = proton.or(forced_proton).or_else(|| {
+        #[cfg(target_os = "macos")]
+        if prefers_windows && !launcher_config.steam_wine_runner.as_os_str().is_empty() {
+            return Some(
+                launcher_config
+                    .steam_wine_runner
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        prefers_windows.then(|| launcher_config.proton_version.clone())
+    });
 
     let user_configs = load_user_configs().await?;
     let mut user_config = user_configs.get(&app_id).cloned();
