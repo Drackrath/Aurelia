@@ -165,8 +165,22 @@ pub fn registry_steam_language(raw: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+#[cfg(windows)]
+fn language_at(key: &str) -> Option<String> {
+    let language = crate::core::steam_registry::read_string(key, "Language")?
+        .trim()
+        .to_ascii_lowercase();
+    (!language.is_empty()).then_some(language)
+}
+
 /// The desktop Steam client's UI language.
 pub fn steam_client_language() -> Option<String> {
+    // Native Steam on Windows stores this value in HKCU, not registry.vdf.
+    #[cfg(windows)]
+    if let Some(language) = language_at(crate::core::steam_registry::STEAM) {
+        return Some(language);
+    }
+
     let home = crate::core::config::home_dir().ok()?;
     [
         home.join(".steam/registry.vdf"),

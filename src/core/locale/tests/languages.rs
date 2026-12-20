@@ -72,3 +72,46 @@ fn install_language_follows_steam_order() {
     );
     assert_eq!(pick_install_language(None, None, None), "english");
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_steam_language_uses_nonempty_normalized_strings() {
+    use crate::core::steam_registry::wide;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyW, RegSetKeyValueW,
+    };
+    struct TestKey(Vec<u16>);
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            // SAFETY: Only delete the unique test subkey, even if an assertion fails.
+            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.0.as_ptr()) };
+        }
+    }
+
+    let path = format!(r"Software\AureliaTest-{:032x}", rand::random::<u128>());
+
+    let key = TestKey(wide(&path));
+    assert_eq!(language_at(&path), None);
+    for (raw, expected) in [(" Spanish ", Some("spanish")), ("   ", None)] {
+        let value = wide(raw);
+        // SAFETY: NUL-terminated strings and a live UTF-16 buffer sized in bytes.
+        let status = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.0.as_ptr(),
+                wide("Language").as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                size_of_val(value.as_slice()) as u32,
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS);
+        let language = language_at(&path);
+        assert_eq!(language.as_deref(), expected);
+        assert_eq!(
+            crate::core::locale::pick_install_language(None, language.as_deref(), Some("french")),
+            expected.unwrap_or("french")
+        );
+    }
+}
