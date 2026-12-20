@@ -18,11 +18,7 @@ impl SteamClient {
     #[cfg(target_os = "windows")]
     pub fn steam_is_running() -> bool {
         use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-        let Some(pid) = read_registry(r"HKCU\Software\Valve\Steam\ActiveProcess", "pid")
-            .or_else(|| read_steam_registry("SteamPID"))
-            .and_then(|v| parse_reg_dword(&v))
-            .filter(|&pid| pid != 0)
-        else {
+        let Some(pid) = steam_pid().filter(|&pid| pid != 0) else {
             return false;
         };
         let pid = Pid::from_u32(pid);
@@ -42,9 +38,7 @@ impl SteamClient {
     /// `ActiveProcess\ActiveUser` to the account id while logged on, 0 otherwise.
     #[cfg(target_os = "windows")]
     pub fn steam_is_logged_on() -> bool {
-        read_registry(r"HKCU\Software\Valve\Steam\ActiveProcess", "ActiveUser")
-            .and_then(|v| parse_reg_dword(&v))
-            .is_some_and(|user| user != 0)
+        active_user().is_some_and(|user| user != 0)
     }
 
     #[cfg(target_os = "macos")]

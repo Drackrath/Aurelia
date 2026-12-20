@@ -73,6 +73,7 @@ mod dlc;
 mod download;
 pub mod licence_list;
 pub mod pics;
+#[cfg(windows)]
 mod registry;
 mod store_mapping;
 mod types;
@@ -84,7 +85,7 @@ use connection::*;
 use dlc::*;
 use download::*;
 use pics::*;
-#[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
+#[cfg(windows)]
 use registry::*;
 pub use store_mapping::*;
 pub use types::*;
