@@ -122,3 +122,93 @@ fn explicit_english_without_language_depots_is_not_recorded() {
         None
     );
 }
+
+#[test]
+fn installed_depots_keep_their_language() {
+    let vdf = parse(WITH_DLC);
+    let rows = vdf.as_obj().unwrap();
+    // Base game English (depot 21, no language tag), German depot not installed.
+    let english: std::collections::HashMap<u64, u64> = std::collections::HashMap::from([(21, 1)]);
+    assert_eq!(inherited_language(rows, &english), "english");
+    // The German base depot is installed, so the install stays German.
+    let german: std::collections::HashMap<u64, u64> =
+        std::collections::HashMap::from([(21, 1), (22, 1)]);
+    assert_eq!(inherited_language(rows, &german), "german");
+}
+
+/// Base game with an English depot and a Spanish depot.
+const SPANISH_BASE: &str = r#""depots" {
+    "41" { "config" { "oslist" "windows" } }
+    "42" { "config" { "oslist" "windows" "language" "spanish" } }
+}"#;
+
+#[test]
+fn english_install_stays_english_under_spanish_steam() {
+    let vdf = parse(SPANISH_BASE);
+    let rows = vdf.as_obj().unwrap();
+    let installed: std::collections::HashMap<u64, u64> = std::collections::HashMap::from([(41, 1)]);
+    assert_eq!(
+        effective_language(rows, &installed, false, "spanish".to_string()),
+        "english"
+    );
+}
+
+#[test]
+fn spanish_depot_install_stays_spanish() {
+    let vdf = parse(SPANISH_BASE);
+    let rows = vdf.as_obj().unwrap();
+    let installed: std::collections::HashMap<u64, u64> =
+        std::collections::HashMap::from([(41, 1), (42, 1)]);
+    assert_eq!(
+        effective_language(rows, &installed, false, "english".to_string()),
+        "spanish"
+    );
+}
+
+#[test]
+fn fresh_install_follows_steam() {
+    let vdf = parse(SPANISH_BASE);
+    let rows = vdf.as_obj().unwrap();
+    let installed = std::collections::HashMap::new();
+    assert_eq!(
+        effective_language(rows, &installed, false, "spanish".to_string()),
+        "spanish"
+    );
+}
+
+#[test]
+fn recorded_language_overrides_installed_depots() {
+    let vdf = parse(SPANISH_BASE);
+    let rows = vdf.as_obj().unwrap();
+    let installed: std::collections::HashMap<u64, u64> = std::collections::HashMap::from([(41, 1)]);
+    assert_eq!(
+        effective_language(rows, &installed, true, "spanish".to_string()),
+        "spanish"
+    );
+}
+
+#[test]
+fn dlc_follows_base_game_language() {
+    // Callers pass the base game's rows for a DLC; its installed German base depot
+    // then keeps German for the DLC.
+    let vdf = parse(WITH_DLC);
+    let base_rows = vdf.as_obj().unwrap();
+    let installed: std::collections::HashMap<u64, u64> =
+        std::collections::HashMap::from([(21, 1), (22, 1)]);
+    assert_eq!(
+        effective_language(base_rows, &installed, false, "english".to_string()),
+        "german"
+    );
+}
+
+#[test]
+fn inherited_language_is_deterministic_with_several_languages() {
+    let vdf = parse(WITH_DLC);
+    let rows = vdf.as_obj().unwrap();
+    // Depot 22 (German) comes before depot 23 (French), whatever the map order.
+    let installed: std::collections::HashMap<u64, u64> =
+        std::collections::HashMap::from([(23, 1), (22, 1)]);
+    for _ in 0..16 {
+        assert_eq!(inherited_language(rows, &installed), "german");
+    }
+}
