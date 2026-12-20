@@ -8,7 +8,7 @@ use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 use super::steamworks::{Fields, put_blob};
 use super::steamworks_inventory as inventory;
 
-/// Game call range 160-199.
+/// Game calls: 160-199, 215, 216.
 pub mod cmd {
     pub const STEAM_LEVEL: u8 = 160;
     pub const ACCOUNT_FACTS: u8 = 161;
@@ -52,10 +52,6 @@ pub mod cmd {
     pub const PLAYED_WITH_LIST: u8 = 199;
     pub const SERVER_LIST: u8 = 215;
     pub const FRIEND_SERVERS: u8 = 216;
-
-    pub fn is_call(command: u8) -> bool {
-        (STEAM_LEVEL..=PLAYED_WITH_LIST).contains(&command)
-    }
 }
 
 /// `CloudItem` field bits.

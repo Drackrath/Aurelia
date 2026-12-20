@@ -320,6 +320,16 @@ pub struct Request {
 }
 
 impl Request {
+    /// Command byte, body left unread.
+    fn command_of(bytes: &[u8]) -> Option<u8> {
+        let mut f = Fields::new(bytes);
+        // Id, app, pipe, user.
+        for _ in 0..4 {
+            f.u32()?;
+        }
+        f.u8()
+    }
+
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let mut f = Fields::new(bytes);
         Some(Self {
@@ -1669,13 +1679,27 @@ where
     });
 
     let mut tasks = JoinSet::new();
+    let mut lanes: HashMap<Lane, mpsc::UnboundedSender<Vec<u8>>> = HashMap::new();
     loop {
         tokio::select! {
             frame = frame_rx.recv() => match frame {
                 Some((proto::C_SW_REQUEST, payload)) => {
                     let conn = Arc::clone(&conn);
                     let writer = writer.clone();
-                    tasks.spawn(async move { reply_to(&conn, &writer, &payload).await });
+                    let Some(lane) = Request::command_of(&payload).and_then(Lane::of) else {
+                        tasks.spawn(async move { reply_to(&conn, &writer, &payload).await });
+                        continue;
+                    };
+                    let queue = lanes.entry(lane).or_insert_with(|| {
+                        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+                        tasks.spawn(async move {
+                            while let Some(payload) = rx.recv().await {
+                                reply_to(&conn, &writer, &payload).await;
+                            }
+                        });
+                        tx
+                    });
+                    let _ = queue.send(payload);
                 }
                 Some(_) => {}
                 None => break,
@@ -1719,6 +1743,31 @@ where
     }
     tracing::info!(app_id = hello.app_id, "steamworks: game disconnected");
     Ok(())
+}
+
+/// Requests answered in arrival order.
+///
+/// Games send these without waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Lane {
+    Lobby,
+    Presence,
+    Signal,
+    Coordinator,
+    Stats,
+}
+
+impl Lane {
+    fn of(command: u8) -> Option<Self> {
+        Some(match command {
+            lobby::cmd::SET_DATA | lobby::cmd::CHAT | lobby::cmd::LEAVE => Self::Lobby,
+            cmd::SET_RICH_PRESENCE => Self::Presence,
+            cmd::P2P_SIGNAL => Self::Signal,
+            gc::cmd::GC_SEND => Self::Coordinator,
+            cmd::STORE_STATS => Self::Stats,
+            _ => return None,
+        })
+    }
 }
 
 /// Welcome note for offline sessions.
@@ -1837,7 +1886,7 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
         }
         return answer_global(conn, app_id, req.command, &req.body).await;
     }
-    if calls::cmd::is_call(req.command) {
+    if calls::known(req.command) {
         let (None, Some(steam_id)) = (conn.offline(), steam_id) else {
             return (status::NO_SESSION, b"not logged in".to_vec());
         };

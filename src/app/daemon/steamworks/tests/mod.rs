@@ -296,6 +296,9 @@ impl Backend for Fake {
     }
 
     async fn set_rich_presence(&self, app_id: u32, pairs: Vec<(String, String)>) -> Result<()> {
+        if pairs.iter().any(|(key, _)| key == "slow") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         self.presence.lock().unwrap().push((app_id, pairs));
         Ok(())
     }
@@ -1704,6 +1707,25 @@ async fn rich_presence_limits_are_enforced() {
         "clearing is allowed"
     );
     assert_eq!(fake.presence.lock().unwrap().len(), 1);
+    game.hang_up().await;
+}
+
+#[tokio::test]
+async fn quick_updates_keep_their_order() {
+    let fake = Fake::logged_in();
+    let (mut game, _) = Game::connect(fake.clone(), Arc::default(), hello(480), None).await;
+    for (id, key) in [(1, "slow"), (2, "fast")] {
+        let req = request(id, cmd::SET_RICH_PRESENCE, &kv_body(&[(key, "x")]));
+        proto::write_frame(&mut game.stream, proto::C_SW_REQUEST, &req)
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        game.next().await;
+    }
+    let set = fake.presence.lock().unwrap().clone();
+    let keys: Vec<_> = set.iter().map(|(_, pairs)| pairs[0].0.as_str()).collect();
+    assert_eq!(keys, ["slow", "fast"]);
     game.hang_up().await;
 }
 

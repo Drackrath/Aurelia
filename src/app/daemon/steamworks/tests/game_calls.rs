@@ -241,3 +241,24 @@ fn server_list_calls() {
     assert_eq!(f.blob(), Some(&b"ctf"[..]));
     assert!(f.rest().is_empty());
 }
+
+#[tokio::test]
+async fn calls_outside_the_main_range_arrive() {
+    let fake = Fake::logged_in();
+    let (mut game, _) = Game::connect(fake.clone(), Arc::default(), hello(480), None).await;
+    let mut list = 480u32.to_le_bytes().to_vec();
+    put_blob(&mut list, b"\\secure\\1");
+    let mut friends = 1u32.to_le_bytes().to_vec();
+    friends.extend_from_slice(&u64s(&[SID + 1]));
+    let inventory = vec![inventory_wire::op::ALL];
+    for (command, body) in [
+        (inventory_wire::cmd::INVENTORY, inventory),
+        (call::SERVER_LIST, list),
+        (call::FRIEND_SERVERS, friends),
+    ] {
+        let (code, why) = game.ask(1, command, &body).await;
+        assert_eq!(code, status::OK, "{command}: {why:?}");
+    }
+    assert_eq!(fake.game_calls.lock().unwrap().len(), 3);
+    game.hang_up().await;
+}
