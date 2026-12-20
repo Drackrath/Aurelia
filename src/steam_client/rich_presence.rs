@@ -77,7 +77,9 @@ impl SteamClient {
     /// A user's rich presence, from Steam.
     pub async fn friend_rich_presence(&self, steam_id: u64) -> Result<Vec<(String, String)>> {
         let connection = self.require_connection()?;
-        let mut answers = connection.on::<CMsgClientRichPresenceInfo>();
+        let mut answers = connection
+            .on::<CMsgClientRichPresenceInfo>()
+            .filter_map(Result::ok);
         let mut req = CMsgClientRichPresenceRequest::new();
         req.steamid_request.push(steam_id);
         connection
@@ -85,7 +87,7 @@ impl SteamClient {
             .await
             .map_err(|e| anyhow!("rich presence request failed: {e}"))?;
         let wait = async {
-            while let Some(Ok(info)) = answers.next().await {
+            while let Some(info) = answers.next().await {
                 let found = info
                     .rich_presence
                     .iter()

@@ -67,14 +67,19 @@ impl SteamClient {
     /// Signals arriving for one app.
     pub fn p2p_signal_events(&self, app_id: u32) -> Result<mpsc::UnboundedReceiver<SignalEvent>> {
         let connection = self.require_connection_owned()?;
-        let mut infos = connection.on::<CMsgClientP2PConnectionInfo>();
-        let mut fails = connection.on::<CMsgClientP2PConnectionFailInfo>();
+        // A lagged stream keeps going.
+        let mut infos = connection
+            .on::<CMsgClientP2PConnectionInfo>()
+            .filter_map(Result::ok);
+        let mut fails = connection
+            .on::<CMsgClientP2PConnectionFailInfo>()
+            .filter_map(Result::ok);
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             loop {
                 let event = tokio::select! {
-                    Some(Ok(m)) = infos.next() => signal_event(&m, app_id),
-                    Some(Ok(m)) = fails.next() => failure_event(&m, app_id),
+                    Some(m) = infos.next() => signal_event(&m, app_id),
+                    Some(m) = fails.next() => failure_event(&m, app_id),
                     () = tx.closed() => return,
                     else => return,
                 };

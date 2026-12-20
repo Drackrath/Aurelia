@@ -345,30 +345,41 @@ impl SteamClient {
     /// Lobby pushes for one app.
     pub fn lobby_events(&self, app_id: u32) -> Result<mpsc::UnboundedReceiver<LobbyEvent>> {
         let connection = self.require_connection_owned()?;
-        let mut data = connection.on::<CMsgClientMMSLobbyData>();
-        let mut joined = connection.on::<CMsgClientMMSUserJoinedLobby>();
-        let mut left = connection.on::<CMsgClientMMSUserLeftLobby>();
-        let mut chat = connection.on::<CMsgClientMMSLobbyChatMsg>();
-        let mut servers = connection.on::<CMsgClientMMSLobbyGameServerSet>();
+        // A lagged stream keeps going.
+        let mut data = connection
+            .on::<CMsgClientMMSLobbyData>()
+            .filter_map(Result::ok);
+        let mut joined = connection
+            .on::<CMsgClientMMSUserJoinedLobby>()
+            .filter_map(Result::ok);
+        let mut left = connection
+            .on::<CMsgClientMMSUserLeftLobby>()
+            .filter_map(Result::ok);
+        let mut chat = connection
+            .on::<CMsgClientMMSLobbyChatMsg>()
+            .filter_map(Result::ok);
+        let mut servers = connection
+            .on::<CMsgClientMMSLobbyGameServerSet>()
+            .filter_map(Result::ok);
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             loop {
                 let event = tokio::select! {
-                    Some(Ok(m)) = servers.next() => (m.app_id() == app_id)
+                    Some(m) = servers.next() => (m.app_id() == app_id)
                         .then(|| game_server_event(&m)),
-                    Some(Ok(m)) = data.next() => (m.app_id() == app_id)
+                    Some(m) = data.next() => (m.app_id() == app_id)
                         .then(|| LobbyEvent::Data(lobby_state(&m))),
-                    Some(Ok(m)) = joined.next() => (m.app_id() == app_id).then(|| {
+                    Some(m) = joined.next() => (m.app_id() == app_id).then(|| {
                         LobbyEvent::Joined {
                             lobby: m.steam_id_lobby(),
                             user: m.steam_id_user(),
                             name: m.persona_name().to_owned(),
                         }
                     }),
-                    Some(Ok(m)) = left.next() => (m.app_id() == app_id).then(|| {
+                    Some(m) = left.next() => (m.app_id() == app_id).then(|| {
                         LobbyEvent::Left { lobby: m.steam_id_lobby(), user: m.steam_id_user() }
                     }),
-                    Some(Ok(m)) = chat.next() => (m.app_id() == app_id).then(|| {
+                    Some(m) = chat.next() => (m.app_id() == app_id).then(|| {
                         LobbyEvent::Chat {
                             lobby: m.steam_id_lobby(),
                             sender: m.steam_id_sender(),
