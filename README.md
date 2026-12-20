@@ -276,8 +276,10 @@ command and option.
 
 ## Configuration
 
-Aurelia stores its configuration and local data under `~/.config/Aurelia`
-(`%USERPROFILE%\.config\Aurelia` on Windows). Set **`AURELIA_CONFIG_DIR`** to relocate it.
+Aurelia stores its configuration and local data under `$XDG_CONFIG_HOME/Aurelia`, or
+`~/.config/Aurelia` when that variable is unset (`%USERPROFILE%\.config\Aurelia` on Windows).
+An existing `~/.config/Aurelia` stays in use until `$XDG_CONFIG_HOME/Aurelia` exists; to
+switch, run `aurelia daemon stop` and move the folder. Set **`AURELIA_CONFIG_DIR`** to relocate it.
 That is useful for an embedding driver (e.g. Heroic) that needs Aurelia's state isolated from
 a standalone install. Each config directory gets its own session daemon.
 
