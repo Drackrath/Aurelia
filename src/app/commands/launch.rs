@@ -571,8 +571,10 @@ pub(crate) async fn cmd_play(
     if umu && !cfg!(target_os = "linux") {
         anyhow::bail!("--umu (umu-launcher) is only available on Linux");
     }
-    if proton.is_some() && !cfg!(target_os = "linux") {
-        bail!("--proton is only available on Linux; on Windows games run natively, so omit it");
+    if proton.is_some() && !cfg!(any(target_os = "linux", target_os = "macos")) {
+        bail!(
+            "--proton is only available on Linux and macOS; on Windows games run natively, so omit it"
+        );
     }
     if linux_target && !cfg!(target_os = "linux") {
         bail!("--platform linux runs the native Linux build, which only runs on Linux");

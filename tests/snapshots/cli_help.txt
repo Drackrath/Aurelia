@@ -2085,7 +2085,7 @@ Arguments:
 
 Options:
   -p, --proton <PROTON>
-          Force a specific Proton/Wine runner (Linux only; implies Windows target)
+          Force a specific Proton/Wine runner for Windows builds (implies Windows target)
 
   -w, --windows
           Run the Windows executable directly with no Proton/Wine layer. Always implied when running on Windows

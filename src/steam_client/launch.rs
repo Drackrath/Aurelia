@@ -468,19 +468,49 @@ impl SteamClient {
         if let Some(note) = choice.note() {
             tracing::warn!("{note}");
         }
-        guard_stand_in(
+        let prefer_windows_target = force_windows || proton_path.is_some();
+        let launch_info = select_launch_entry(
+            &launch_options,
             app,
-            &mut launcher_config,
-            category_ids.as_deref(),
-            force_native_engine,
-        )?;
+            installed,
+            prefer_windows_target,
+            prefer_native_target,
+        )
+        .ok_or_else(|| anyhow!("no launch options"))?;
+
+        // Proton/Wine only exists on Linux. On Windows, a Windows game runs natively, so
+        // run its executable directly instead of routing through the Proton pipeline.
+        let native_windows = force_windows
+            || (cfg!(target_os = "windows") && launch_info.target == LaunchTarget::WindowsProton);
+        // macOS: Wine launches only.
+        let windows_build = launch_info.target == LaunchTarget::WindowsProton && !native_windows;
+        let stand_in_supported =
+            crate::launch::stand_in_dll::target_supported(cfg!(target_os = "macos"), windows_build);
+        if stand_in_supported {
+            guard_stand_in(
+                app,
+                &mut launcher_config,
+                category_ids.as_deref(),
+                force_native_engine,
+            )?;
+        }
         // Stand-in replaces every Steam client.
-        let mut stand_in = crate::launch::stand_in_guard::stand_in_applies(
-            &launcher_config,
-            app.app_id,
-            force_native_engine,
-        );
-        let steam_flag = steam_enabled;
+        let stand_in = stand_in_supported
+            && crate::launch::stand_in_guard::stand_in_applies(
+                &launcher_config,
+                app.app_id,
+                force_native_engine,
+            );
+        if !stand_in_supported
+            && crate::launch::stand_in_guard::stand_in_applies(
+                &launcher_config,
+                app.app_id,
+                force_native_engine,
+            )
+        {
+            tracing::warn!("stand-in: native macOS games run without it");
+            launcher_config.aureliaworks = false;
+        }
         if stand_in && steam_enabled {
             tracing::warn!("{}", crate::launch::stand_in_guard::REPLACES_STEAM_NOTE);
         }
@@ -533,34 +563,6 @@ impl SteamClient {
                     timeout.as_secs()
                 );
             }
-        }
-
-        let prefer_windows_target = force_windows || proton_path.is_some();
-        let launch_info = select_launch_entry(
-            &launch_options,
-            app,
-            installed,
-            prefer_windows_target,
-            prefer_native_target,
-        )
-        .ok_or_else(|| anyhow!("no launch options"))?;
-
-        // Proton/Wine only exists on Linux. On Windows, a Windows game runs natively, so
-        // run its executable directly instead of routing through the Proton pipeline.
-        let native_windows = force_windows
-            || (cfg!(target_os = "windows") && launch_info.target == LaunchTarget::WindowsProton);
-        // macOS: Wine launches only.
-        let windows_build = launch_info.target == LaunchTarget::WindowsProton && !native_windows;
-        if stand_in
-            && !crate::launch::stand_in_dll::target_supported(
-                cfg!(target_os = "macos"),
-                windows_build,
-            )
-        {
-            tracing::warn!("stand-in: native macOS games run without it");
-            stand_in = false;
-            launcher_config.aureliaworks = false;
-            steam_enabled = steam_flag;
         }
 
         match launch_info.target {

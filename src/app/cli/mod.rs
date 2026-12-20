@@ -247,7 +247,7 @@ pub(crate) enum Command {
     /// Launch a game and wait for it to exit.
     Play {
         app_id: u32,
-        /// Force a specific Proton/Wine runner (Linux only; implies Windows target).
+        /// Force a specific Proton/Wine runner for Windows builds (implies Windows target).
         #[arg(short, long)]
         proton: Option<String>,
         /// Run the Windows executable directly with no Proton/Wine layer.
