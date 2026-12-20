@@ -434,14 +434,17 @@ impl DaemonState {
                 steamworks::microtxn_arrived(&server::steamworks_router(), &request);
             });
             let friends = async {
+                let watcher = client.run_friends_watcher(roster);
+                tokio::pin!(watcher);
                 tokio::select! {
-                    res = client.run_friends_watcher(roster) => res,
+                    biased;
+                    res = &mut watcher => res,
                     res = purchases => {
                         if let Err(e) = res {
                             tracing::warn!("daemon: purchase watcher exited: {e:#}");
                         }
                         // Friends watcher decides the end.
-                        std::future::pending().await
+                        watcher.await
                     }
                 }
             };
