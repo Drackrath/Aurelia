@@ -50,7 +50,11 @@ pub(crate) fn plan(
 pub(crate) fn launch_args(target: &JoinTarget) -> Vec<String> {
     match target {
         JoinTarget::Lobby(lobby) => vec!["+connect_lobby".into(), lobby.to_string()],
-        JoinTarget::Connect(connect) => connect.split_whitespace().map(String::from).collect(),
+        // Remote text: arguments only.
+        JoinTarget::Connect(connect) => {
+            aurelia::launch::stages::user_launch_options::split_command_line(connect)
+                .unwrap_or_else(|_| connect.split_whitespace().map(String::from).collect())
+        }
     }
 }
 

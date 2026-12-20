@@ -135,7 +135,13 @@ impl Default for GraphicsLayerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct UserAppConfig {
-    pub launch_options: String,                 // e.g. "-novid -console"
+    pub launch_options: String, // e.g. "-novid -console"
+    /// One launch's literal game arguments.
+    #[serde(skip)]
+    pub extra_args: Vec<String>,
+    /// One launch's `--steam-mode host`.
+    #[serde(skip)]
+    pub wants_host_steam: bool,
     pub env_variables: HashMap<String, String>, // e.g. {"MANGOHUD": "1"}
     #[serde(default)]
     pub steam_wine_policy: SteamWinePolicy,

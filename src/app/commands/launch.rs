@@ -263,16 +263,10 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
     Ok(())
 }
 
-/// Launch options plus extra args.
-pub(crate) fn append_args(options: &str, extra: &[String]) -> String {
-    let mut parts: Vec<&str> = options.split_whitespace().collect();
-    parts.extend(extra.iter().map(String::as_str));
-    parts.join(" ")
-}
-
 /// Force a Steam mode via policy.
 fn apply_steam_mode(cfg: &mut aurelia::core::models::UserAppConfig, mode: SteamModeArg) {
     use aurelia::core::models::SteamWinePolicy;
+    cfg.wants_host_steam = matches!(mode, SteamModeArg::Host);
     cfg.steam_wine_policy = match mode {
         SteamModeArg::Wine => SteamWinePolicy::Enabled,
         SteamModeArg::Host | SteamModeArg::None => SteamWinePolicy::Disabled,
@@ -957,7 +951,7 @@ pub(crate) async fn cmd_play(
     }
     if !target.extra_args.is_empty() {
         let cfg = user_config.get_or_insert_with(Default::default);
-        cfg.launch_options = append_args(&cfg.launch_options, &target.extra_args);
+        cfg.extra_args = target.extra_args;
     }
     if let Some(line) = target.launch_command_line.filter(|l| !l.is_empty()) {
         let env = aurelia::launch::LAUNCH_COMMAND_LINE_ENV;

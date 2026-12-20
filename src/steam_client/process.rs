@@ -549,10 +549,10 @@ NoSavePersonalInfo=1
         };
         let mut game = launch_info.command(&install_dir);
 
-        if let Some(config) = user_config.filter(|c| !c.launch_options.trim().is_empty()) {
-            use crate::launch::stages::user_launch_options::parse_launch_options;
-            let options = parse_launch_options(&config.launch_options)
-                .map_err(|e| anyhow!("invalid launch options: {e}"))?;
+        if let Some(config) = user_config {
+            use crate::launch::stages::user_launch_options::options_for;
+            let options =
+                options_for(config).map_err(|e| anyhow!("invalid launch options: {e}"))?;
             // Direct spawn: arguments only.
             if !options.env.is_empty() || !options.wrappers.is_empty() {
                 tracing::warn!(

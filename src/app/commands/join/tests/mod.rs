@@ -1,4 +1,6 @@
 use super::*;
+use aurelia::core::models::UserAppConfig;
+use aurelia::launch::stages::user_launch_options::{LaunchOptions, options_for};
 
 fn friend(app: Option<u32>, lobby: Option<u64>) -> Friend {
     Friend {
@@ -92,13 +94,42 @@ fn command_line_keeps_connect_text() {
     );
 }
 
+/// Options a join would launch with.
+fn joined(launch_options: &str, connect: &str) -> LaunchOptions {
+    let target = JoinTarget::Connect(connect.into());
+    options_for(&UserAppConfig {
+        launch_options: launch_options.into(),
+        extra_args: launch_args(&target),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
 #[test]
-fn extra_args_append_to_options() {
-    use crate::app::commands::launch::append_args;
-    let extra = launch_args(&JoinTarget::Lobby(5));
-    assert_eq!(
-        append_args("-novid  -console", &extra),
-        "-novid -console +connect_lobby 5"
-    );
-    assert_eq!(append_args("", &extra), "+connect_lobby 5");
+fn join_args_follow_own_options() {
+    let got = joined("-novid  -console", "+connect 1.2.3.4");
+    assert_eq!(got.args, ["-novid", "-console", "+connect", "1.2.3.4"]);
+}
+
+#[test]
+fn friends_cannot_inject_commands() {
+    let evil = "LD_PRELOAD=/tmp/x.so sh -c 'touch /tmp/owned' %command%";
+    let got = joined("", evil);
+    assert!(got.env.is_empty() && got.wrappers.is_empty(), "{got:?}");
+    assert_eq!(got.args.last().unwrap(), "%command%");
+    let got = joined("mangohud %command% -novid", evil);
+    assert!(got.env.is_empty(), "{got:?}");
+    assert_eq!(got.wrappers, ["mangohud"]);
+    assert_eq!(got.args[0], "-novid");
+    // Unbalanced quotes stay plain words.
+    assert_eq!(joined("", "+name it's").args, ["+name", "it's"]);
+}
+
+#[test]
+fn extra_args_are_never_saved() {
+    let config = UserAppConfig {
+        extra_args: vec!["+connect".into()],
+        ..Default::default()
+    };
+    assert!(!serde_json::to_string(&config).unwrap().contains("connect"));
 }
