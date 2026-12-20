@@ -3037,7 +3037,17 @@ impl Backend for DaemonBackend {
                     .ok_or_else(|| anyhow!("user list {list} is not supported"))?;
                 let per_page = UGC_PAGE_SIZE as u32;
                 client
-                    .ugc_user_list(app_id, account, kind, page, &tags, &excluded, per_page)
+                    .ugc_user_list(
+                        app_id,
+                        account,
+                        aurelia::steam_client::workshop_ugc::UgcUserListQuery {
+                            kind,
+                            page,
+                            tags: &tags,
+                            excluded: &excluded,
+                            per_page,
+                        },
+                    )
                     .await
             }
             UgcQuery::Details(ids) => {

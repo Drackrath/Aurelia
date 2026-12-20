@@ -231,6 +231,15 @@ pub struct UgcPageQuery<'a> {
     pub per_page: u32,
 }
 
+/// One `GetUserFiles` page request.
+pub struct UgcUserListQuery<'a> {
+    pub kind: &'a str,
+    pub page: u32,
+    pub tags: &'a [String],
+    pub excluded: &'a [String],
+    pub per_page: u32,
+}
+
 impl SteamClient {
     /// Details with votes, tags, descriptions.
     pub async fn ugc_details(&self, ids: &[u64]) -> Result<Vec<UgcDetails>> {
@@ -301,17 +310,19 @@ impl SteamClient {
     }
 
     /// One of an account's item lists.
-    #[allow(clippy::too_many_arguments)]
     pub async fn ugc_user_list(
         &self,
         app_id: u32,
         account: u32,
-        kind: &str,
-        page: u32,
-        tags: &[String],
-        excluded: &[String],
-        per_page: u32,
+        query: UgcUserListQuery<'_>,
     ) -> Result<UgcPage> {
+        let UgcUserListQuery {
+            kind,
+            page,
+            tags,
+            excluded,
+            per_page,
+        } = query;
         let connection = self.require_connection()?;
         let mut request = CPublishedFile_GetUserFiles_Request::new();
         request.set_steamid(INDIVIDUAL_BASE + u64::from(account));
