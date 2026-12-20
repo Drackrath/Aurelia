@@ -248,6 +248,7 @@ pub(crate) enum Command {
     Play {
         app_id: u32,
         /// Force a specific Proton/Wine runner for Windows builds (implies Windows target).
+        /// On macOS this takes a Wine build and implies `--steam-mode none`.
         #[arg(short, long)]
         proton: Option<String>,
         /// Run the Windows executable directly with no Proton/Wine layer.
