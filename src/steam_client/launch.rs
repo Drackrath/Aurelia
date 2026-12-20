@@ -440,6 +440,7 @@ impl SteamClient {
             on_runtime,
             on_cloud,
         } = flags;
+        let steam_flag = steam_enabled;
         let mut steam_enabled = crate::launch::stand_in_guard::wants_valve_steam(
             steam_enabled,
             forced_steam_reason(app).is_none(),
@@ -486,6 +487,11 @@ impl SteamClient {
         let windows_build = launch_info.target == LaunchTarget::WindowsProton && !native_windows;
         let stand_in_supported =
             crate::launch::stand_in_dll::target_supported(cfg!(target_os = "macos"), windows_build);
+        if launcher_config.aureliaworks
+            && asks_for_valve_steam(user_config, &launcher_config, steam_flag, windows_build)
+        {
+            launcher_config.aureliaworks = false;
+        }
         if stand_in_supported {
             guard_stand_in(
                 app,
@@ -1206,6 +1212,30 @@ impl SteamClient {
         });
 
         Ok(rx)
+    }
+}
+
+/// An explicit Steam mode picks Valve's client.
+pub(super) fn asks_for_valve_steam(
+    user_config: Option<&crate::core::models::UserAppConfig>,
+    config: &crate::core::config::LauncherConfig,
+    steam_flag: bool,
+    windows_build: bool,
+) -> bool {
+    use crate::core::models::SteamWinePolicy;
+    use crate::launch::runners::wine_tkg::steam_mode::{SteamMode, resolve_steam_mode_for};
+    let Some(user) = user_config else {
+        return false;
+    };
+    // Steamworks games set `steam_flag` themselves.
+    if user.steam_wine_policy != SteamWinePolicy::Enabled && !user.wants_host_steam {
+        return false;
+    }
+    match resolve_steam_mode_for(user_config, config, steam_flag).0 {
+        // Native games never run in Wine.
+        SteamMode::InWineSteam => windows_build,
+        SteamMode::HostBridge => true,
+        SteamMode::Standalone => false,
     }
 }
 
