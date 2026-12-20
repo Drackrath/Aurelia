@@ -142,6 +142,7 @@ pub mod steamworks_info;
 pub mod ticket_cache;
 pub mod ticket_check;
 pub mod user_stats;
+pub mod workshop_publish;
 pub mod workshop_ugc;
 
 mod chat;
@@ -163,6 +164,7 @@ mod content;
 
 mod depots;
 
+mod depot_build;
 mod depot_files;
 
 pub(crate) use content::ContentHost;

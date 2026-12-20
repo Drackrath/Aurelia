@@ -36,6 +36,7 @@ mod steamworks_screenshots;
 mod steamworks_servers;
 mod steamworks_sessions;
 mod steamworks_stats;
+mod steamworks_workshop;
 mod transport;
 
 use std::sync::Arc;

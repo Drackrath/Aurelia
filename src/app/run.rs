@@ -4,6 +4,7 @@ use crate::app::cli::*;
 use crate::app::commands::*;
 use crate::app::daemon;
 use anyhow::{Result, bail};
+use aurelia::steam_client::workshop_publish::ItemChanges;
 use clap::Parser;
 
 /// ASCII-art banner shown when `aurelia` is run with no subcommand.
@@ -805,6 +806,31 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
             WorkshopCommand::Uninstall { ids, no_recurse } => {
                 cmd_workshop_uninstall(ids, no_recurse, json).await
+            }
+            WorkshopCommand::Publish {
+                app_id,
+                item,
+                content,
+                title,
+                description,
+                preview,
+                tags,
+                visibility,
+                change_note,
+                yes,
+            } => {
+                let changes = ItemChanges {
+                    id: item.unwrap_or(0),
+                    content,
+                    title,
+                    description,
+                    preview,
+                    tags: (!tags.is_empty()).then_some(tags),
+                    visibility: visibility.map(VisibilityArg::number),
+                    note: change_note,
+                    ..ItemChanges::default()
+                };
+                cmd_workshop_publish(app_id, changes, yes, json).await
             }
             WorkshopCommand::Subscribe {
                 ids,

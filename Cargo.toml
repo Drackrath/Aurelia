@@ -54,8 +54,11 @@ sha2 = "0.11" # Stand-in library hashes
 rsa = "0.10" # Verify ownership ticket signatures; matches steam-vent
 flate2 = "1"
 xz2 = "0.1"
-cbc = "0.2"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 aes = "0.9"
+base64 = "0.22" # Encrypted file names in depot manifests
+tempfile = "3" # Holds built Workshop chunks until they are sent
+zstd = { version = "0.13", default-features = false } # Workshop chunks for upload
 steam-cdn = { package = "aurelia-steam-cdn", version = "5.4.1" } # Fork on aurelia-steam-vent 0.8
 libc = "0.2"
 regex = "1"
@@ -92,7 +95,6 @@ panic = "abort"      # drop unwinding tables & landing pads
 strip = "symbols"    # strip symbol/debug info from the binary
 
 [dev-dependencies]
-tempfile = "3"
 http = "1" # Build reqwest responses offline in tests
 
 [package.metadata.deb]

@@ -241,10 +241,9 @@ pub(crate) enum ConfigCommand {
         #[arg(
             long,
             value_name = "on|off",
-            long_help = "Let stand-in games create Workshop items and change their \
-                title, description, visibility and tags (ISteamUGC CreateItem, \
-                SubmitItemUpdate). Off by default. Content and preview uploads are \
-                not supported either way."
+            long_help = "Let stand-in games create Workshop items, upload their \
+                content and previews, and change their details (ISteamUGC \
+                CreateItem, SubmitItemUpdate). Off by default."
         )]
         workshop_publish: Option<OnOffArg>,
         /// Skip the confirmation prompt.

@@ -9,9 +9,7 @@ use crate::core::models::{DownloadProgressState, DownloadState};
 use steam_vent_proto::steammessages_publishedfile_steamclient::{
     CPublishedFile_GetDetails_Request, CPublishedFile_GetDetails_Response,
     CPublishedFile_GetUserFiles_Request, CPublishedFile_GetUserFiles_Response,
-    CPublishedFile_Publish_Request, CPublishedFile_Publish_Response,
-    CPublishedFile_QueryFiles_Request, CPublishedFile_QueryFiles_Response,
-    CPublishedFile_Update_Request, CPublishedFile_Update_Response, PublishedFileDetails,
+    CPublishedFile_QueryFiles_Request, CPublishedFile_QueryFiles_Response, PublishedFileDetails,
 };
 
 /// SteamID64 of individual account 0.
@@ -36,16 +34,6 @@ pub struct UgcPreview {
     pub file_name: String,
     /// `EItemPreviewType`.
     pub kind: u32,
-}
-
-/// Fields a game changes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UgcUpdate {
-    pub id: u64,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub visibility: Option<u32>,
-    pub tags: Option<Vec<String>>,
 }
 
 /// `SteamUGCDetails_t` fields we fill.
@@ -310,48 +298,6 @@ impl SteamClient {
             "",
             &response.publishedfiledetails,
         ))
-    }
-
-    /// Creates an empty item.
-    pub async fn ugc_create_item(&self, app_id: u32, file_type: u32) -> Result<u64> {
-        let connection = self.require_connection()?;
-        let mut request = CPublishedFile_Publish_Request::new();
-        request.set_appid(app_id);
-        request.set_consumer_appid(app_id);
-        request.set_file_type(file_type);
-        let response: CPublishedFile_Publish_Response = connection
-            .service_method(request)
-            .await
-            .context("failed calling PublishedFile.Publish")?;
-        match response.publishedfileid() {
-            0 => bail!("Steam created no Workshop item"),
-            id => Ok(id),
-        }
-    }
-
-    /// Applies title, text, visibility, tags.
-    pub async fn ugc_update_item(&self, app_id: u32, update: &UgcUpdate) -> Result<()> {
-        let connection = self.require_connection()?;
-        let mut request = CPublishedFile_Update_Request::new();
-        request.set_appid(app_id);
-        request.set_publishedfileid(update.id);
-        if let Some(title) = &update.title {
-            request.set_title(title.clone());
-        }
-        if let Some(text) = &update.description {
-            request.set_file_description(text.clone());
-        }
-        if let Some(visibility) = update.visibility {
-            request.set_visibility(visibility);
-        }
-        if let Some(tags) = &update.tags {
-            request.tags = tags.clone();
-        }
-        let _: CPublishedFile_Update_Response = connection
-            .service_method(request)
-            .await
-            .context("failed calling PublishedFile.Update")?;
-        Ok(())
     }
 
     /// Install state; manifest from Steam.

@@ -31,7 +31,8 @@ use aurelia::steam_client::stats_store::StatsStore;
 use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
 use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
 use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
-use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage, UgcUpdate};
+use aurelia::steam_client::workshop_publish::{ItemChanges, Progress, Published};
+use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage};
 use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
 
 use super::proto::{self, SharedWriter};
@@ -48,6 +49,7 @@ use super::steamworks_screenshots as screenshots;
 use super::steamworks_servers::{self as servers, ServerSession};
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
+use super::steamworks_workshop as workshop;
 use aurelia::steam_client::game_calls::{GameCall, GameReply, Gate, Outcome};
 use aurelia::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
@@ -687,7 +689,7 @@ pub fn put_ugc_item(out: &mut Vec<u8>, d: &UgcDetails) {
 }
 
 /// Parses a `UGC_UPDATE` body.
-pub fn parse_ugc_update(body: &[u8]) -> Option<UgcUpdate> {
+pub fn parse_ugc_update(body: &[u8]) -> Option<ItemChanges> {
     let mut f = Fields::new(body);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let id = f.u64()?;
@@ -704,12 +706,13 @@ pub fn parse_ugc_update(body: &[u8]) -> Option<UgcUpdate> {
         tags.push(text(f.blob()?));
     }
     let has = |bit: u8| fields & bit != 0;
-    Some(UgcUpdate {
+    Some(ItemChanges {
         id,
         title: has(ugc_update::TITLE).then_some(title),
         description: has(ugc_update::DESCRIPTION).then_some(description),
         visibility: has(ugc_update::VISIBILITY).then_some(visibility),
         tags: has(ugc_update::TAGS).then_some(tags),
+        ..ItemChanges::default()
     })
 }
 
@@ -1034,10 +1037,19 @@ pub trait Backend: Send + Sync + 'static {
     fn ugc_subscribed(&self, app_id: u32) -> impl Future<Output = Result<Vec<u64>>> + Send;
     /// Config switch for Workshop publishing.
     fn workshop_publishing(&self) -> impl Future<Output = bool> + Send;
-    /// New empty item; its ID.
-    fn ugc_create(&self, app_id: u32, file_type: u32) -> impl Future<Output = Result<u64>> + Send;
-    fn ugc_update(&self, app_id: u32, update: UgcUpdate)
-    -> impl Future<Output = Result<()>> + Send;
+    /// New empty item, agreement flag.
+    fn ugc_create(
+        &self,
+        app_id: u32,
+        file_type: u32,
+    ) -> impl Future<Output = Result<(u64, bool)>> + Send;
+    /// Uploads files and applies changes.
+    fn ugc_publish(
+        &self,
+        app_id: u32,
+        changes: ItemChanges,
+        progress: Box<Progress<'static>>,
+    ) -> impl Future<Output = Result<Published>> + Send;
     fn ugc_state(&self, app_id: u32, id: u64) -> impl Future<Output = Result<UgcInstall>> + Send;
     /// Downloads and waits.
     fn ugc_download(
@@ -1864,6 +1876,7 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             | cmd::UGC_DOWNLOAD
             | cmd::UGC_CREATE
             | cmd::UGC_UPDATE
+            | workshop::cmd::UGC_PUBLISH
             | cmd::AVATAR
             | cmd::NETWORKING_CERT
             | cmd::P2P_SIGNAL
@@ -1999,18 +2012,26 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             start_ugc_download(conn, app_id, id);
             (status::OK, Vec::new())
         }
-        cmd::UGC_CREATE | cmd::UGC_UPDATE if !conn.backend.workshop_publishing().await => (
-            status::FAILED,
-            b"Workshop publishing is off (aurelia config aureliaworks --workshop-publish on)"
-                .to_vec(),
-        ),
+        cmd::UGC_CREATE | cmd::UGC_UPDATE | workshop::cmd::UGC_PUBLISH
+            if !conn.backend.workshop_publishing().await =>
+        {
+            (
+                status::FAILED,
+                b"Workshop publishing is off (aurelia config aureliaworks --workshop-publish on)"
+                    .to_vec(),
+            )
+        }
         cmd::UGC_CREATE => {
             let Some(file_type) = f.u32() else {
                 return (status::MALFORMED, b"no file type".to_vec());
             };
             // Always the connected game's.
             match conn.backend.ugc_create(conn.app_id, file_type).await {
-                Ok(id) => (status::OK, id.to_le_bytes().to_vec()),
+                Ok((id, agreement)) => {
+                    let mut body = id.to_le_bytes().to_vec();
+                    body.push(u8::from(agreement));
+                    (status::OK, body)
+                }
                 Err(e) => failed(&e),
             }
         }
@@ -2018,8 +2039,32 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             let Some(update) = parse_ugc_update(&req.body) else {
                 return (status::MALFORMED, b"bad item update".to_vec());
             };
-            match conn.backend.ugc_update(conn.app_id, update).await {
-                Ok(()) => (status::OK, Vec::new()),
+            let quiet = Box::new(|_, _, _| {});
+            match conn.backend.ugc_publish(conn.app_id, update, quiet).await {
+                Ok(done) if done.eresult == ERESULT_OK => (status::OK, Vec::new()),
+                Ok(done) => failed(&anyhow!("Steam answered EResult {}", done.eresult)),
+                Err(e) => failed(&e),
+            }
+        }
+        workshop::cmd::UGC_PUBLISH => {
+            let Some(changes) = workshop::parse(&req.body) else {
+                return (status::MALFORMED, b"bad item changes".to_vec());
+            };
+            let (item, push_tx) = (changes.id, conn.push_tx.clone());
+            let pace = workshop::Pace::default();
+            let progress = Box::new(move |status, done, total| {
+                if pace.due(status, std::time::Instant::now()) {
+                    let news = workshop::progress_payload(item, status, done, total);
+                    let _ = push_tx.send(news);
+                }
+            });
+            // Always the connected game's.
+            match conn
+                .backend
+                .ugc_publish(conn.app_id, changes, progress)
+                .await
+            {
+                Ok(done) => (status::OK, workshop::published_body(&done)),
                 Err(e) => failed(&e),
             }
         }
@@ -3041,24 +3086,32 @@ impl Backend for DaemonBackend {
             .is_ok_and(|c| c.aureliaworks_workshop_publish)
     }
 
-    async fn ugc_create(&self, app_id: u32, file_type: u32) -> Result<u64> {
+    async fn ugc_create(&self, app_id: u32, file_type: u32) -> Result<(u64, bool)> {
         let client = authed_client().await.ok_or_else(not_logged_in)?;
         tracing::info!(
             app_id,
             file_type,
             "steamworks: game creates a Workshop item"
         );
-        client.ugc_create_item(app_id, file_type).await
+        client.create_workshop_item(app_id, file_type).await
     }
 
-    async fn ugc_update(&self, app_id: u32, update: UgcUpdate) -> Result<()> {
+    async fn ugc_publish(
+        &self,
+        app_id: u32,
+        changes: ItemChanges,
+        progress: Box<Progress<'static>>,
+    ) -> Result<Published> {
         let client = authed_client().await.ok_or_else(not_logged_in)?;
         tracing::info!(
             app_id,
-            id = update.id,
+            id = changes.id,
+            content = changes.content.is_some(),
             "steamworks: game updates a Workshop item"
         );
-        client.ugc_update_item(app_id, &update).await
+        client
+            .publish_workshop_changes(app_id, &changes, &*progress)
+            .await
     }
 
     async fn ugc_state(&self, app_id: u32, id: u64) -> Result<UgcInstall> {

@@ -21,7 +21,7 @@ type Upload = (u32, i32, i32, i32, Vec<u8>);
 struct Fake {
     hosting: game_servers::Hosting,
     publish: bool,
-    ugc_updates: Mutex<Vec<(u32, UgcUpdate)>>,
+    ugc_updates: Mutex<Vec<(u32, ItemChanges)>>,
     steam_id: Mutex<Option<u64>>,
     conflict: bool,
     started: Mutex<Vec<(u32, Option<u32>)>>,
@@ -478,16 +478,29 @@ impl Backend for Fake {
         self.publish
     }
 
-    async fn ugc_create(&self, app_id: u32, file_type: u32) -> Result<u64> {
+    async fn ugc_create(&self, app_id: u32, file_type: u32) -> Result<(u64, bool)> {
         if file_type > 20 {
             bail!("bad file type");
         }
-        Ok(u64::from(app_id) * 1000 + u64::from(file_type))
+        Ok((u64::from(app_id) * 1000 + u64::from(file_type), true))
     }
 
-    async fn ugc_update(&self, app_id: u32, update: UgcUpdate) -> Result<()> {
-        self.ugc_updates.lock().unwrap().push((app_id, update));
-        Ok(())
+    async fn ugc_publish(
+        &self,
+        app_id: u32,
+        changes: ItemChanges,
+        progress: Box<Progress<'static>>,
+    ) -> Result<Published> {
+        progress(2, 0, 0);
+        progress(3, 1, 10);
+        progress(3, 2, 10);
+        let eresult = if changes.id == 15 { 15 } else { 1 };
+        self.ugc_updates.lock().unwrap().push((app_id, changes));
+        Ok(Published {
+            eresult,
+            needs_agreement: true,
+            manifest: 99,
+        })
     }
 
     async fn ugc_state(&self, _app_id: u32, id: u64) -> Result<UgcInstall> {
@@ -2427,7 +2440,7 @@ async fn workshop_create_and_update() {
     assert_eq!(payload[4], status::OK);
     assert_eq!(
         &payload[5..],
-        &480_000u64.to_le_bytes(),
+        &[&480_000u64.to_le_bytes()[..], &[1]].concat(),
         "connected app only"
     );
     assert_eq!(game.ask(2, cmd::UGC_CREATE, &[]).await.0, status::MALFORMED);
@@ -2441,12 +2454,13 @@ async fn workshop_create_and_update() {
         *fake.ugc_updates.lock().unwrap(),
         vec![(
             480,
-            UgcUpdate {
+            ItemChanges {
                 id: 5,
                 title: Some("New title".into()),
                 description: None,
                 visibility: None,
                 tags: Some(vec!["Maps".into()]),
+                ..ItemChanges::default()
             }
         )]
     );
@@ -2986,3 +3000,4 @@ mod isteamapps;
 mod launchers;
 mod offline_return;
 mod shots;
+mod workshop_publish;

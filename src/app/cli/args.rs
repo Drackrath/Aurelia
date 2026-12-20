@@ -337,6 +337,27 @@ pub(crate) enum WorkshopSort {
     Text,
 }
 
+/// Who may see a Workshop item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum VisibilityArg {
+    Public,
+    Friends,
+    Private,
+    Unlisted,
+}
+
+impl VisibilityArg {
+    /// Steam's number for it.
+    pub(crate) fn number(self) -> u32 {
+        match self {
+            VisibilityArg::Public => 0,
+            VisibilityArg::Friends => 1,
+            VisibilityArg::Private => 2,
+            VisibilityArg::Unlisted => 3,
+        }
+    }
+}
+
 impl WorkshopSort {
     pub(crate) fn query_type(self) -> u32 {
         match self {

@@ -556,7 +556,7 @@ Options:
           - off: Disable the setting
 
       --workshop-publish <on|off>
-          Let stand-in games create Workshop items and change their title, description, visibility and tags (ISteamUGC CreateItem, SubmitItemUpdate). Off by default. Content and preview uploads are not supported either way.
+          Let stand-in games create Workshop items, upload their content and previews, and change their details (ISteamUGC CreateItem, SubmitItemUpdate). Off by default.
 
           Possible values:
           - on:  Enable the setting
@@ -2833,6 +2833,7 @@ Commands:
   list         List the Workshop items you're subscribed to for a game
   install      Download one or more Workshop items (or collections) and register them
   uninstall    Remove one or more installed Workshop items (or collections)
+  publish      Publish a folder as a new Workshop item, or update one of yours
   subscribe    Subscribe to one or more Workshop items (or collections)
   unsubscribe  Unsubscribe from one or more Workshop items (or collections)
   status       Show installed vs subscribed Workshop items for a game
@@ -3003,6 +3004,54 @@ Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
+
+===== aurelia workshop publish =====
+Publish a folder as a new Workshop item, or update one of yours.
+
+Without --item a new item is created; it stays private unless --visibility says otherwise. With --item only the given parts change.
+
+Usage: aurelia workshop publish [OPTIONS] <APP_ID>
+
+Arguments:
+  <APP_ID>
+          
+
+Options:
+      --item <ID>
+          Your existing item to update
+
+      --content <DIR>
+          Folder with the item's files
+
+      --title <TITLE>
+          
+
+      --description <DESCRIPTION>
+          
+
+      --preview <FILE>
+          Main preview image
+
+  -t, --tag <TAGS>
+          Tag of the item (repeatable); replaces all its tags
+
+      --visibility <VISIBILITY>
+          [possible values: public, friends, private, unlisted]
+
+      --change-note <TEXT>
+          Change note shown on the item's page
+
+  -y, --yes
+          Skip the confirmation prompt
+
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 ===== aurelia workshop rate =====
 Rate a Workshop item thumbs-up or thumbs-down
