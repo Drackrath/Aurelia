@@ -158,10 +158,23 @@ pub async fn user_inventory_via(
     app_id: u32,
     context_id: u32,
 ) -> Result<Vec<InventoryItem>> {
+    use crate::core::error::{ErrorKind, TypedError, classify};
     let url = format!(
         "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l=english&count=2000"
     );
-    parse_inventory(&web.get_text(&url).await?)
+    // Steam answers 403 for a private inventory.
+    let body = web.get_text(&url).await.map_err(|e| {
+        if steam_id != web.steam_id() && classify(&e).kind == ErrorKind::AuthRequired {
+            TypedError::new(
+                ErrorKind::PrivacyRestricted,
+                format!("the inventory of {steam_id} is private or friends-only"),
+            )
+            .into()
+        } else {
+            e
+        }
+    })?;
+    parse_inventory(&body)
 }
 
 /// Fetch the account's active market listings and open buy orders over an
