@@ -148,7 +148,16 @@ pub async fn inventory_via(
     app_id: u32,
     context_id: u32,
 ) -> Result<Vec<InventoryItem>> {
-    let steam_id = web.steam_id();
+    user_inventory_via(web, web.steam_id(), app_id, context_id).await
+}
+
+/// List any account's inventory for an app, as their privacy settings allow.
+pub async fn user_inventory_via(
+    web: &WebSession,
+    steam_id: u64,
+    app_id: u32,
+    context_id: u32,
+) -> Result<Vec<InventoryItem>> {
     let url = format!(
         "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l=english&count=2000"
     );
