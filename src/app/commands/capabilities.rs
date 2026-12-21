@@ -70,6 +70,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "overlay.events",
     // `config aureliaworks --install` downloads releases.
     "aureliaworks.install",
+    // `config aureliaworks --json` checks for updates.
+    "aureliaworks.update_check",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {
