@@ -70,6 +70,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "overlay.events",
     // `config aureliaworks --install` downloads releases.
     "aureliaworks.install",
+    // `config aureliaworks --json` checks for updates.
+    "aureliaworks.update_check",
     // `login --device-name` names the sign-in.
     "login.device_name",
 ];
