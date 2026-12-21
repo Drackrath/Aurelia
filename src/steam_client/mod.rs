@@ -111,6 +111,7 @@ pub struct SteamClient {
     restore_error: Option<Arc<anyhow::Error>>,
     /// Whether this client may stop Steam for its changes, and whether it did.
     steam_files: steam_files::SteamFileAccess,
+    device_name: String,
 }
 
 // SteamClient methods are implemented across these submodules.
