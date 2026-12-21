@@ -66,6 +66,7 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
+            device_name: default_device_name(),
         })
     }
 
@@ -85,12 +86,27 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
+            device_name: default_device_name(),
         }
     }
 
     /// Report the confirmation methods Steam allows during later password logins.
     pub fn set_confirmation_hook(&mut self, hook: ConfirmationHook) {
         self.confirmation_hook = Some(hook);
+    }
+
+    /// Device name Steam shows for sign-ins.
+    ///
+    /// Blank names keep the default.
+    pub fn set_device_name(&mut self, name: &str) {
+        if let Some(name) = sanitize_device_name(name) {
+            self.device_name = name;
+        }
+    }
+
+    /// Name the next login sends.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -468,9 +484,11 @@ impl SteamClient {
 
         let guard_path = crate::core::config::guard_data_path()?;
         let hook = self.confirmation_hook.clone();
+        let client_info = ClientInfo::new(self.device_name.clone());
         // One login, three guard handlers.
         async fn login_with<H: AuthConfirmationHandler + Send>(
             guard_path: &std::path::Path,
+            client_info: &ClientInfo,
             server_list: &ServerList,
             account_name: &str,
             password: &str,
@@ -486,7 +504,7 @@ impl SteamClient {
                     inner: handler,
                     hook,
                 },
-                &ClientInfo::default(),
+                client_info,
                 super::logon_id(),
             )
             .await
@@ -507,6 +525,7 @@ impl SteamClient {
 
             login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -525,6 +544,7 @@ impl SteamClient {
             );
             let login = login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -535,6 +555,7 @@ impl SteamClient {
         } else {
             login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -620,7 +641,7 @@ impl SteamClient {
             }
 
             let mut begin = CAuthentication_BeginAuthSessionViaQR_Request::new();
-            begin.set_device_friendly_name("Aurelia CLI".to_string());
+            begin.set_device_friendly_name(self.device_name.clone());
             begin.set_platform_type(EAuthTokenPlatformType::k_EAuthTokenPlatformType_SteamClient);
             begin.set_website_id("Client".to_string());
 

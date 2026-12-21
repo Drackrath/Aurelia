@@ -72,6 +72,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "aureliaworks.install",
     // `config aureliaworks --json` checks for updates.
     "aureliaworks.update_check",
+    // `login --device-name` names the sign-in.
+    "login.device_name",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {
