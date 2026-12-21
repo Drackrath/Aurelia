@@ -70,6 +70,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "overlay.events",
     // `config aureliaworks --install` downloads releases.
     "aureliaworks.install",
+    // `login --device-name` names the sign-in.
+    "login.device_name",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

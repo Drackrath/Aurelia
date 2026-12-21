@@ -111,6 +111,7 @@ pub struct SteamClient {
     restore_error: Option<Arc<anyhow::Error>>,
     /// Whether this client may stop Steam for its changes, and whether it did.
     steam_files: steam_files::SteamFileAccess,
+    /// Name Steam shows for sign-ins.
     device_name: String,
 }
 
@@ -150,6 +151,8 @@ pub mod workshop_ugc;
 mod chat;
 
 mod client;
+mod device_name;
+pub use device_name::{FALLBACK_DEVICE_NAME, default_device_name, sanitize_device_name};
 
 pub use client::{CodeReader, ConfirmationHook};
 

@@ -6,8 +6,6 @@ use crate::core::error::{ErrorKind, TypedError};
 use steam_vent_proto::steammessages_clientserver_friends::CMsgClientPersonaState;
 use tokio_stream::StreamExt;
 
-const DEFAULT_DEVICE_NAME: &str = "Aurelia CLI";
-
 /// Receives the confirmation methods Steam allows for a password login.
 pub type ConfirmationHook = Arc<dyn Fn(&[ConfirmationPrompt]) + Send + Sync>;
 
@@ -68,7 +66,7 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
-            device_name: DEFAULT_DEVICE_NAME.to_string(),
+            device_name: default_device_name(),
         })
     }
 
@@ -88,7 +86,7 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
-            device_name: DEFAULT_DEVICE_NAME.to_string(),
+            device_name: default_device_name(),
         }
     }
 
@@ -98,8 +96,17 @@ impl SteamClient {
     }
 
     /// Device name Steam shows for sign-ins.
-    pub fn set_device_name(&mut self, name: String) {
-        self.device_name = name;
+    ///
+    /// Blank names keep the default.
+    pub fn set_device_name(&mut self, name: &str) {
+        if let Some(name) = sanitize_device_name(name) {
+            self.device_name = name;
+        }
+    }
+
+    /// Name the next login sends.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     pub fn is_authenticated(&self) -> bool {

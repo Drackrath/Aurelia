@@ -2,6 +2,7 @@ mod achievements;
 mod appmanifest;
 mod categories;
 mod connection;
+mod device_name;
 mod dlc;
 mod download;
 mod in_place;

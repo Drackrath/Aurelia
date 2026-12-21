@@ -123,6 +123,18 @@ async fn warn_if_already_logged_in() {
     }
 }
 
+/// Client sending `--device-name`, if given.
+fn login_client(device_name: Option<&str>) -> Result<SteamClient> {
+    let mut client = SteamClient::new()?;
+    if let Some(name) = device_name {
+        if aurelia::steam_client::sanitize_device_name(name).is_none() {
+            bail!("--device-name is empty");
+        }
+        client.set_device_name(name);
+    }
+    Ok(client)
+}
+
 pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> Result<()> {
     let crate::app::cli::LoginArgs {
         username,
@@ -135,7 +147,9 @@ pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> R
         web_token,
         health,
         reconnect,
+        device_name,
     } = args;
+    let device_name = device_name.as_deref();
     if health {
         return cmd_login_health(json).await;
     }
@@ -143,7 +157,7 @@ pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> R
         return cmd_login_reconnect(json).await;
     }
     if qr {
-        return cmd_login_qr(timeout, json).await;
+        return cmd_login_qr(timeout, device_name, json).await;
     }
     if openid {
         require_experimental("login --openid").await?;
@@ -158,7 +172,7 @@ pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> R
     // TTY prompts. Credentials come from flags/env, and a Steam Guard code is
     // requested via a `{event:"guard_required",...}` line and read back from stdin.
     if json {
-        return cmd_login_json(username, password, guard).await;
+        return cmd_login_json(username, password, guard, device_name).await;
     }
 
     let username = match username {
@@ -180,7 +194,7 @@ pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> R
         }
     };
 
-    let mut client = SteamClient::new()?;
+    let mut client = login_client(device_name)?;
     // `--code` (alias `--pin`) reads the Steam Guard code interactively from stdin
     // (handled inside `login`); otherwise we wait for mobile-app approval and only
     // prompt for a code on the retry path below.
@@ -242,9 +256,13 @@ pub(crate) async fn cmd_login(args: crate::app::cli::LoginArgs, json: bool) -> R
 /// the QR itself; otherwise it's drawn to stderr as a terminal QR.
 ///
 /// `--json`: exactly one typed result line.
-pub(crate) async fn cmd_login_qr(timeout: Option<u64>, json: bool) -> Result<()> {
+pub(crate) async fn cmd_login_qr(
+    timeout: Option<u64>,
+    device_name: Option<&str>,
+    json: bool,
+) -> Result<()> {
     let timeout = Duration::from_secs(timeout.unwrap_or(QR_DEFAULT_TIMEOUT_SECS));
-    let mut client = SteamClient::new()?;
+    let mut client = login_client(device_name)?;
     if !json {
         let session = client
             .login_qr(timeout, render_login_qr)
@@ -555,6 +573,7 @@ pub(crate) async fn cmd_login_json(
     username: Option<String>,
     password: Option<String>,
     guard: Option<String>,
+    device_name: Option<&str>,
 ) -> Result<()> {
     let username = username.context("--json login requires a username (-u/--username)")?;
     let password = password
@@ -562,7 +581,7 @@ pub(crate) async fn cmd_login_json(
         .context("--json login requires a password (-p/--password or AURELIA_PASSWORD)")?;
     let account = username.clone();
 
-    let mut client = SteamClient::new()?;
+    let mut client = login_client(device_name)?;
     // Steam reveals the allowed methods before blocking, so a driver can tell an
     // email/authenticator code from a mobile-app approval while it waits.
     client.set_confirmation_hook(std::sync::Arc::new(

@@ -719,4 +719,9 @@ pub(crate) struct LoginArgs {
     /// Re-establish the daemon session (daemon required).
     #[arg(short = 'r', long, conflicts_with_all = ["username", "password", "guard", "qr", "code", "openid", "web_token", "health"])]
     pub(crate) reconnect: bool,
+    /// Name Steam shows for this sign-in, on the
+    /// approval prompt and in the device list
+    /// (default "Aurelia on <hostname>").
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["openid", "web_token", "health", "reconnect"])]
+    pub(crate) device_name: Option<String>,
 }
