@@ -22,7 +22,7 @@ fn decodes_by_the_content_type_charset() {
         "text/html; charset=ISO-8859-1".parse().unwrap(),
     );
     assert_eq!(
-        body_text(b"caf\xe9", false, charset_of(&headers)).unwrap(),
-        "café"
+        body_text(b"Pok\xe9mon", false, charset_of(&headers)).unwrap(),
+        "Pokémon"
     );
 }
