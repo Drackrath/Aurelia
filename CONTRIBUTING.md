@@ -65,6 +65,9 @@ cargo clippy --all-targets   # lint — don't add new warnings
 cargo test               # run the test suite
 ```
 
+With Nix, `nix develop` gives the pinned toolchain, `nix fmt` formats, and
+`nix flake check` runs everything CI runs on Linux and macOS.
+
 `markers_match_the_stand_in` compares the stand-in log markers with an aureliaworks
 checkout. It looks next to this repository (`../aureliaworks`, also from
 `.worktrees/<name>`) and skips with a note when none is found. To require the check, as
