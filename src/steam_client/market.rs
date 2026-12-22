@@ -162,19 +162,29 @@ pub async fn user_inventory_via(
     let url = format!(
         "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l=english&count=2000"
     );
-    // Steam answers 403 for a private inventory.
-    let body = web.get_text(&url).await.map_err(|e| {
-        if steam_id != web.steam_id() && classify(&e).kind == ErrorKind::AuthRequired {
-            TypedError::new(
-                ErrorKind::PrivacyRestricted,
-                format!("the inventory of {steam_id} is private or friends-only"),
-            )
-            .into()
-        } else {
-            e
-        }
-    })?;
-    parse_inventory(&body)
+    let body = web.get_text(&url).await;
+    // Steam answers 403 for a private inventory, and for a friends-only one when signed out.
+    if let Err(e) = &body
+        && steam_id != web.steam_id()
+        && classify(e).kind == ErrorKind::AuthRequired
+        && signed_in(web).await
+    {
+        return Err(TypedError::new(
+            ErrorKind::PrivacyRestricted,
+            format!("the inventory of {steam_id} is private or friends-only"),
+        )
+        .into());
+    }
+    parse_inventory(&body?)
+}
+
+/// Whether Steam takes the session as signed in.
+async fn signed_in(web: &WebSession) -> bool {
+    let body = web.get_text(crate::web::web_token::CLIENTJSTOKEN_URL).await;
+    body.is_ok_and(|b| {
+        serde_json::from_str::<Value>(&b)
+            .is_ok_and(|v| v.get("logged_in").and_then(Value::as_bool) == Some(true))
+    })
 }
 
 /// Fetch the account's active market listings and open buy orders over an
