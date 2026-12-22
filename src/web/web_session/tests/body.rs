@@ -19,7 +19,7 @@ fn decodes_by_the_content_type_charset() {
     assert_eq!(charset_of(&headers), UTF_8);
     headers.insert(
         reqwest::header::CONTENT_TYPE,
-        "text/html; charset=ISO-8859-1".parse().unwrap(),
+        "text/html; Charset=ISO-8859-1".parse().unwrap(),
     );
     assert_eq!(
         body_text(b"Pok\xe9mon", false, charset_of(&headers)).unwrap(),

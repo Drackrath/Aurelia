@@ -303,7 +303,7 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
     let gzip = resp
         .headers()
         .get(reqwest::header::CONTENT_ENCODING)
-        .is_some_and(|e| e == "gzip");
+        .is_some_and(|e| e.as_bytes().eq_ignore_ascii_case(b"gzip"));
     let charset = charset_of(resp.headers());
     let bytes = resp
         .bytes()
@@ -317,7 +317,14 @@ fn charset_of(headers: &reqwest::header::HeaderMap) -> &'static encoding_rs::Enc
     headers
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').find_map(|p| p.trim().strip_prefix("charset=")))
+        .and_then(|v| {
+            v.split(';').find_map(|p| {
+                let (key, value) = p.split_once('=')?;
+                key.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then_some(value.trim())
+            })
+        })
         .and_then(|c| encoding_rs::Encoding::for_label(c.trim_matches('"').as_bytes()))
         .unwrap_or(encoding_rs::UTF_8)
 }
