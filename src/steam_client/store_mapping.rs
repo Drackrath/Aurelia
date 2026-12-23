@@ -162,6 +162,15 @@ pub struct StoreAppAssets {
     /// Small store capsule (`capsule_231x87`).
     #[serde(default)]
     pub small_capsule: Option<String>,
+    /// Main store capsule (`capsule_616x353`).
+    #[serde(default)]
+    pub main_capsule: Option<String>,
+    /// Portrait store capsule (`hero_capsule`).
+    #[serde(default)]
+    pub hero_capsule: Option<String>,
+    /// `hero_capsule` at 2x. `None`: no hashed 2x.
+    #[serde(default)]
+    pub hero_capsule_2x: Option<String>,
     /// Wide library hero background.
     pub hero: Option<String>,
     /// Store-page background.
@@ -480,6 +489,15 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
             assets.and_then(|a| from_fmt(a.library_capsule_2x())),
             "library_600x900_2x.jpg",
         ),
+        main_capsule: pick(
+            assets.and_then(|a| from_fmt(a.main_capsule())),
+            "capsule_616x353.jpg",
+        ),
+        hero_capsule: pick(
+            assets.and_then(|a| from_fmt(a.hero_capsule())),
+            "hero_capsule.jpg",
+        ),
+        hero_capsule_2x: assets.and_then(|a| from_fmt(a.hero_capsule_2x())),
         hero: pick(
             assets.and_then(|a| from_fmt(a.library_hero_2x())),
             "library_hero.jpg",

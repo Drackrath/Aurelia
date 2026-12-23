@@ -51,6 +51,33 @@ fn hashed_asset_paths_win_over_flat_cdn() {
 }
 
 #[test]
+fn store_capsules_from_the_assets_block() {
+    let mut item = item_with_assets("steam/apps/440/${FILENAME}", "", "");
+    let assets = item.assets.as_mut().unwrap();
+    assets.set_main_capsule("a1/capsule_616x353.jpg".to_string());
+    assets.set_hero_capsule("b2/hero_capsule.jpg".to_string());
+    let assets = store_assets(&item);
+    let base = "https://shared.steamstatic.com/store_item_assets/steam/apps/440";
+    assert_eq!(
+        assets.main_capsule,
+        Some(format!("{base}/a1/capsule_616x353.jpg"))
+    );
+    assert_eq!(
+        assets.hero_capsule,
+        Some(format!("{base}/b2/hero_capsule.jpg"))
+    );
+    assert_eq!(assets.hero_capsule_2x, None);
+    item.assets
+        .as_mut()
+        .unwrap()
+        .set_hero_capsule_2x("c3/hero_capsule_2x.jpg".to_string());
+    assert_eq!(
+        store_assets(&item).hero_capsule_2x,
+        Some(format!("{base}/c3/hero_capsule_2x.jpg"))
+    );
+}
+
+#[test]
 fn missing_assets_fall_back_to_flat_cdn() {
     let mut item = StoreItem::new();
     item.set_appid(10);
