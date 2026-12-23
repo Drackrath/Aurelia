@@ -120,7 +120,8 @@ impl WebSession {
         let request = self
             .http
             .get(url)
-            .header(reqwest::header::COOKIE, cookie.expose());
+            .header(reqwest::header::COOKIE, cookie.expose())
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip");
         crate::core::net::send_with_retry(&self.http, request).await
     }
 
@@ -299,9 +300,46 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
             status.as_u16()
         );
     }
-    resp.text()
+    let gzip = resp
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|e| e.as_bytes().eq_ignore_ascii_case(b"gzip"));
+    let charset = charset_of(resp.headers());
+    let bytes = resp
+        .bytes()
         .await
-        .context("failed reading the response body")
+        .context("failed reading the response body")?;
+    body_text(&bytes, gzip, charset)
+}
+
+/// `Content-Type` charset, UTF-8 by default.
+fn charset_of(headers: &reqwest::header::HeaderMap) -> &'static encoding_rs::Encoding {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(';').find_map(|p| {
+                let (key, value) = p.split_once('=')?;
+                key.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then_some(value.trim())
+            })
+        })
+        .and_then(|c| encoding_rs::Encoding::for_label(c.trim_matches('"').as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8)
+}
+
+/// Body as text, gunzipped: reqwest is built without gzip.
+fn body_text(bytes: &[u8], gzip: bool, charset: &'static encoding_rs::Encoding) -> Result<String> {
+    let mut out = Vec::new();
+    let bytes = if gzip {
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes), &mut out)
+            .context("failed decoding the gzip response body")?;
+        &out
+    } else {
+        bytes
+    };
+    Ok(charset.decode(bytes).0.into_owned())
 }
 
 /// A random 24-hex-character `sessionid` token.
