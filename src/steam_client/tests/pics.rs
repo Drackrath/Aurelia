@@ -211,3 +211,39 @@ fn depot_platforms_are_those_all_depots_fit() {
     // Shared and unlisted depots fit any.
     assert_eq!(of(&[14, 99]), [Windows, Linux, Macos]);
 }
+
+/// One app of a PICS reply: 752590 with `size` announced bytes.
+fn app_reply(size: u32, buffer: &[u8]) -> cmsg_client_picsproduct_info_response::AppInfo {
+    let mut app = cmsg_client_picsproduct_info_response::AppInfo::new();
+    app.set_appid(752590);
+    app.set_size(size);
+    app.set_buffer(buffer.to_vec());
+    app
+}
+
+#[test]
+fn empty_reply_with_a_size_is_retryable() {
+    let err = pics::app_info_buffer(&app_reply(9017, b"")).unwrap_err();
+    let kind = crate::core::error::classify(&err).kind;
+    assert_eq!(kind, crate::core::error::ErrorKind::RateLimited);
+    let text = err.to_string();
+    assert!(text.contains("752590") && text.contains("9017"), "{text}");
+}
+
+#[test]
+fn complete_and_sizeless_replies_pass() {
+    let full = pics::app_info_buffer(&app_reply(4, b"data")).unwrap();
+    assert_eq!(full, b"data");
+    assert!(
+        pics::app_info_buffer(&app_reply(0, b""))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn token_gated_reply_is_not_an_empty_one() {
+    let mut app = app_reply(9017, b"");
+    app.set_missing_token(true);
+    assert!(pics::app_info_buffer(&app).unwrap().is_empty());
+}

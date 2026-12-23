@@ -39,7 +39,7 @@ use steam_vent_proto::steammessages_clientserver_2::{
 use steam_vent_proto::steammessages_clientserver_appinfo::{
     CMsgClientPICSAccessTokenRequest, CMsgClientPICSAccessTokenResponse,
     CMsgClientPICSProductInfoRequest, CMsgClientPICSProductInfoResponse,
-    cmsg_client_picsproduct_info_request,
+    cmsg_client_picsproduct_info_request, cmsg_client_picsproduct_info_response,
 };
 use steam_vent_proto::steammessages_clientserver_userstats::{
     CMsgClientGetUserStats, CMsgClientGetUserStatsResponse,

@@ -1,6 +1,7 @@
 //! PICS product-info parsing and fetching.
 
 use super::*;
+use crate::core::error::{ErrorKind, TypedError};
 
 /// Platform-matched depot rows of `app_id`, other DLC's excluded.
 pub(crate) fn platform_depot_rows<'a, 'text>(
@@ -557,12 +558,12 @@ pub(crate) async fn pics_app_buffer(
 ) -> Result<Vec<u8>> {
     let app = pics_app_info(connection, appid, None, job_context).await?;
     if !app.missing_token() {
-        return Ok(app.buffer().to_vec());
+        return app_info_buffer(&app);
     }
     // Token-gated app: fetch token, retry.
     let token = pics_access_token(connection, appid).await?;
     let app = pics_app_info(connection, appid, Some(token), job_context).await?;
-    Ok(app.buffer().to_vec())
+    app_info_buffer(&app)
 }
 
 /// PICS buffer, fetched with access token.
@@ -573,6 +574,27 @@ pub(crate) async fn pics_app_buffer_with_token(
 ) -> Result<Vec<u8>> {
     let token = pics_access_token(connection, appid).await?;
     let app = pics_app_info(connection, appid, Some(token), job_context).await?;
+    app_info_buffer(&app)
+}
+
+/// The buffer of one app's PICS reply.
+///
+/// After many requests Steam can send the right `size` with no data. Passed
+/// on, that looks like an app without launch options or depots.
+pub(super) fn app_info_buffer(
+    app: &cmsg_client_picsproduct_info_response::AppInfo,
+) -> Result<Vec<u8>> {
+    if app.buffer().is_empty() && app.size() > 0 && !app.missing_token() {
+        return Err(TypedError::new(
+            ErrorKind::RateLimited,
+            format!(
+                "Steam sent an empty appinfo reply for app {} (expected {} bytes)",
+                app.appid(),
+                app.size()
+            ),
+        )
+        .into());
+    }
     Ok(app.buffer().to_vec())
 }
 
@@ -581,8 +603,7 @@ pub(super) async fn pics_app_info(
     appid: u32,
     access_token: Option<u64>,
     job_context: &'static str,
-) -> Result<steam_vent_proto::steammessages_clientserver_appinfo::cmsg_client_picsproduct_info_response::AppInfo>
-{
+) -> Result<cmsg_client_picsproduct_info_response::AppInfo> {
     let mut request = CMsgClientPICSProductInfoRequest::new();
     request
         .apps

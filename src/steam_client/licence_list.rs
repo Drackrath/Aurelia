@@ -456,7 +456,11 @@ async fn pics_apps(
     while let Some(part) = parts.next().await {
         let part = part.context("failed requesting PICS app info")?;
         for app in &part.0.apps {
-            out.push((app.appid(), app.missing_token(), app.buffer().to_vec()));
+            out.push((
+                app.appid(),
+                app.missing_token(),
+                pics::app_info_buffer(app)?,
+            ));
         }
     }
     Ok(out)
