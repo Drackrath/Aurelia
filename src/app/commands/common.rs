@@ -149,7 +149,13 @@ pub(crate) async fn authed_client() -> Result<SteamClient> {
 /// the browser web token stored by `login --web-token` (if unexpired). Only
 /// with neither does this error.
 pub(crate) async fn web_access() -> Result<aurelia::web::web_session::WebSession> {
-    let client = restored_client().await?;
+    web_access_with(&restored_client().await?).await
+}
+
+/// [`web_access`] over an already restored client.
+pub(crate) async fn web_access_with(
+    client: &SteamClient,
+) -> Result<aurelia::web::web_session::WebSession> {
     if client.is_authenticated() {
         return client.web_session().await;
     }
