@@ -9,6 +9,7 @@
 //! Public lookups (item price, market search) need no session and are free functions;
 //! account-scoped reads (inventory, wallet, my listings) are `SteamClient` methods.
 use super::*;
+use crate::core::error::{ErrorKind, TypedError, classify};
 use crate::web::web_session::{ECON_IMAGE_BASE, WebSession};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -148,11 +149,65 @@ pub async fn inventory_via(
     app_id: u32,
     context_id: u32,
 ) -> Result<Vec<InventoryItem>> {
-    let steam_id = web.steam_id();
+    user_inventory_via(web, web.steam_id(), app_id, context_id).await
+}
+
+/// List any account's inventory for an app, as their privacy settings allow.
+pub async fn user_inventory_via(
+    web: &WebSession,
+    steam_id: u64,
+    app_id: u32,
+    context_id: u32,
+) -> Result<Vec<InventoryItem>> {
     let url = format!(
         "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l=english&count=2000"
     );
-    parse_inventory(&web.get_text(&url).await?)
+    let body = web.get_text(&url).await;
+    // Steam answers 403 for a private inventory, and for a friends-only one when signed out.
+    if let Err(e) = &body
+        && steam_id != web.steam_id()
+        && classify(e).kind == ErrorKind::AuthRequired
+        && signed_in(web).await?
+    {
+        return Err(TypedError::new(
+            ErrorKind::PrivacyRestricted,
+            format!("the inventory of {steam_id} is private or friends-only"),
+        )
+        .into());
+    }
+    if let Err(e) = &body
+        && classify(e).kind == ErrorKind::NotFound
+    {
+        return Err(TypedError::new(
+            ErrorKind::NotFound,
+            format!("Steam has no inventory of {steam_id} for app {app_id} (context {context_id})"),
+        )
+        .into());
+    }
+    parse_inventory(&body?)
+}
+
+/// Whether Steam takes the session as signed in.
+async fn signed_in(web: &WebSession) -> Result<bool> {
+    let body = web
+        .get_text(crate::web::web_token::CLIENTJSTOKEN_URL)
+        .await
+        .context("could not check the Steam web session")?;
+    parse_logged_in(&body)
+}
+
+/// Read `logged_in` from a `clientjstoken` reply.
+fn parse_logged_in(body: &str) -> Result<bool> {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("logged_in").and_then(Value::as_bool))
+        .ok_or_else(|| {
+            TypedError::new(
+                ErrorKind::SourceChanged,
+                "could not check the Steam web session: unexpected clientjstoken reply",
+            )
+            .into()
+        })
 }
 
 /// Fetch the account's active market listings and open buy orders over an
@@ -313,6 +368,13 @@ fn parse_inventory(body: &str) -> Result<Vec<InventoryItem>> {
             .and_then(Value::as_str)
             .unwrap_or("inventory unavailable");
         bail!("{err}");
+    }
+    if let Some(err) = v.get("error").and_then(Value::as_str) {
+        bail!("{err}");
+    }
+    // Steam's body for unknown accounts.
+    if v.is_null() {
+        return Err(TypedError::new(ErrorKind::NotFound, "Steam has no such inventory").into());
     }
     let Some(assets) = v.get("assets").and_then(Value::as_array) else {
         return Ok(Vec::new()); // empty inventory
@@ -508,3 +570,6 @@ fn currency_code(currency: u32) -> String {
     }
     .to_string()
 }
+
+#[cfg(test)]
+mod tests;

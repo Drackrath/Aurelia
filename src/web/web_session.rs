@@ -299,9 +299,28 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
             status.as_u16()
         );
     }
+    if let Some(e) = failed_status(status) {
+        return Err(e.into());
+    }
     resp.text()
         .await
         .context("failed reading the response body")
+}
+
+/// Typed error for remaining failure statuses.
+fn failed_status(status: reqwest::StatusCode) -> Option<TypedError> {
+    if status.is_success() {
+        return None;
+    }
+    let kind = match status.as_u16() {
+        404 => ErrorKind::NotFound,
+        408 | 500..=599 => ErrorKind::NetworkTimeout,
+        _ => ErrorKind::Unknown,
+    };
+    Some(TypedError::new(
+        kind,
+        format!("Steam answered with HTTP {}", status.as_u16()),
+    ))
 }
 
 /// A random 24-hex-character `sessionid` token.

@@ -575,9 +575,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ChatCommand,
     },
-    /// View your Steam inventory for a game.
+    /// Your Steam inventory for a game, or another user's.
     Inventory {
         app_id: u32,
+        /// SteamID64, /profiles/ URL or friend name.
+        user: Option<String>,
         /// Inventory context id (default 2; Steam community items use 6).
         #[arg(short = 'c', long, default_value_t = 2)]
         context: u32,

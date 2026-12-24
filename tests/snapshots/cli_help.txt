@@ -61,7 +61,7 @@ Commands:
   collections     Manage Steam library collections (categories/groups)
   friends         List friends, search for a SteamID, or add/remove friends
   chat            Send and read direct chat messages
-  inventory       View your Steam inventory for a game
+  inventory       Your Steam inventory for a game, or another user's
   wallet          Show your Steam Wallet balance
   join            Join a friend's game or lobby
   microtxn        Approve in-game purchases without the overlay
@@ -1635,12 +1635,13 @@ Options:
   -h, --help        Print help
 
 ===== aurelia inventory =====
-View your Steam inventory for a game
+Your Steam inventory for a game, or another user's
 
-Usage: aurelia inventory [OPTIONS] <APP_ID>
+Usage: aurelia inventory [OPTIONS] <APP_ID> [USER]
 
 Arguments:
   <APP_ID>  
+  [USER]    SteamID64, /profiles/ URL or friend name
 
 Options:
   -c, --context <CONTEXT>  Inventory context id (default 2; Steam community items use 6) [default: 2]
