@@ -109,7 +109,7 @@ impl WebSession {
             .await
             .context("Steam community request failed")?;
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
-            bail!("the Steam web session was rejected");
+            return Err(login_redirect_error());
         }
         Ok(resp.status().is_success())
     }
@@ -135,10 +135,7 @@ impl WebSession {
         tracing::debug!("following Steam market eligibility check");
         let resp = self.send_get(check_url).await?;
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
-            bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
-            );
+            return Err(login_redirect_error());
         }
         let set: Vec<(String, String)> = resp
             .headers()
@@ -217,6 +214,16 @@ fn ineligible_error() -> anyhow::Error {
     .into()
 }
 
+/// Typed "session rejected" error.
+fn login_redirect_error() -> anyhow::Error {
+    TypedError::new(
+        ErrorKind::AuthRequired,
+        "the Steam web session was rejected (redirected to login). Run \
+         `aurelia login --reconnect`.",
+    )
+    .into()
+}
+
 /// `Set-Cookie` header's name and value.
 fn parse_set_cookie(header: &str) -> Option<(String, String)> {
     let pair = header.split(';').next()?.trim();
@@ -289,10 +296,7 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
             return Err(ineligible_error());
         }
         if location.contains("/login") {
-            bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
-            );
+            return Err(login_redirect_error());
         }
         bail!(
             "the request was redirected unexpectedly (HTTP {} → {location}).",
