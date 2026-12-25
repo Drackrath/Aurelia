@@ -763,8 +763,10 @@ impl SteamClient {
         let (estimate, base, dlc_previews) = self
             .dlc_estimate(&resolved.rows, app_id, platform, dlcs)
             .await;
+        // A DLC's language comes from its base game, as in install_game.
+        let language_app = self.resolve_dlc_parent(app_id).await.unwrap_or(app_id);
         let manifest = self
-            .appmanifest_path(app_id)
+            .appmanifest_path(language_app)
             .await
             .ok()
             .and_then(|p| std::fs::read_to_string(p).ok());
@@ -772,12 +774,32 @@ impl SteamClient {
             .as_deref()
             .and_then(super::manifests::user_config_language)
             .map(|l| l.to_ascii_lowercase());
+        let installed = manifest
+            .as_deref()
+            .map(crate::core::acf::installed_depots)
+            .unwrap_or_default();
         let cfg_language = load_launcher_config().await.ok().and_then(|c| c.language);
         // Same order as install_game.
-        let wanted = crate::core::locale::pick_install_language(
+        let steam_wanted = crate::core::locale::pick_install_language(
             installed_language.as_deref(),
             crate::core::locale::steam_client_language().as_deref(),
             cfg_language.as_deref(),
+        );
+        // Installed depots of a DLC are the base game's, so read the base's rows.
+        let language_rows =
+            if language_app != app_id && installed_language.is_none() && !installed.is_empty() {
+                self.resolved_depots(language_app)
+                    .await
+                    .ok()
+                    .map(|r| r.rows)
+            } else {
+                None
+            };
+        let wanted = super::language::effective_language(
+            language_rows.as_ref().unwrap_or(&resolved.rows),
+            &installed,
+            installed_language.is_some(),
+            steam_wanted,
         );
         Ok(InstallPreview {
             estimate,

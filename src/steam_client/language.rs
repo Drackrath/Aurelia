@@ -127,6 +127,40 @@ pub(crate) fn recorded_language(
     chosen.then_some(wanted)
 }
 
+/// Language an install already on disk keeps when its appmanifest records none.
+///
+/// Uses the language of the lowest-numbered installed depot that has one, else
+/// English. Depot order keeps the result stable when several languages are
+/// installed.
+pub(crate) fn inherited_language(rows: &Obj<'_>, installed: &HashMap<u64, u64>) -> String {
+    let mut depot_ids: Vec<u64> = installed.keys().copied().collect();
+    depot_ids.sort_unstable();
+    depot_ids
+        .iter()
+        .filter_map(|depot| rows.get(&depot.to_string()))
+        .find_map(depots::depot_language)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "english".to_string())
+}
+
+/// Language a plain install or preview uses when none was requested.
+///
+/// `rows` are the depots of the game the language comes from (the base game for
+/// a DLC). A recorded language or a fresh install takes Steam's choice (`wanted`);
+/// an install on disk with no recorded language keeps what it has installed.
+pub(crate) fn effective_language(
+    rows: &Obj<'_>,
+    installed: &HashMap<u64, u64>,
+    language_recorded: bool,
+    wanted: String,
+) -> String {
+    if language_recorded || installed.is_empty() {
+        wanted
+    } else {
+        inherited_language(rows, installed)
+    }
+}
+
 /// Language a plain install installs.
 pub(crate) fn default_language(
     rows: &Obj<'_>,

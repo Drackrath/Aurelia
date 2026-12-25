@@ -339,6 +339,7 @@ impl SteamClient {
         let manifest_language = std::fs::read_to_string(&manifest_path)
             .ok()
             .and_then(|raw| super::manifests::user_config_language(&raw));
+        let manifest_has_language = manifest_language.is_some();
         let explicit_language = chosen_language.is_some();
         let wanted_language = chosen_language.unwrap_or_else(|| {
             crate::core::locale::pick_install_language(
@@ -430,11 +431,29 @@ impl SteamClient {
                     };
                     let resolved_value = steam_vdf_parser::Value::Obj(resolved.rows.clone());
                     let depots_val = Some(&resolved_value);
+                    // An install already on disk without a recorded language keeps its
+                    // own language, not Steam's. A DLC takes it from its base game's depots.
+                    let inherits_language =
+                        !explicit_language && !manifest_has_language && !recorded.is_empty();
+                    let language_rows = match dlc_parent {
+                        Some(parent) if inherits_language => client_clone
+                            .resolved_depots(parent)
+                            .await
+                            .ok()
+                            .map(|r| r.rows),
+                        _ => None,
+                    };
+                    let wanted = super::language::effective_language(
+                        language_rows.as_ref().unwrap_or(&resolved.rows),
+                        &recorded,
+                        explicit_language || manifest_has_language,
+                        wanted_language.clone(),
+                    );
                     recorded_language = super::language::recorded_language(
                         &resolved.rows,
                         appid,
                         platform,
-                        &wanted_language,
+                        &wanted,
                         explicit_language,
                     );
                     // Depot filter language.
