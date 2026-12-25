@@ -1,4 +1,5 @@
 //! Steam lobbies over CM matchmaking messages.
+use super::rich_presence::AppRouted;
 use super::*;
 use steam_vent_proto::steammessages_clientserver_mms::cmsg_client_mmsget_lobby_list::Filter;
 use steam_vent_proto::steammessages_clientserver_mms::{
@@ -235,7 +236,7 @@ impl SteamClient {
         req.set_metadata(encode_metadata(&[]));
         let res: CMsgClientMMSCreateLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("create"))?;
         Ok((res.eresult(), res.steam_id_lobby()))
@@ -247,7 +248,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         let res: CMsgClientMMSJoinLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("join"))?;
         Ok(joined_lobby(&res))
@@ -260,7 +261,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         let res: CMsgClientMMSLeaveLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("leave"))?;
         Ok(res.eresult())
@@ -286,7 +287,7 @@ impl SteamClient {
         }
         let res: CMsgClientMMSGetLobbyListResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("list"))?;
         Ok((res.eresult(), listed_lobbies(&res)))
@@ -303,7 +304,7 @@ impl SteamClient {
         req.set_lobby_flags(update.flags);
         req.set_metadata(encode_metadata(&update.metadata));
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("data update"))
     }
@@ -314,7 +315,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         req.set_lobby_message(message);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("chat"))
     }
@@ -326,7 +327,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         req.set_steam_id_user_invited(friend);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("invite"))
     }
@@ -337,7 +338,7 @@ impl SteamClient {
         req.set_app_id(app_id);
         req.set_steam_id_lobby(lobby);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("data request"))
     }
