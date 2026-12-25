@@ -1,0 +1,23 @@
+name: Update flake.lock
+
+# Weekly PR bumping nixpkgs, crane, rust-overlay and advisory-db.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - uses: DeterminateSystems/update-flake-lock@v29
+        with:
+          pr-title: "[Chore] Update flake.lock"
+          commit-msg: "[Chore] Update flake.lock"

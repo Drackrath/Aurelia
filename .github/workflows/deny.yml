@@ -1,6 +1,6 @@
 name: cargo-deny
 
-# Licences, bans and sources on every change; advisories also weekly.
+# Advisories against the live database; nix.yml checks bans, licences and sources.
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -15,16 +15,12 @@ permissions:
   contents: read
 
 jobs:
-  deny:
+  advisories:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        checks: [advisories, "bans licenses sources"]
     # New advisories shouldn't block unrelated PRs.
-    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name != 'schedule' }}
+    continue-on-error: ${{ github.event_name != 'schedule' }}
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check ${{ matrix.checks }}
+          command: check advisories
