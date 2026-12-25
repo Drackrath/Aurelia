@@ -23,9 +23,15 @@ pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwn
 
 impl SteamClient {
     pub async fn fetch_owned_games(&mut self) -> Result<Vec<OwnedGame>> {
-        let connection = self.require_connection()?;
+        let steam_id = u64::from(self.require_connection()?.steam_id());
+        let owned = self.user_owned_games(steam_id).await?;
+        save_library_cache(&owned, self.steam_id()).await.ok();
+        Ok(owned)
+    }
 
-        let steam_id = u64::from(connection.steam_id());
+    /// Any account's games, as their privacy settings allow.
+    pub async fn user_owned_games(&self, steam_id: u64) -> Result<Vec<OwnedGame>> {
+        let connection = self.require_connection()?;
         let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
@@ -80,7 +86,6 @@ impl SteamClient {
             Err(e) => tracing::warn!("appinfo-less GetOwnedGames failed: {e:#}"),
         }
 
-        save_library_cache(&owned, self.steam_id()).await.ok();
         Ok(owned)
     }
 
