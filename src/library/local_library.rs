@@ -20,7 +20,10 @@
 
 use crate::core::acf::extract_quoted_values;
 use crate::core::config::detect_steam_path;
+use crate::core::config::load_launcher_config;
+use crate::core::config::{load_user_configs, save_user_configs};
 use crate::core::models::OwnedGame;
+use anyhow::Context;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -68,6 +71,9 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
         Err(_) => HashMap::new(),
     };
 
+    let cfg = load_launcher_config().await.unwrap();
+    let mut user_configs = load_user_configs().await.unwrap();
+    let mut new_local_config_detected = false;
     let mut games = Vec::new();
     for app_id in candidates {
         // Keep only titles Steam classifies as games (drops DLC, tools,
@@ -78,10 +84,23 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
         else {
             continue;
         };
+
         let data = game_data
             .get(&app_id)
             .cloned()
             .unwrap_or(GameData::default());
+
+        let user_game_config = user_configs.entry(app_id).or_default();
+
+        if cfg.steam_launch_options_fallback
+            && user_game_config.launch_options.is_empty()
+            && let Some(options) = data.local_launch_options
+        {
+            new_local_config_detected = true;
+            user_game_config.launch_options = options;
+            user_game_config.steam_launch_options = true;
+        }
+
         games.push(OwnedGame {
             app_id,
             name: info.name.clone(),
@@ -97,6 +116,14 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
+
+    if new_local_config_detected {
+        save_user_configs(&user_configs)
+            .await
+            .context("failed saving per-game config")
+            .unwrap();
+    }
+
     games
 }
 

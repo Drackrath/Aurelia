@@ -723,6 +723,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::HideUninstalledLaunchOptions { mode } => {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await
             }
+            ConfigCommand::SteamLaunchOptionsFallback { mode } => {
+                cmd_config_steam_launch_options_fallback(mode, json).await
+            }
             ConfigCommand::CloudSync { mode } => cmd_config_cloud_sync(mode, json).await,
             ConfigCommand::Aureliaworks {
                 mode,

@@ -153,6 +153,12 @@ pub(crate) enum ConfigCommand {
         /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
     },
+    /// View or set whether Steam's local launch options for a game get used when Aurelia
+    /// has none set. 'on' (default) enables this; 'off' ignores launch options set in Steam.
+    SteamLaunchOptionsFallback {
+        /// 'on' or 'off'. Omit to print the current setting.
+        mode: Option<OnOffArg>,
+    },
     /// View or set the stand-in steamclient.so.
     #[command(long_about = "View or set the stand-in steamclient.so.\n\n\
         When on (Linux or macOS, off by default), `play` runs native and Proton games in a \

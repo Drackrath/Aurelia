@@ -379,6 +379,33 @@ pub(crate) async fn cmd_config_hide_uninstalled_launch_options(
     Ok(())
 }
 
+/// 'config steam-launch-options-fallback [on|off]'.
+pub(crate) async fn cmd_config_steam_launch_options_fallback(
+    mode: Option<OnOffArg>,
+    json: bool,
+) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.steam_launch_options_fallback = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({
+            "steam_launch_options_fallback": config.steam_launch_options_fallback
+        }));
+        return Ok(());
+    }
+    let label = if config.steam_launch_options_fallback {
+        "on (When Aurelia has no launch options set for a game, fallback to Steam local launch options (if any).)"
+    } else {
+        "off (Steam local launch options will be ignored completely.)"
+    };
+    cli_println!("Steam launch options fallback: {label}");
+    if changed {
+        cli_println!("Saved.");
+    }
+    Ok(())
+}
+
 /// `config cloud-sync [on|off]`.
 pub(crate) async fn cmd_config_cloud_sync(mode: Option<OnOffArg>, json: bool) -> Result<()> {
     let (config, changed) = view_or_set(mode, |c, m| {
@@ -1548,14 +1575,19 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
                 ""
             }
         );
-        cli_println!(
-            "  Launch opts  : {}",
-            if ua.launch_options.is_empty() {
-                "(none)"
+        let mut launch_opts = "(none)".into();
+        if !ua.launch_options.is_empty() {
+            if cfg.steam_launch_options_fallback {
+                if ua.steam_launch_options {
+                    launch_opts = format!("{} (From Steam)", ua.launch_options)
+                } else {
+                    launch_opts = format!("{} (From Aurelia)", ua.launch_options)
+                }
             } else {
-                &ua.launch_options
+                launch_opts = ua.launch_options
             }
-        );
+        }
+        cli_println!("  Launch opts  : {}", launch_opts);
     }
     Ok(())
 }
