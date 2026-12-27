@@ -78,6 +78,7 @@ fn launcher_config_keeps_unknown_keys_on_save() {
 fn user_apps_keep_unknown_keys_on_save() {
     let raw = json!({
         "10": {
+            "steam_launch_options": false,
             "launch_options": "-novid",
             "env_variables": { "MANGOHUD": "1" },
             "steam_launch_config": { "no_vr": true, "future_ui": "min" },

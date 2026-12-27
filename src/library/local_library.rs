@@ -10,7 +10,7 @@
 //!   metadata (`name`, `type`). Used to resolve names and to keep only games.
 //! * `userdata/<id3>/config/localconfig.vdf` — text VDF listing the apps the
 //!   signed-in user has local state for, including `Playtime` in minutes, and
-//!   'LaunchOptions'.
+//!   any launch options.
 //! * `appcache/librarycache/<appid>/` — one directory per owned app (Steam
 //!   pre-fetches artwork for owned titles). Broadens the set beyond apps that
 //!   merely have local config.
@@ -92,6 +92,10 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
 
         let user_game_config = user_configs.entry(app_id).or_default();
 
+        // if the steam_launch_options_fallback config flag is on, Steam's local
+        // launch options will be used (if any) when Aurelia is missing launch options for
+        // a game. Aurelia's launch options will always take priority if both sources have
+        // launch options.
         if cfg.steam_launch_options_fallback
             && user_game_config.launch_options.is_empty()
             && let Some(options) = data.local_launch_options
@@ -259,7 +263,7 @@ fn parse_localconfig_apps(text: &str) -> HashMap<u32, GameData> {
             [key] => pending_key = Some(key.clone()),
             [key, value] => {
                 pending_key = None;
-                // Inside an apps/<appid> object, capture Playtime in minutes, plus LaunchOptions.
+                // Inside an apps/<appid> object, capture Playtime in minutes, plus any launch options.
                 if path.len() >= 2
                     && path[path.len() - 2].eq_ignore_ascii_case("apps")
                     && let Ok(app_id) = path[path.len() - 1].parse::<u32>()
