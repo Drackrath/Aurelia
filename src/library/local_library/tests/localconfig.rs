@@ -17,6 +17,7 @@ fn parses_apps_and_playtime_from_localconfig() {
                 {
                     "LastPlayed"  "1700762079"
                     "Playtime"    "79"
+                    "LaunchOptions"		"WAYLAND_DISPLAY='' %command%"
                 }
                 "440"
                 {
@@ -28,8 +29,14 @@ fn parses_apps_and_playtime_from_localconfig() {
 }
 "#;
     let apps = parse_localconfig_apps(vdf);
-    assert_eq!(apps.get(&70), Some(&79));
-    assert_eq!(apps.get(&440), Some(&0));
+    assert_eq!(
+        apps.get(&70),
+        Some(&GameData {
+            playtime_forever_minutes: 79,
+            local_launch_options: Some(String::from("WAYLAND_DISPLAY='' %command%"))
+        })
+    );
+    assert_eq!(apps.get(&440), Some(&GameData::default()));
     assert_eq!(apps.len(), 2);
 }
 
