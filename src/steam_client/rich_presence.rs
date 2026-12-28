@@ -1,9 +1,11 @@
 //! Rich presence upload and lookup.
 use super::*;
 use crate::steam_client::binary_kv;
+use protobuf::{Message, UnknownValueRef};
 use std::io::Write;
 use steam_vent::NetMessageHeader;
 use steam_vent_core::{DecodableMessage, EncodableMessage, ReceivableMessage};
+use steam_vent_proto::steammessages_clientserver_2::cmsg_client_rich_presence_info::RichPresence;
 use steam_vent_proto::steammessages_clientserver_2::{
     CMsgClientRichPresenceInfo, CMsgClientRichPresenceRequest, CMsgClientRichPresenceUpload,
 };
@@ -23,6 +25,27 @@ pub fn encode_kv(pairs: &[(String, String)]) -> Vec<u8> {
 /// Key/value pairs; None when malformed.
 pub fn decode_kv(bytes: &[u8]) -> Option<Vec<(String, String)>> {
     binary_kv::decode(bytes)
+}
+
+/// Old binary field, dropped upstream.
+const RP_KV_FIELD: u32 = 2;
+
+/// Plain pairs, else the blob.
+fn presence_pairs(rp: &RichPresence) -> Option<Vec<(String, String)>> {
+    if !rp.rich_presense.is_empty() {
+        let pairs = rp.rich_presense.iter();
+        return Some(
+            pairs
+                .map(|kv| (kv.key().to_owned(), kv.value().to_owned()))
+                .collect(),
+        );
+    }
+    let fields = rp.special_fields().unknown_fields();
+    let blob = fields.iter().find_map(|(n, value)| match value {
+        UnknownValueRef::LengthDelimited(b) if n == RP_KV_FIELD => Some(b),
+        _ => None,
+    });
+    decode_kv(blob.unwrap_or_default())
 }
 
 /// Message sent with a routing app.
@@ -128,7 +151,7 @@ impl SteamClient {
                     .iter()
                     .find(|rp| rp.steamid_user() == steam_id);
                 if let Some(rp) = found {
-                    return decode_kv(rp.rich_presence_kv())
+                    return presence_pairs(rp)
                         .ok_or_else(|| anyhow!("malformed rich presence from Steam"));
                 }
             }
