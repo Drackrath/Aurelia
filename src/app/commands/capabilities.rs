@@ -76,6 +76,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "aureliaworks.check_update_flag",
     // `login --device-name` names the sign-in.
     "login.device_name",
+    // `prefix path`, `open` and `reset`.
+    "prefix",
     // `web-session` prints a browser login.
     "web_session",
 ];

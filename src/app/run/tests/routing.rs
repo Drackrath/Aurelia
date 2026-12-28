@@ -46,6 +46,10 @@ fn ordinary_commands_forward_but_local_managers_do_not() {
         "game"
     ])));
     assert!(must_run_locally(&parse(&["aurelia", "daemon", "stop"])));
+    // The daemon may lack a display.
+    assert!(must_run_locally(&parse(&[
+        "aurelia", "prefix", "open", "570"
+    ])));
     // Bare `aurelia daemon` (becomes the server) is handled earlier, before the
     // forward gate, so it is not flagged local here.
     assert!(!must_run_locally(&parse(&["aurelia", "daemon"])));

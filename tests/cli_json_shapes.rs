@@ -186,6 +186,7 @@ fn json_shapes_match_snapshot() {
         &["collections", "list"],
         &["collections", "show", "Favs"],
         &["scripts", "list"],
+        &["prefix", "path", "570"],
         &["launch-targets", "570"],
         &["launch-options", "570"],
         &["cloud", "sync", "570"],
