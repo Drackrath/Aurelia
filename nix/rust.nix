@@ -51,11 +51,12 @@
         CARGO_PROFILE = "dev";
       };
       checkArtifacts = craneLib.buildDepsOnly checkArgs;
+      releaseArtifacts = craneLib.buildDepsOnly commonArgs;
 
       aurelia = craneLib.buildPackage (
         commonArgs
         // {
-          cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+          cargoArtifacts = releaseArtifacts;
           pname = "aurelia";
           # Tests run in checks.nextest.
           doCheck = false;
@@ -73,6 +74,11 @@
       packages = {
         inherit aurelia;
         default = aurelia;
+        # CI keeps these between runs.
+        cargo-deps = pkgs.linkFarm "aurelia-cargo-deps" {
+          dev = checkArtifacts;
+          release = releaseArtifacts;
+        };
       };
 
       checks = {
