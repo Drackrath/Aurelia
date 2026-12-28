@@ -3,17 +3,14 @@
 use crate::app::daemon;
 
 use anyhow::{Context, Result, bail};
-use aurelia::core::config::load_launcher_config;
-use aurelia::core::config::load_session;
-use aurelia::core::config::{load_library_cache, load_library_cache_for};
-use aurelia::core::error::{ErrorKind, TypedError};
-use aurelia::core::models::{DownloadProgress, DownloadProgressState, DownloadState, LibraryGame};
-use aurelia::library::{build_game_library, scan_installed_app_info};
-use aurelia::steam_client::{SharedApp, SteamClient};
-use std::collections::HashMap;
+use aurelia::core::config::load_library_cache;
+use aurelia::core::models::{DownloadProgress, DownloadProgressState, LibraryGame};
+use aurelia::steam_client::SteamClient;
 use std::io::Write;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+pub(crate) use aurelia::core::fsutil::human_bytes;
+pub(crate) use aurelia::core::locale::{resolve_steam_country, resolve_steam_language};
+use aurelia::library::install::InstallEvent;
 
 /// Pretty-print JSON to stdout.
 pub(crate) fn print_json<T: serde::Serialize + ?Sized>(value: &T) {
@@ -55,381 +52,41 @@ pub(crate) fn eprint_json_line(value: &serde_json::Value) {
     }
 }
 
-/// Build a client and restore a persisted session if one exists.
-///
-/// Inside the daemon this returns a cheap client backed by the **single shared
-/// connection** (no logon); only a standalone run actually re-authenticates here.
+/// Shared daemon session, else a fresh logon.
 pub(crate) async fn restored_client() -> Result<SteamClient> {
     if daemon::in_daemon() {
         return Ok(daemon::shared_restored_client().await);
     }
-    let mut client = SteamClient::new()?;
-    // Surface decrypt/parse failures, don't mask as logged-out.
-    let saved = load_session()
-        .await
-        .context("could not read the stored session")?;
-    if saved.refresh_token.is_some() && saved.account_name.is_some() {
-        tracing::info!("Restoring Steam session (connecting to Steam) ...");
-        match client.restore_session().await {
-            Ok(_) => tracing::info!("Restored Steam session from refresh token"),
-            Err(e) => {
-                tracing::warn!("Stored refresh token failed ({e:#}); run `aurelia login`");
-                client.set_restore_error(e);
-            }
-        }
-    }
-    Ok(client)
+    aurelia::session::restored_client().await
 }
 
 /// User argument to SteamID64, CM only.
 pub(crate) async fn resolve_user_ident(client: &SteamClient, input: &str) -> Result<u64> {
-    use aurelia::steam_client::ident::{Ident, match_friend_name, parse_ident};
-    match parse_ident(input)? {
-        Ident::SteamId(id) => Ok(id),
-        Ident::Me => client.steam_id().ok_or_else(|| {
-            TypedError::new(ErrorKind::AuthRequired, "`me` needs a logged-in session").into()
-        }),
-        Ident::Name(name) => {
-            let friends = if daemon::in_daemon() {
-                daemon::shared_roster().await
-            } else {
-                let mut all = client
-                    .collect_friends(std::time::Duration::from_secs(3))
-                    .await?;
-                all.retain(|f| f.is_friend());
-                all
-            };
-            Ok(match_friend_name(&name, &friends)?.steam_id)
+    aurelia::session::resolve_user(client, input, async {
+        if daemon::in_daemon() {
+            Ok(daemon::shared_roster().await)
+        } else {
+            aurelia::session::collect_friends(client).await
         }
-    }
-}
-
-/// Typed restore failure; unknown kinds mean re-login.
-fn restore_failed(
-    kind: ErrorKind,
-    retry_after: Option<std::time::Duration>,
-    reason: &str,
-) -> anyhow::Error {
-    let kind = if kind == ErrorKind::Unknown {
-        ErrorKind::AuthRequired
-    } else {
-        kind
-    };
-    TypedError::new(
-        kind,
-        format!("could not restore the stored session: {reason}"),
-    )
-    .with_retry_after(retry_after)
-    .into()
+    })
+    .await
 }
 
 /// Require an authenticated client, erroring out with a helpful message otherwise.
 pub(crate) async fn authed_client() -> Result<SteamClient> {
     let client = restored_client().await?;
-    if !client.is_authenticated() {
-        // The daemon's restore failure explains why better than "not logged in".
-        if let Some((kind, retry_after, reason)) = daemon::last_restore_error().await {
-            return Err(restore_failed(kind, retry_after, &reason));
-        }
-        if let Some(e) = client.restore_error() {
-            let c = aurelia::core::error::classify(e);
-            return Err(restore_failed(c.kind, c.retry_after, &format!("{e:#}")));
-        }
-        return Err(TypedError::new(
-            ErrorKind::AuthRequired,
-            "not logged in — run `aurelia login` first",
-        )
-        .into());
+    // The daemon's restore failure explains why better than "not logged in".
+    if !client.is_authenticated()
+        && let Some((kind, retry_after, reason)) = daemon::last_restore_error().await
+    {
+        return Err(aurelia::session::restore_failed(kind, retry_after, &reason));
     }
-    Ok(client)
+    aurelia::session::require_auth(client)
 }
 
-/// A web session for the web-surface commands (inventory, wallet, market
-/// listings): minted off the CM session when one exists, otherwise built from
-/// the browser web token stored by `login --web-token` (if unexpired). Only
-/// with neither does this error.
+/// Web session for the web-surface commands.
 pub(crate) async fn web_access() -> Result<aurelia::web::web_session::WebSession> {
-    web_access_with(&restored_client().await?).await
-}
-
-/// [`web_access`] over an already restored client.
-pub(crate) async fn web_access_with(
-    client: &SteamClient,
-) -> Result<aurelia::web::web_session::WebSession> {
-    if client.is_authenticated() {
-        return client.web_session().await;
-    }
-    let session = load_session().await.unwrap_or_default();
-    let Some(token) = session
-        .web_token
-        .as_ref()
-        .map(|t| t.expose())
-        .filter(|t| !t.trim().is_empty())
-    else {
-        bail!(
-            "not logged in — run `aurelia login` first, or `aurelia login --web-token` for \
-             web-only (inventory/wallet/market) access"
-        );
-    };
-    let steam_id = session.steam_id.context(
-        "the stored session has a web token but no SteamID — re-run `aurelia login --web-token`",
-    )?;
-    // 60 s of leeway so a token about to lapse doesn't fail mid-command. Opaque
-    // tokens carry no readable expiry; Steam rejects those server-side instead.
-    aurelia::web::web_token::check_stored_expiry(token, aurelia::web::web_token::now_unix(), 60)?;
-    aurelia::web::web_session::WebSession::new(steam_id, token, None)
-}
-
-/// Build the merged owned + installed library.
-pub(crate) async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
-    let cached = load_library_cache().await.unwrap_or_default();
-    let owned = if client.is_authenticated() {
-        tracing::info!("Fetching owned games from Steam ...");
-        match client.fetch_owned_games().await {
-            Ok(games) => {
-                tracing::info!("Fetched {} owned games", games.len());
-                games
-            }
-            Err(e) => {
-                tracing::warn!("Could not fetch owned games ({e:#}); using cached library");
-                // Foreign or unknown cache owns nothing.
-                load_library_cache_for(account_steam_id(client).await).await
-            }
-        }
-    } else if !cached.is_empty() {
-        cached
-    } else {
-        // Not logged in to Aurelia (and nothing cached). The Steam client is
-        // almost always already signed in on Linux and keeps the whole library
-        // on disk, so fall back to reading its caches. This makes `list` show
-        // the full library instead of only locally-installed games.
-        aurelia::library::local_library::discover_local_owned_games().await
-    };
-    let installed = scan_installed_app_info().await.unwrap_or_default();
-    build_game_library(owned, installed, client.steam_id()).games
-}
-
-/// Owned apps and app types from the licence list.
-pub(crate) async fn load_licensed_library(
-    client: &mut SteamClient,
-) -> Result<(Vec<LibraryGame>, HashMap<u32, String>)> {
-    if !client.is_authenticated() || client.is_offline() {
-        bail!("--license needs an authenticated, online session");
-    }
-    tracing::info!("Reading the licence list from Steam ...");
-    let apps = client.fetch_licensed_apps().await?;
-    tracing::info!("Licence list grants {} apps", apps.len());
-    let types: HashMap<u32, String> = apps
-        .iter()
-        .filter_map(|a| a.app_type.clone().map(|t| (a.app_id, t)))
-        .collect();
-    let (own, borrowed): (Vec<_>, Vec<_>) =
-        apps.into_iter().partition(|a| a.lender_steamid.is_none());
-    let owned = own
-        .into_iter()
-        .map(|a| aurelia::core::models::OwnedGame {
-            app_id: a.app_id,
-            name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
-            playtime_forever_minutes: 0,
-            last_played: None,
-            local_manifest_ids: HashMap::new(),
-            update_available: false,
-        })
-        .collect();
-    let installed = scan_installed_app_info().await.unwrap_or_default();
-    let mut games = build_game_library(owned, installed, client.steam_id()).games;
-    merge_family_shared(
-        &mut games,
-        borrowed
-            .into_iter()
-            .map(|a| SharedApp {
-                app_id: a.app_id,
-                name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
-                owner_steamid: a.lender_steamid,
-                last_played: None,
-            })
-            .collect(),
-    );
-    Ok((games, types))
-}
-
-/// Signed-in SteamID, else the stored session's.
-pub(crate) async fn account_steam_id(client: &SteamClient) -> Option<u64> {
-    if let Some(id) = client.steam_id() {
-        return Some(id);
-    }
-    aurelia::core::config::load_session()
-        .await
-        .ok()
-        .and_then(|s| s.steam_id)
-}
-
-/// How the account may play a game.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Licence {
-    Owned,
-    FamilyShared,
-    /// Ticket issued; family status unknown.
-    Licensed,
-}
-
-/// Steam's word on a licence, gaki's order.
-pub(crate) async fn decide_licence<F, T>(
-    owned: bool,
-    offline: bool,
-    app_id: u32,
-    family: F,
-    ticket: T,
-) -> Option<Licence>
-where
-    F: std::future::Future<Output = Result<Vec<u32>>>,
-    T: std::future::Future<Output = Result<()>>,
-{
-    if owned {
-        return Some(Licence::Owned);
-    }
-    if offline {
-        return None;
-    }
-    let family_known = match family.await {
-        Ok(apps) if apps.contains(&app_id) => return Some(Licence::FamilyShared),
-        Ok(_) => true,
-        Err(e) => {
-            tracing::warn!("family sharing lookup failed: {e:#}");
-            false
-        }
-    };
-    // Covers never-played free-to-play titles.
-    match ticket.await {
-        Ok(()) if family_known => Some(Licence::Owned),
-        Ok(()) => Some(Licence::Licensed),
-        Err(e) => {
-            tracing::info!(appid = app_id, "no ownership ticket: {e:#}");
-            None
-        }
-    }
-}
-
-/// Why the installed game wants Steam.
-pub(crate) async fn steam_wanted(game: &LibraryGame) -> Option<&'static str> {
-    let dir = std::path::PathBuf::from(game.install_path.clone()?);
-    tokio::task::spawn_blocking(move || aurelia::steam_client::steam_wanted_reason(&dir))
-        .await
-        .ok()
-        .flatten()
-}
-
-/// Steam by default: wanted and installed.
-pub(crate) async fn steam_by_default(game: &LibraryGame) -> Option<&'static str> {
-    let reason = steam_wanted(game).await?;
-    aurelia::core::steam_host::host_steam_client_path().map(|_| reason)
-}
-
-/// What a want-Steam reason means.
-pub(crate) fn steam_wanted_text(reason: &str) -> &'static str {
-    match reason {
-        "steamstub" => "SteamStub DRM",
-        _ => "the Steamworks API",
-    }
-}
-
-/// Refuse games this account can't play.
-pub(crate) async fn require_licence(client: &SteamClient, game: &mut LibraryGame) -> Result<()> {
-    let app_id = game.app_id;
-    let family = async {
-        Ok(client
-            .fetch_family_shared_apps()
-            .await?
-            .into_iter()
-            .map(|a| a.app_id)
-            .collect())
-    };
-    let ticket = async {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            client.get_app_ticket(app_id),
-        )
-        .await
-        .context("ownership ticket request timed out")??;
-        Ok(())
-    };
-    match decide_licence(game.is_owned, client.is_offline(), app_id, family, ticket).await {
-        Some(Licence::Owned) => {
-            game.is_owned = true;
-            game.is_family_shared = false;
-            Ok(())
-        }
-        Some(Licence::FamilyShared) => {
-            game.is_family_shared = true;
-            Ok(())
-        }
-        // Keep the LastOwner-based flag.
-        Some(Licence::Licensed) => Ok(()),
-        None => Err(TypedError::new(
-            ErrorKind::AccessDenied,
-            format!(
-                "this Steam account has no licence for {} (app {app_id}), \
-                 neither owned nor shared through Steam Family",
-                game.name
-            ),
-        )
-        .into()),
-    }
-}
-
-/// Merge Family-Shared apps into the library. Apps already present (e.g. installed,
-/// or surfaced via another path) are flagged as family-shared if not owned; apps not
-/// yet present are added as non-installed family-shared entries.
-pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<SharedApp>) {
-    for app in shared {
-        if aurelia::library::is_ignored_steam_app(app.app_id, &app.name) {
-            continue;
-        }
-        if let Some(existing) = games.iter_mut().find(|g| g.app_id == app.app_id) {
-            if !existing.is_owned {
-                existing.is_family_shared = true;
-            }
-            existing.last_played = existing.last_played.or(app.last_played);
-            // An installed copy takes its name from the local appmanifest
-            if existing.name.starts_with("App ") && !app.name.starts_with("App ") {
-                existing.name = app.name;
-            }
-            continue;
-        }
-        games.push(LibraryGame {
-            app_id: app.app_id,
-            name: app.name,
-            playtime_forever_minutes: None,
-            last_played: app.last_played,
-            is_installed: false,
-            install_path: None,
-            local_manifest_ids: Default::default(),
-            update_available: false,
-            steam_config_mismatch: false,
-            update_queued: false,
-            active_branch: "public".to_string(),
-            is_owned: false,
-            is_family_shared: true,
-            online_required: None,
-            platform: None,
-            from_windows_steam: false,
-            size_on_disk: None,
-        });
-    }
-}
-
-pub(crate) async fn find_game(client: &mut SteamClient, app_id: u32) -> Result<LibraryGame> {
-    load_library(client)
-        .await
-        .into_iter()
-        .find(|g| g.app_id == app_id)
-        .ok_or_else(|| {
-            TypedError::new(
-                ErrorKind::NotFound,
-                format!("app {app_id} is not in your library"),
-            )
-            .into()
-        })
+    aurelia::session::web_access(&restored_client().await?).await
 }
 
 /// Confirm action; honors `--yes`/`--json`.
@@ -493,66 +150,6 @@ pub(crate) fn yesno(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-/// Tracks in-flight installs in this process (the daemon) so `install stop` /
-/// `install list` can reach a running download's shared state across the
-/// separate forwarded connections that the daemon serves.
-pub(crate) static ACTIVE_INSTALLS: OnceLock<Mutex<HashMap<u32, Arc<RwLock<DownloadState>>>>> =
-    OnceLock::new();
-
-pub(crate) fn active_installs() -> &'static Mutex<HashMap<u32, Arc<RwLock<DownloadState>>>> {
-    ACTIVE_INSTALLS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// RAII handle: registers an install's shared state on construction and removes
-/// it on drop, so the registry entry is cleared on success, error, or `?`/abort.
-///
-/// Dropping the guard also raises the operation's abort flag.
-pub(crate) struct InstallGuard {
-    app_id: u32,
-    state: Arc<RwLock<DownloadState>>,
-}
-
-impl InstallGuard {
-    /// Register a fresh shared [`DownloadState`].
-    pub(crate) fn begin(app_id: u32) -> Result<(Self, Arc<RwLock<DownloadState>>)> {
-        let state = Arc::new(RwLock::new(DownloadState::default()));
-        let guard = Self::register(app_id, Arc::clone(&state))?;
-        Ok((guard, state))
-    }
-
-    /// Register `app_id`'s operation
-    pub(crate) fn register(app_id: u32, state: Arc<RwLock<DownloadState>>) -> Result<Self> {
-        let mut map = active_installs()
-            .lock()
-            .map_err(|_| anyhow::anyhow!("install registry lock poisoned"))?;
-        if map.contains_key(&app_id) {
-            bail!(
-                "an install/update/verify for app {app_id} is already running, wait for it \
-                 or stop it with `aurelia install stop {app_id}`"
-            );
-        }
-        map.insert(app_id, Arc::clone(&state));
-        Ok(Self { app_id, state })
-    }
-}
-
-impl Drop for InstallGuard {
-    fn drop(&mut self) {
-        if let Ok(state) = self.state.read() {
-            state.abort_signal.store(true, Ordering::SeqCst);
-        }
-        if let Ok(mut map) = active_installs().lock() {
-            map.remove(&self.app_id);
-        }
-    }
-}
-
-/// Free bytes on the filesystem/drive that `path` lives on, or `None` if it
-/// can't be determined (no mounted disk contains the path).
-pub(crate) fn available_space_for(path: &std::path::Path) -> Option<u64> {
-    aurelia::core::fsutil::available_space(path)
-}
-
 /// Format a byte count as a human-readable size (binary units).
 /// Percent progress printer; JSON-silent.
 pub(crate) fn byte_progress_printer(json: bool) -> impl FnMut(u64, u64) {
@@ -573,24 +170,6 @@ pub(crate) fn byte_progress_printer(json: bool) -> impl FnMut(u64, u64) {
     }
 }
 
-pub(crate) fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    if bytes == 0 {
-        return "0 B".to_string();
-    }
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.2} {}", UNITS[unit])
-    }
-}
-
 /// Non-default branch suffix, else empty.
 pub(crate) fn branch_suffix(game: &LibraryGame) -> String {
     if game.active_branch != "public" {
@@ -605,41 +184,6 @@ pub(crate) fn report_operation(app_id: u32, status: &str, json: bool) {
     if json {
         print_json(&serde_json::json!({ "app_id": app_id, "status": status }));
     }
-}
-
-/// Resolve the Steam API language name (e.g. "german", "schinese") to use for
-/// user-facing store text: an explicit `--lang` flag wins, else the
-/// `aurelia config language` setting, else "english".
-pub(crate) async fn resolve_steam_language(flag: Option<String>) -> String {
-    if let Some(l) = flag {
-        return l;
-    }
-    if let Some(l) = load_launcher_config().await.ok().and_then(|c| c.language) {
-        return l;
-    }
-    aurelia::core::locale::detect_env_locale()
-        .map(|l| aurelia::core::locale::steam_language(&l).to_string())
-        .unwrap_or_else(|| "english".to_string())
-}
-
-/// Country: flag, config, locale, then US.
-pub(crate) async fn resolve_steam_country(flag: Option<String>) -> Result<String> {
-    use aurelia::core::locale::{detect_env_locale, normalize_country, steam_country};
-    if let Some(raw) = flag {
-        return normalize_country(&raw).ok_or_else(|| {
-            TypedError::new(
-                ErrorKind::InvalidInput,
-                format!("invalid country code `{raw}` — use a two-letter ISO code like US or DE"),
-            )
-            .into()
-        });
-    }
-    if let Some(cc) = load_launcher_config().await.ok().and_then(|c| c.country) {
-        return Ok(cc);
-    }
-    Ok(detect_env_locale()
-        .map(|l| steam_country(&l))
-        .unwrap_or_else(|| "US".to_string()))
 }
 
 /// Best-effort game-name lookup from the offline library cache, for pretty-printing
@@ -666,31 +210,32 @@ pub(crate) fn format_unix_timestamp(secs: u64) -> String {
     )
 }
 
-/// Consume a download/verify progress stream, rendering it to the terminal.
-/// In JSON mode each update is emitted as a compact NDJSON line (one object per
-/// line) on stdout; the caller still prints the final result object afterward.
-pub(crate) async fn drive_progress(
-    rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
+/// Renders progress events: text, or NDJSON on stderr.
+///
+/// In JSON mode the caller still prints the final result object afterward.
+pub(crate) struct ProgressPrinter {
     json: bool,
-) -> Result<()> {
-    drive_progress_until(rx, json).await.map(|_| ())
+    /// Last JSON event; the reporter repeats itself.
+    last: Option<(u8, u64, u64)>,
+    rate: RateTracker,
 }
 
-/// Like [`drive_progress`]; `false` if never completed.
-pub(crate) async fn drive_progress_until(
-    mut rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
-    json: bool,
-) -> Result<bool> {
-    // De-duplicate identical consecutive JSON events (the reporter ticks on a timer,
-    // so it would otherwise repeat e.g. "0/0" lines while a manifest is being fetched).
-    let mut last: Option<(u8, u64, u64)> = None;
-    let mut rate = RateTracker::new();
-    while let Some(p) = rx.recv().await {
+impl ProgressPrinter {
+    pub(crate) fn new(json: bool) -> Self {
+        Self {
+            json,
+            last: None,
+            rate: RateTracker::new(),
+        }
+    }
+
+    /// Render one progress update.
+    pub(crate) fn progress(&mut self, p: &DownloadProgress) {
         match p.state {
             DownloadProgressState::Queued => {
-                rate.reset();
-                if json {
-                    emit_progress_json("queued", &p, 0.0, None, &mut last);
+                self.rate.reset();
+                if self.json {
+                    emit_progress_json("queued", p, 0.0, None, &mut self.last);
                 } else {
                     cli_println!("Queued ...");
                 }
@@ -704,38 +249,49 @@ pub(crate) async fn drive_progress_until(
                     _ => ("downloading", "Downloading"),
                 };
                 // Disk reuse isn't network speed.
-                let (speed, eta) = rate.sample(
+                let (speed, eta) = self.rate.sample(
                     p.bytes_downloaded.saturating_sub(p.reused_bytes),
                     p.total_bytes.saturating_sub(p.reused_bytes),
                 );
-                if json {
-                    emit_progress_json(state, &p, speed, eta, &mut last);
+                if self.json {
+                    emit_progress_json(state, p, speed, eta, &mut self.last);
                 } else {
-                    print_progress(label, &p, speed, eta);
+                    print_progress(label, p, speed, eta);
                 }
             }
-            DownloadProgressState::Completed => {
-                // The caller emits the terminal result object; nothing more here.
-                if !json {
-                    cli_println!("\nDone.");
-                }
-                return Ok(true);
-            }
-            DownloadProgressState::Failed => {
-                if !json {
-                    cli_println!();
-                }
-                let message = format!("operation failed: {}", p.current_file);
-                return Err(match p.error_kind {
-                    Some(kind) => {
-                        anyhow::anyhow!(aurelia::core::error::TypedError::new(kind, message))
-                    }
-                    None => anyhow::anyhow!(message),
-                });
-            }
+            // The caller emits the terminal result object.
+            DownloadProgressState::Completed if !self.json => cli_println!("\nDone."),
+            DownloadProgressState::Failed if !self.json => cli_println!(),
+            DownloadProgressState::Completed | DownloadProgressState::Failed => {}
         }
     }
-    Ok(false)
+
+    /// Render one install event.
+    pub(crate) fn event(&mut self, event: InstallEvent) {
+        match event {
+            InstallEvent::Progress(p) => {
+                self.progress(&p);
+                if p.state == DownloadProgressState::Completed {
+                    // A verify pass may follow.
+                    *self = Self::new(self.json);
+                }
+            }
+            _ if self.json => {}
+            InstallEvent::PlatformSelected(platform) => {
+                cli_println!("Auto-selected platform: {platform:?}");
+            }
+            InstallEvent::Resuming(entry) => {
+                let name = if entry.name.is_empty() {
+                    format!("app {}", entry.app_id)
+                } else {
+                    entry.name
+                };
+                cli_println!("Resuming {name} ({}) ...", entry.state.as_str());
+            }
+            InstallEvent::Message(message) => cli_println!("{message}"),
+            InstallEvent::Warning(warning) => cli_eprintln!("Warning: {warning}"),
+        }
+    }
 }
 
 /// Percentage (one decimal) of `done` out of `total`, 0 when total is unknown.
@@ -828,7 +384,7 @@ pub(crate) fn print_progress(
 }
 
 /// Tracks the transfer rate across successive progress samples, deriving a lightly
-/// smoothed speed (bytes/sec) and an ETA. Used by `drive_progress` so every
+/// smoothed speed (bytes/sec) and an ETA. Used by `ProgressPrinter` so every
 /// long-running op (download/verify/move) reports speed and time remaining.
 pub(crate) struct RateTracker {
     /// `(time, bytes)` within the window.

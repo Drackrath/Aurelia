@@ -106,7 +106,7 @@ fn launch_targets_json_shape() {
 #[test]
 fn launch_options_json_shape() {
     use aurelia::steam_client::LaunchOptionInfo;
-    let options = [LaunchOptionInfo {
+    let info = LaunchOptionInfo {
         id: "0".into(),
         description: "Play".into(),
         executable: "game.exe".into(),
@@ -115,8 +115,12 @@ fn launch_options_json_shape() {
         oslist: "windows".into(),
         osarch: "64".into(),
         launch_type: "default".into(),
+    };
+    let options = [aurelia::launch::targets::LaunchOption {
+        info,
+        installed: true,
     }];
-    let v = crate::app::commands::info::launch_options_json(570, &options, |o| o.id == "0");
+    let v = crate::app::commands::info::launch_options_json(570, &options);
     assert_eq!(
         v,
         serde_json::json!({

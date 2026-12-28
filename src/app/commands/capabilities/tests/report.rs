@@ -37,11 +37,7 @@ fn events_match_the_source() {
         &mut found,
     );
     // Passed through from games.
-    found.extend(
-        crate::app::daemon::GAME_EVENTS
-            .iter()
-            .map(|e| e.to_string()),
-    );
+    found.extend(aurelia::host::GAME_EVENTS.iter().map(|e| e.to_string()));
     let listed: BTreeSet<String> = EVENTS.iter().map(|e| e.to_string()).collect();
     assert_eq!(listed, found, "update capabilities::EVENTS");
 }

@@ -5,10 +5,9 @@ use crate::app::commands::common::*;
 use crate::app::output::table::Table;
 
 use anyhow::{Context, Result, bail};
-use aurelia::core::models::DownloadState;
+use aurelia::library::workshop;
 use aurelia::steam_client::SteamClient;
-use aurelia::steam_client::workshop_publish::{ItemChanges, VISIBILITY_PRIVATE, stage};
-use std::sync::{Arc, RwLock};
+use aurelia::steam_client::workshop_publish::{ItemChanges, stage};
 
 /// Human label for a Workshop entry kind.
 pub(crate) fn workshop_kind_label(kind: aurelia::core::models::WorkshopItemKind) -> &'static str {
@@ -138,27 +137,13 @@ pub(crate) async fn cmd_workshop_list(app_id: u32, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Expand collection ids to leaf item ids unless `no_recurse`.
-pub(crate) async fn workshop_resolve_ids(
-    client: &SteamClient,
-    ids: Vec<u64>,
-    no_recurse: bool,
-) -> Result<Vec<u64>> {
-    if no_recurse {
-        Ok(ids)
-    } else {
-        client.expand_collections(&ids).await
-    }
-}
-
 /// Connect, expand collections, resolve metadata.
 async fn resolve_workshop_items(
     ids: Vec<u64>,
     no_recurse: bool,
 ) -> Result<(SteamClient, Vec<aurelia::core::models::WorkshopItem>)> {
     let client = authed_client().await?;
-    let leaf_ids = workshop_resolve_ids(&client, ids, no_recurse).await?;
-    let items = client.fetch_published_file_details(&leaf_ids).await?;
+    let items = workshop::resolve_items(&client, ids, no_recurse).await?;
     Ok((client, items))
 }
 
@@ -194,12 +179,8 @@ async fn install_one_workshop_item(
     item: &aurelia::core::models::WorkshopItem,
     json: bool,
 ) -> Result<()> {
-    let state = Arc::new(RwLock::new(DownloadState::default()));
-    let rx = client
-        .install_workshop_item(item, state)
-        .await
-        .with_context(|| format!("failed to start install for Workshop item {}", item.id))?;
-    drive_progress(rx, json).await
+    let mut printer = ProgressPrinter::new(json);
+    workshop::install_item(client, item, &mut |e| printer.event(e)).await
 }
 
 /// `workshop install`: download item(s)/collection(s) and register them.
@@ -315,64 +296,7 @@ pub(crate) async fn cmd_workshop_unsubscribe(
 /// `workshop status`: installed vs subscribed (with update detection) for a game.
 pub(crate) async fn cmd_workshop_status(app_id: u32, json: bool) -> Result<()> {
     let client = authed_client().await?;
-    let installed = client.read_installed_workshop(app_id).await?;
-    // Subscriptions and live manifests need the network; treat them as best-effort
-    // so `status` still reports the local install set when offline.
-    let subscribed = client
-        .fetch_subscribed_items(app_id)
-        .await
-        .unwrap_or_default();
-
-    // Union of installed + subscribed ids, to fetch current manifests for update detection.
-    let mut all_ids: Vec<u64> = installed.iter().map(|i| i.id).collect();
-    for &s in &subscribed {
-        if !all_ids.contains(&s) {
-            all_ids.push(s);
-        }
-    }
-    let details = client
-        .fetch_published_file_details(&all_ids)
-        .await
-        .unwrap_or_default();
-
-    // Index details and the installed set once, so resolving each row is a hash
-    // lookup rather than a linear scan per id (the loops below run twice over the
-    // same data in the JSON and human paths).
-    let detail_by_id: std::collections::HashMap<u64, &aurelia::core::models::WorkshopItem> =
-        details.iter().map(|d| (d.id, d)).collect();
-    let installed_by_id: std::collections::HashMap<u64, &_> =
-        installed.iter().map(|i| (i.id, i)).collect();
-
-    // Precompute each row's status once (id, title, installed, subscribed, update),
-    // shared by both the JSON and human renderings below.
-    struct StatusRow {
-        id: u64,
-        title: String,
-        installed: bool,
-        subscribed: bool,
-        update: bool,
-    }
-    let rows: Vec<StatusRow> = all_ids
-        .iter()
-        .map(|&id| {
-            let inst = installed_by_id.get(&id).copied();
-            let current_manifest = detail_by_id.get(&id).map(|d| d.hcontent_file);
-            let update = match (inst, current_manifest) {
-                (Some(i), Some(cur)) => cur != 0 && cur != i.manifest_id,
-                _ => false,
-            };
-            StatusRow {
-                id,
-                title: detail_by_id
-                    .get(&id)
-                    .map(|d| d.title.clone())
-                    .unwrap_or_default(),
-                installed: inst.is_some(),
-                subscribed: subscribed.contains(&id),
-                update,
-            }
-        })
-        .collect();
+    let rows = workshop::status(&client, app_id).await?;
 
     if json {
         let arr: Vec<_> = rows
@@ -383,7 +307,7 @@ pub(crate) async fn cmd_workshop_status(app_id: u32, json: bool) -> Result<()> {
                     "title": r.title,
                     "installed": r.installed,
                     "subscribed": r.subscribed,
-                    "update_available": r.update,
+                    "update_available": r.update_available,
                 })
             })
             .collect();
@@ -406,7 +330,7 @@ pub(crate) async fn cmd_workshop_status(app_id: u32, json: bool) -> Result<()> {
             r.id.to_string(),
             if r.installed { "yes" } else { "no" }.to_string(),
             if r.subscribed { "yes" } else { "no" }.to_string(),
-            if r.update { "yes" } else { "-" }.to_string(),
+            if r.update_available { "yes" } else { "-" }.to_string(),
             r.title.clone(),
         ]);
     }
@@ -596,29 +520,13 @@ pub(crate) async fn cmd_workshop_user_files(
 /// `workshop favorite` / `unfavorite`.
 pub(crate) async fn cmd_workshop_favorite(id: u64, favorite: bool, json: bool) -> Result<()> {
     let client = authed_client().await?;
-    let app_id = client
-        .fetch_published_file_details(&[id])
-        .await?
-        .first()
-        .map(|i| i.app_id)
-        .with_context(|| format!("Workshop item {id} not found"))?;
-    client.set_workshop_favorite(id, app_id, favorite).await?;
-    let now = client.is_workshop_favorite(id, app_id).await.ok();
+    let now = workshop::set_favorite(&client, id, favorite).await?;
     if json {
         print_json(&serde_json::json!({
             "id": id,
             "favorited": now.unwrap_or(favorite),
             "verified": now == Some(favorite),
         }));
-    } else if now == Some(!favorite) {
-        bail!(
-            "Steam accepted the request, but Workshop item {id} is still {}",
-            if favorite {
-                "not a favourite"
-            } else {
-                "a favourite"
-            }
-        );
     } else if favorite {
         cli_println!("Added Workshop item {id} to favourites.");
     } else {
@@ -650,37 +558,17 @@ pub(crate) async fn cmd_workshop_publish(
     yes: bool,
     json: bool,
 ) -> Result<()> {
-    if changes.id == 0 && changes.visibility.is_none() {
-        changes.visibility = Some(VISIBILITY_PRIVATE);
-    }
-    let only_id = ItemChanges {
-        id: changes.id,
-        ..ItemChanges::default()
-    };
-    if changes == only_id {
-        bail!("nothing to change: give at least one of --content, --title and so on");
-    }
     // The daemon runs in another folder.
     changes.content = changes.content.map(|p| crate::app::output::user_path(&p));
     changes.preview = changes.preview.map(|p| crate::app::output::user_path(&p));
     // Fail before Steam creates anything.
-    if let Some(dir) = changes.content.as_deref().filter(|d| !d.is_dir()) {
-        bail!("{} is not a folder", dir.display());
-    }
-    if let Some(file) = changes.preview.as_deref().filter(|f| !f.is_file()) {
-        bail!("{} is not a file", file.display());
-    }
+    workshop::check_changes(&mut changes)?;
     let what = match changes.id {
         0 => format!("publish a new Workshop item for app {app_id}"),
         id => format!("update Workshop item {id}"),
     };
     confirm_write(&what, &format!("Really {what}? [y/N] "), yes, json)?;
     let client = authed_client().await?;
-    let created = changes.id == 0;
-    if created {
-        changes.id = client.create_workshop_item(app_id, 0).await?.0;
-    }
-    let id = changes.id;
     let shown = std::sync::Mutex::new((0, 0));
     let progress = |status: u32, done: u64, total: u64| {
         let percent = (done * 100).checked_div(total).unwrap_or(0);
@@ -699,28 +587,13 @@ pub(crate) async fn cmd_workshop_publish(
             }
         );
     };
-    let outcome = client
-        .publish_workshop_changes(app_id, &changes, &progress)
-        .await;
-    let done = outcome.with_context(|| {
-        if created {
-            format!("item {id} was created but is unfinished; retry with --item {id}")
-        } else {
-            format!("updating Workshop item {id} failed")
-        }
-    })?;
-    if done.eresult != 1 {
-        bail!(
-            "Steam refused the changes to Workshop item {id} (EResult {})",
-            done.eresult
-        );
-    }
-    let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
+    let done = workshop::publish(&client, app_id, changes, &progress).await?;
+    let (id, url, created) = (done.id, &done.url, done.created);
     if json {
         print_json(&serde_json::json!({
             "id": id,
             "created": created,
-            "manifest_id": (done.manifest != 0).then(|| done.manifest.to_string()),
+            "manifest_id": done.manifest_id.map(|m| m.to_string()),
             "needs_legal_agreement": done.needs_agreement,
             "url": url,
         }));

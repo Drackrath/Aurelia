@@ -1,9 +1,18 @@
+pub mod account;
+pub mod app_info;
+pub mod art;
 pub mod backlog;
 pub mod cloud_sync;
 pub mod collections;
 pub mod depot_browser;
+pub mod dlc;
+pub mod install;
+pub mod listing;
 pub mod local_library;
+pub mod platform;
 pub mod relocate;
+pub mod store;
+pub mod workshop;
 
 use crate::core::acf::extract_quoted_values;
 use crate::core::config::load_launcher_config;
