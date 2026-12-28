@@ -507,7 +507,7 @@ async fn ensure_pinned_build(
             aurelia::core::paths::library_from_install_path(std::path::Path::new(path), app_id)
         })
         .map(|root| root.to_string_lossy().into_owned());
-    let request = crate::app::commands::install::InstallRequest {
+    let request = aurelia::library::install::InstallRequest {
         app_id,
         platform: Some(wanted),
         // Steam would undo the swap otherwise.
@@ -521,8 +521,10 @@ async fn ensure_pinned_build(
         state: std::sync::Arc::default(),
     };
     let mut installer = client.clone().with_steam_restart(true);
+    let mut printer = ProgressPrinter::new(json);
     let installed =
-        crate::app::commands::install::install_with(&mut installer, request, json).await;
+        aurelia::library::install::install(&mut installer, request, &mut |e| printer.event(e))
+            .await;
     announce(if installed.is_ok() {
         "finished"
     } else {
@@ -1050,7 +1052,8 @@ async fn update_before_launch(
     let updated = async {
         let state = Arc::new(RwLock::new(DownloadState::default()));
         // Registered like `aurelia update`: stoppable via `install stop`
-        let _guard = InstallGuard::register(game.app_id, Arc::clone(&state))?;
+        let _guard =
+            aurelia::library::install::InstallGuard::register(game.app_id, Arc::clone(&state))?;
         let rx = client.update_game(game.app_id, state).await?;
         if !json {
             let kind = if required {

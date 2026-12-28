@@ -4,18 +4,18 @@ use crate::app::daemon;
 
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_library_cache;
-use aurelia::core::models::{DownloadProgress, DownloadProgressState, DownloadState, LibraryGame};
+use aurelia::core::models::{DownloadProgress, DownloadProgressState, LibraryGame};
 use aurelia::steam_client::SteamClient;
-use std::collections::HashMap;
 use std::io::Write;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+pub(crate) use aurelia::core::fsutil::human_bytes;
 pub(crate) use aurelia::core::locale::{resolve_steam_country, resolve_steam_language};
 pub(crate) use aurelia::library::account::{
     find_game, load_library, load_licensed_library, merge_family_shared, require_licence,
     steam_by_default, steam_wanted,
 };
+
+use aurelia::library::install::InstallEvent;
 
 /// Pretty-print JSON to stdout.
 pub(crate) fn print_json<T: serde::Serialize + ?Sized>(value: &T) {
@@ -163,66 +163,6 @@ pub(crate) fn yesno(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-/// Tracks in-flight installs in this process (the daemon) so `install stop` /
-/// `install list` can reach a running download's shared state across the
-/// separate forwarded connections that the daemon serves.
-pub(crate) static ACTIVE_INSTALLS: OnceLock<Mutex<HashMap<u32, Arc<RwLock<DownloadState>>>>> =
-    OnceLock::new();
-
-pub(crate) fn active_installs() -> &'static Mutex<HashMap<u32, Arc<RwLock<DownloadState>>>> {
-    ACTIVE_INSTALLS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// RAII handle: registers an install's shared state on construction and removes
-/// it on drop, so the registry entry is cleared on success, error, or `?`/abort.
-///
-/// Dropping the guard also raises the operation's abort flag.
-pub(crate) struct InstallGuard {
-    app_id: u32,
-    state: Arc<RwLock<DownloadState>>,
-}
-
-impl InstallGuard {
-    /// Register a fresh shared [`DownloadState`].
-    pub(crate) fn begin(app_id: u32) -> Result<(Self, Arc<RwLock<DownloadState>>)> {
-        let state = Arc::new(RwLock::new(DownloadState::default()));
-        let guard = Self::register(app_id, Arc::clone(&state))?;
-        Ok((guard, state))
-    }
-
-    /// Register `app_id`'s operation
-    pub(crate) fn register(app_id: u32, state: Arc<RwLock<DownloadState>>) -> Result<Self> {
-        let mut map = active_installs()
-            .lock()
-            .map_err(|_| anyhow::anyhow!("install registry lock poisoned"))?;
-        if map.contains_key(&app_id) {
-            bail!(
-                "an install/update/verify for app {app_id} is already running, wait for it \
-                 or stop it with `aurelia install stop {app_id}`"
-            );
-        }
-        map.insert(app_id, Arc::clone(&state));
-        Ok(Self { app_id, state })
-    }
-}
-
-impl Drop for InstallGuard {
-    fn drop(&mut self) {
-        if let Ok(state) = self.state.read() {
-            state.abort_signal.store(true, Ordering::SeqCst);
-        }
-        if let Ok(mut map) = active_installs().lock() {
-            map.remove(&self.app_id);
-        }
-    }
-}
-
-/// Free bytes on the filesystem/drive that `path` lives on, or `None` if it
-/// can't be determined (no mounted disk contains the path).
-pub(crate) fn available_space_for(path: &std::path::Path) -> Option<u64> {
-    aurelia::core::fsutil::available_space(path)
-}
-
 /// Format a byte count as a human-readable size (binary units).
 /// Percent progress printer; JSON-silent.
 pub(crate) fn byte_progress_printer(json: bool) -> impl FnMut(u64, u64) {
@@ -240,24 +180,6 @@ pub(crate) fn byte_progress_printer(json: bool) -> impl FnMut(u64, u64) {
                 human_bytes(total)
             );
         }
-    }
-}
-
-pub(crate) fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    if bytes == 0 {
-        return "0 B".to_string();
-    }
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.2} {}", UNITS[unit])
     }
 }
 
@@ -301,31 +223,32 @@ pub(crate) fn format_unix_timestamp(secs: u64) -> String {
     )
 }
 
-/// Consume a download/verify progress stream, rendering it to the terminal.
-/// In JSON mode each update is emitted as a compact NDJSON line (one object per
-/// line) on stdout; the caller still prints the final result object afterward.
-pub(crate) async fn drive_progress(
-    rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
+/// Renders progress events: text, or NDJSON on stderr.
+///
+/// In JSON mode the caller still prints the final result object afterward.
+pub(crate) struct ProgressPrinter {
     json: bool,
-) -> Result<()> {
-    drive_progress_until(rx, json).await.map(|_| ())
+    /// Last JSON event; the reporter repeats itself.
+    last: Option<(u8, u64, u64)>,
+    rate: RateTracker,
 }
 
-/// Like [`drive_progress`]; `false` if never completed.
-pub(crate) async fn drive_progress_until(
-    mut rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
-    json: bool,
-) -> Result<bool> {
-    // De-duplicate identical consecutive JSON events (the reporter ticks on a timer,
-    // so it would otherwise repeat e.g. "0/0" lines while a manifest is being fetched).
-    let mut last: Option<(u8, u64, u64)> = None;
-    let mut rate = RateTracker::new();
-    while let Some(p) = rx.recv().await {
+impl ProgressPrinter {
+    pub(crate) fn new(json: bool) -> Self {
+        Self {
+            json,
+            last: None,
+            rate: RateTracker::new(),
+        }
+    }
+
+    /// Render one progress update.
+    pub(crate) fn progress(&mut self, p: &DownloadProgress) {
         match p.state {
             DownloadProgressState::Queued => {
-                rate.reset();
-                if json {
-                    emit_progress_json("queued", &p, 0.0, None, &mut last);
+                self.rate.reset();
+                if self.json {
+                    emit_progress_json("queued", p, 0.0, None, &mut self.last);
                 } else {
                     cli_println!("Queued ...");
                 }
@@ -339,38 +262,60 @@ pub(crate) async fn drive_progress_until(
                     _ => ("downloading", "Downloading"),
                 };
                 // Disk reuse isn't network speed.
-                let (speed, eta) = rate.sample(
+                let (speed, eta) = self.rate.sample(
                     p.bytes_downloaded.saturating_sub(p.reused_bytes),
                     p.total_bytes.saturating_sub(p.reused_bytes),
                 );
-                if json {
-                    emit_progress_json(state, &p, speed, eta, &mut last);
+                if self.json {
+                    emit_progress_json(state, p, speed, eta, &mut self.last);
                 } else {
-                    print_progress(label, &p, speed, eta);
+                    print_progress(label, p, speed, eta);
                 }
             }
-            DownloadProgressState::Completed => {
-                // The caller emits the terminal result object; nothing more here.
-                if !json {
-                    cli_println!("\nDone.");
-                }
-                return Ok(true);
-            }
-            DownloadProgressState::Failed => {
-                if !json {
-                    cli_println!();
-                }
-                let message = format!("operation failed: {}", p.current_file);
-                return Err(match p.error_kind {
-                    Some(kind) => {
-                        anyhow::anyhow!(aurelia::core::error::TypedError::new(kind, message))
-                    }
-                    None => anyhow::anyhow!(message),
-                });
-            }
+            // The caller emits the terminal result object.
+            DownloadProgressState::Completed if !self.json => cli_println!("\nDone."),
+            DownloadProgressState::Failed if !self.json => cli_println!(),
+            DownloadProgressState::Completed | DownloadProgressState::Failed => {}
         }
     }
-    Ok(false)
+
+    /// Render one install event.
+    pub(crate) fn event(&mut self, event: InstallEvent) {
+        match event {
+            InstallEvent::Progress(p) => {
+                self.progress(&p);
+                if p.state == DownloadProgressState::Completed {
+                    // A verify pass may follow.
+                    *self = Self::new(self.json);
+                }
+            }
+            _ if self.json => {}
+            InstallEvent::PlatformSelected(platform) => {
+                cli_println!("Auto-selected platform: {platform:?}");
+            }
+            InstallEvent::Resuming(entry) => {
+                let name = if entry.name.is_empty() {
+                    format!("app {}", entry.app_id)
+                } else {
+                    entry.name
+                };
+                cli_println!("Resuming {name} ({}) ...", entry.state.as_str());
+            }
+            InstallEvent::Message(message) => cli_println!("{message}"),
+            InstallEvent::Warning(warning) => cli_eprintln!("Warning: {warning}"),
+        }
+    }
+}
+
+/// Render a progress stream until it ends.
+pub(crate) async fn drive_progress(
+    rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
+    json: bool,
+) -> Result<()> {
+    let mut printer = ProgressPrinter::new(json);
+    aurelia::library::install::drive(rx, &mut |e| printer.event(e))
+        .await
+        .map(drop)
 }
 
 /// Percentage (one decimal) of `done` out of `total`, 0 when total is unknown.

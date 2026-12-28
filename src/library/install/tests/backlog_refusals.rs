@@ -1,5 +1,5 @@
-use super::super::run::refund_attempt;
-use aurelia::core::error::ErrorKind;
+use super::super::refund_attempt;
+use crate::core::error::ErrorKind;
 
 #[test]
 fn a_refusal_before_downloading_is_refunded() {

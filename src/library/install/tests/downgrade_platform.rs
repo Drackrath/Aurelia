@@ -1,6 +1,6 @@
-use super::super::run::downgrade_platform;
-use aurelia::core::error::{ErrorKind, classify};
-use aurelia::core::models::DepotPlatform::{self, Linux, Windows};
+use super::super::downgrade_platform;
+use crate::core::error::{ErrorKind, classify};
+use crate::core::models::DepotPlatform::{self, Linux, Windows};
 
 const BOTH: &[DepotPlatform] = &[Windows, Linux];
 

@@ -1,6 +1,6 @@
 //! Daemon server: accept forwarded commands and run them against the shared session.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -14,9 +14,6 @@ use crate::app::output::{OutChunk, OutputCtx, Stream};
 /// Number of forwarded commands currently running, so the upgrade watcher only
 /// restarts the daemon while it is idle (never mid-request).
 static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
-
-/// Set once shutdown starts; refuses requests.
-static DRAINING: AtomicBool = AtomicBool::new(false);
 
 /// Unix seconds of last request activity.
 static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
@@ -117,15 +114,10 @@ fn busy() -> bool {
 
 /// Installs plus moves and swaps running.
 fn unsafe_to_stop() -> usize {
-    let installs = crate::app::commands::common::active_installs()
+    let installs = aurelia::library::install::active_installs()
         .lock()
         .map_or(1, |map| map.len());
     installs + aurelia::core::shutdown::critical()
-}
-
-/// Whether a shutdown is under way.
-pub(crate) fn draining() -> bool {
-    DRAINING.load(Ordering::SeqCst)
 }
 
 /// What a drain still waits for.
@@ -142,7 +134,7 @@ pub(crate) struct DrainStatus {
 /// Installs pause after their current chunk.
 /// Moves and stage swaps finish first.
 pub(crate) fn begin_drain() -> DrainStatus {
-    let installs: Vec<_> = crate::app::commands::common::active_installs()
+    let installs: Vec<_> = aurelia::library::install::active_installs()
         .lock()
         .map(|map| map.values().cloned().collect())
         .unwrap_or_default();
@@ -150,7 +142,7 @@ pub(crate) fn begin_drain() -> DrainStatus {
         installs: installs.len(),
         critical: aurelia::core::shutdown::critical(),
     };
-    if DRAINING.swap(true, Ordering::SeqCst) {
+    if aurelia::core::shutdown::start_draining() {
         return status;
     }
     tracing::info!(
@@ -406,7 +398,7 @@ pub(crate) fn steamworks_router() -> std::sync::Arc<steamworks::Router> {
 
 /// New work is refused once draining.
 fn refuse_while_draining(argv: &[String]) -> Option<String> {
-    (draining() && !is_drain_argv(argv)).then(|| {
+    (aurelia::core::shutdown::draining() && !is_drain_argv(argv)).then(|| {
         "the aurelia daemon is shutting down; run the command again in a moment".to_string()
     })
 }

@@ -1,5 +1,5 @@
 use super::super::auto_select_platform;
-use aurelia::core::models::DepotPlatform::{Linux, Macos, Windows};
+use crate::core::models::DepotPlatform::{Linux, Macos, Windows};
 
 #[test]
 fn windows_preferred_off_mac() {

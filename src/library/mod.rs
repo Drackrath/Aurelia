@@ -4,6 +4,7 @@ pub mod backlog;
 pub mod cloud_sync;
 pub mod collections;
 pub mod depot_browser;
+pub mod install;
 pub mod local_library;
 pub mod platform;
 pub mod relocate;

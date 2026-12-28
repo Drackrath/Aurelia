@@ -51,8 +51,8 @@ use tokio::sync::RwLock;
 use aurelia::core::error::ErrorKind;
 use aurelia::steam_client::{Friend, Roster, SteamClient};
 
+pub(crate) use server::begin_drain;
 pub use server::run_server;
-pub(crate) use server::{begin_drain, draining};
 
 /// The request header the client sends first: the command's argv (including the
 /// program name at index 0, so the daemon can `Cli::try_parse_from` it directly).

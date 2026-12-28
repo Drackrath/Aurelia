@@ -1,5 +1,5 @@
 use super::super::windows_build::steam_prefers_linux;
-use aurelia::core::models::DepotPlatform::{Linux, Macos, Windows};
+use crate::core::models::DepotPlatform::{Linux, Macos, Windows};
 
 #[test]
 fn only_windows_builds_of_dual_platform_games() {

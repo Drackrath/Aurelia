@@ -1,8 +1,7 @@
 //! Keep Steam on the installed build.
 
 use super::*;
-use aurelia::compat::mapping::{self, MappingWrite};
-use aurelia::steam_client::PlatformOverride;
+use crate::compat::mapping::{self, MappingWrite};
 
 /// Steam Play change still to write.
 pub(super) enum PendingMapping {
@@ -82,7 +81,7 @@ pub(super) fn plan_build(
 
 /// Steam root with a config.vdf.
 fn steam_config_root() -> Option<PathBuf> {
-    aurelia::core::config::detect_steam_path()
+    crate::core::config::detect_steam_path()
         .filter(|root| root.join("config").join("config.vdf").is_file())
 }
 
@@ -134,44 +133,42 @@ fn plan_unmapping(client: &SteamClient, app_id: u32) -> Result<Option<PendingMap
 }
 
 /// Write the change; failures only warn.
-pub(super) fn apply_mapping(pending: &PendingMapping, app_id: u32, json: bool) -> AppliedMapping {
-    let warn = |err: anyhow::Error| {
+pub(super) fn apply_mapping(
+    pending: &PendingMapping,
+    app_id: u32,
+    on_event: OnEvent<'_>,
+) -> AppliedMapping {
+    let warning = |err: anyhow::Error| {
         tracing::warn!("Steam Play tool not updated for {app_id}: {err:#}");
-        if !json {
-            cli_eprintln!(
-                "⚠ Could not update the Steam Play tool for {app_id} ({err:#}); Steam may \
-                 switch it to the other build."
-            );
-        }
+        InstallEvent::Warning(format!(
+            "Could not update the Steam Play tool for {app_id} ({err:#}); Steam may \
+             switch it to the other build."
+        ))
     };
     let mut applied = AppliedMapping::default();
     match pending {
         PendingMapping::Add { root, tool } => match mapping::ensure_app_mapping(root, app_id, tool)
         {
             Ok(MappingWrite::Added) => {
-                if !json {
-                    cli_println!(
-                        "Set Steam Play tool {tool} for {app_id} so Steam keeps the Windows build."
-                    );
-                }
+                on_event(InstallEvent::Message(format!(
+                    "Set Steam Play tool {tool} for {app_id} so Steam keeps the Windows build."
+                )));
                 applied.added = Some(tool.clone());
             }
             Ok(MappingWrite::Existing(_)) => {}
-            Err(err) => warn(err),
+            Err(err) => on_event(warning(err)),
         },
         PendingMapping::Remove { root, tool } => {
             match mapping::remove_app_mapping_file(root, app_id) {
                 Ok(true) => {
-                    if !json {
-                        cli_println!(
-                            "Removed Steam Play tool {tool} from {app_id} so Steam keeps the \
-                             native build."
-                        );
-                    }
+                    on_event(InstallEvent::Message(format!(
+                        "Removed Steam Play tool {tool} from {app_id} so Steam keeps the \
+                         native build."
+                    )));
                     applied.removed = Some(tool.clone());
                 }
                 Ok(false) => {}
-                Err(err) => warn(err),
+                Err(err) => on_event(warning(err)),
             }
         }
     }

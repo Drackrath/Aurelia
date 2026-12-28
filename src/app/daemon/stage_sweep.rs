@@ -2,7 +2,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::app::commands::{InstallGuard, authed_client};
+use crate::app::commands::authed_client;
+use aurelia::library::install::InstallGuard;
 
 /// Time between sweeps.
 const SWEEP_EVERY: Duration = Duration::from_secs(6 * 60 * 60);

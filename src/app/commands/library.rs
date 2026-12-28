@@ -400,7 +400,7 @@ pub(crate) async fn cmd_libraries(json: bool) -> Result<()> {
         .await
         .into_iter()
         .map(|root| {
-            let free = available_space_for(&root);
+            let free = aurelia::core::fsutil::available_space(&root);
             (root.to_string_lossy().to_string(), free)
         })
         .collect();

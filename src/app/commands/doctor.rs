@@ -488,7 +488,7 @@ async fn libraries() -> Section {
     });
     for root in roots {
         let path = root.display().to_string();
-        let check = match available_space_for(&root) {
+        let check = match aurelia::core::fsutil::available_space(&root) {
             Some(free) if free < LOW_SPACE => Check::new(
                 CAT,
                 &path,
