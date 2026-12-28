@@ -118,6 +118,21 @@ impl SteamClient {
         super::licence_list::app_buffers(connection, app_ids).await
     }
 
+    /// Family group of this account, if any.
+    pub(crate) async fn family_group_id(&self) -> Result<Option<u64>> {
+        let connection = self.require_connection()?;
+        let mut request = CFamilyGroups_GetFamilyGroupForUser_Request::new();
+        request.set_steamid(u64::from(connection.steam_id()));
+        request.set_include_family_group_response(true);
+
+        tracing::debug!("Calling FamilyGroups.GetFamilyGroupForUser ...");
+        let response: CFamilyGroups_GetFamilyGroupForUser_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling FamilyGroups.GetFamilyGroupForUser")?;
+        Ok(Some(response.family_groupid()).filter(|id| *id != 0))
+    }
+
     /// Fetch games available to this account through Steam Family Sharing that the
     /// account does **not** itself own. Returns an empty list if the account is not
     /// part of a family group. These may or may not be installed locally.
@@ -126,21 +141,10 @@ impl SteamClient {
         let my_steamid = u64::from(connection.steam_id());
 
         // 1. Resolve the family group this account belongs to.
-        let mut group_req = CFamilyGroups_GetFamilyGroupForUser_Request::new();
-        group_req.set_steamid(my_steamid);
-        group_req.set_include_family_group_response(true);
-
-        tracing::debug!("Calling FamilyGroups.GetFamilyGroupForUser ...");
-        let group_resp: CFamilyGroups_GetFamilyGroupForUser_Response = connection
-            .service_method(group_req)
-            .await
-            .context("failed calling FamilyGroups.GetFamilyGroupForUser")?;
-
-        let family_groupid = group_resp.family_groupid();
-        if family_groupid == 0 {
+        let Some(family_groupid) = self.family_group_id().await? else {
             // Account is not in a family group; nothing is shared with it.
             return Ok(Vec::new());
-        }
+        };
 
         // 2. List apps shared with us by other family members (exclude our own).
         let mut apps_req = CFamilyGroups_GetSharedLibraryApps_Request::new();
