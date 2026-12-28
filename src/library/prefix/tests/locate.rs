@@ -49,3 +49,15 @@ fn custom_folder_at_the_shared_prefix_is_shared() {
         assert!(locate_with(&cfg, None, 570, false).shared, "{dir:?}");
     }
 }
+
+/// macOS temp folders are links.
+#[cfg(unix)]
+#[test]
+fn missing_folders_resolve_through_links() {
+    let tmp = tempdir().unwrap();
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(real(&link.join("a/b")), real(&target).join("a/b"));
+}

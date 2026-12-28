@@ -127,9 +127,15 @@ fn runner_known(config: &LauncherConfig, app_id: u32) -> bool {
         .is_some_and(|dir| classify_runner(&derive_runner_root(&dir)) != RunnerKind::Unknown)
 }
 
-/// Resolve symlinks where possible.
+/// Resolve symlinks, even above missing folders.
 fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return resolved;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => real(parent).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
