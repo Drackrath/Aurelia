@@ -364,9 +364,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-cdn"
-version = "5.4.1"
+version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc57372fe1cc0e85837136871de45294089af34c272c39042609f575ec9ccadf"
+checksum = "49ca0d3d4cd43f0dc0023b66a57a70ff5bb81a987afdc24ea9522dbca3253fc3"
 dependencies = [
  "aes 0.9.4",
  "aurelia-steam-vent",
@@ -392,9 +392,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2dbe7897603720402009c2dcf069be78296fbfc7eff87413b2fd75a491303a5"
+checksum = "450db26e8159c778b9fe524a3eded124e271e9b7e1fa50efb473ae8bb4248dea"
 dependencies = [
  "another-steam-totp",
  "async-stream",
@@ -434,9 +434,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-chat"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaa57e0c8e9510cc5c70b5164d3d1985d01cc6649158b57be8192efbb480362e"
+checksum = "0eecdfe0a057cde0ce3a66de8325bed571e8a500aa7266aef3c970d13ec816ac"
 dependencies = [
  "aurelia-steam-vent",
  "aurelia-steam-vent-proto",
@@ -476,9 +476,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-proto"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c92cc946115b28e257e16b205dbbe13534f081dc47ebdd51744f031dba9166d2"
+checksum = "b6fd08de45a2946c3288aecac153f6a89d46cde5e645e0bc8adfe2c5d83f357e"
 dependencies = [
  "aurelia-steam-vent-proto-common",
  "aurelia-steam-vent-proto-steam",
@@ -495,9 +495,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-proto-steam"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e3f34cbe0bb7d50d7ecf02ee4cc2698252038bb4ef8a4437ebcd747576a590"
+checksum = "a0802f5551edef1b58c8e2c78f008cca103f565e776211a7b729c2f00fdbbc3b"
 dependencies = [
  "aurelia-steam-vent-proto-common",
 ]
