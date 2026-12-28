@@ -586,6 +586,20 @@ pub(crate) enum Command {
     },
     /// Show your Steam Wallet balance.
     Wallet,
+    /// Get a browser login for Steam's websites.
+    #[command(
+        long_about = "Get a browser login for Steam's websites from Aurelia's own \
+        login, so a launcher can open the Steam store already signed in.\n\n\
+        With `--json`, prints `steam_id`, `steam_login_secure` and `expires_at` (Unix \
+        seconds, null if unknown). Set `steam_login_secure` unchanged as the \
+        `steamLoginSecure` cookie, Secure and HttpOnly, for store.steampowered.com, \
+        checkout.steampowered.com, steamcommunity.com and help.steampowered.com. It \
+        lasts about a day and the browser cannot renew it: run this again before it \
+        expires. `aurelia logout` does not clear cookies already set.\n\n\
+        The value gives access to the account on Steam's websites. Never log or share \
+        it. Without `--json` it is not printed."
+    )]
+    WebSession,
     /// Join a friend's game or lobby.
     #[command(long_about = "Join a friend's game, like Steam's \"Join Game\".\n\n\
         Uses the friend's lobby, or the `connect` string from their rich presence; \
