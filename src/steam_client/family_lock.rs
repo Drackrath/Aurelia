@@ -2,9 +2,57 @@
 //!
 //! Steam pushes lock state to us.
 use super::*;
+use protobuf::Message;
+use steam_vent::NetMessageHeader;
+use steam_vent_core::{DecodableMessage, ReceivableMessage};
 use steam_vent_proto::steammessages_clientserver_2::{
     CMsgClientSharedLibraryLockStatus, CMsgClientSharedLibraryStopPlaying,
 };
+use steam_vent_proto_common::MsgKindEnum;
+
+/// Message kind upstream protos dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LockKind {
+    #[default]
+    SharedLibraryLockStatus = 9405,
+}
+
+impl protobuf::Enum for LockKind {
+    const NAME: &'static str = "LockKind";
+    const VALUES: &'static [Self] = &[Self::SharedLibraryLockStatus];
+
+    fn value(&self) -> i32 {
+        *self as i32
+    }
+
+    fn from_i32(v: i32) -> Option<Self> {
+        Self::VALUES.iter().copied().find(|k| k.value() == v)
+    }
+
+    fn from_str(s: &str) -> Option<Self> {
+        (s == "k_EMsgClientSharedLibraryLockStatus").then_some(Self::SharedLibraryLockStatus)
+    }
+}
+
+impl MsgKindEnum for LockKind {}
+
+/// Lock push with its kind.
+#[derive(Debug)]
+pub(crate) struct LockStatus(pub(crate) CMsgClientSharedLibraryLockStatus);
+
+impl DecodableMessage for LockStatus {
+    fn read_body(data: bytes::BytesMut, _: &NetMessageHeader) -> std::io::Result<Self> {
+        Ok(Self(CMsgClientSharedLibraryLockStatus::parse_from_bytes(
+            &data,
+        )?))
+    }
+}
+
+impl ReceivableMessage for LockStatus {
+    type KindEnum = LockKind;
+    const KIND: Self::KindEnum = LockKind::SharedLibraryLockStatus;
+    const IS_PROTOBUF: bool = true;
+}
 
 /// Pushed shared-library lock state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

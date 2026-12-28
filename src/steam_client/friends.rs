@@ -7,13 +7,13 @@
 //! [`Roster`] map and exposes a long-lived watcher plus a one-shot snapshot
 //! helper. As with the other `SteamClient` submodules, the struct and shared
 //! imports live in the parent module and are pulled in via `use super::*`.
+use super::family_lock::LockStatus;
 use super::*;
 use std::sync::RwLock;
 use steam_vent::ReceivableMessage;
 use steam_vent_proto::steammessages_clientserver::CMsgClientClanState;
 use steam_vent_proto::steammessages_clientserver_2::{
-    CMsgClientPlayingSessionState, CMsgClientSharedLibraryLockStatus,
-    CMsgClientSharedLibraryStopPlaying,
+    CMsgClientPlayingSessionState, CMsgClientSharedLibraryStopPlaying,
 };
 use steam_vent_proto::steammessages_clientserver_friends::{
     CMsgClientAddFriend, CMsgClientAddFriendResponse, CMsgClientChangeStatus,
@@ -268,10 +268,10 @@ fn drain_unprocessed_into(connection: &Connection, roster: &mut Roster) {
             if let Ok(msg) = raw.into_message::<CMsgClientPlayingSessionState>() {
                 super::chat::record_playing_session(connection.session_id(), &msg);
             }
-        } else if raw.kind == <CMsgClientSharedLibraryLockStatus as ReceivableMessage>::KIND {
+        } else if raw.kind == <LockStatus as ReceivableMessage>::KIND {
             // Family Sharing locks.
-            if let Ok(msg) = raw.into_message::<CMsgClientSharedLibraryLockStatus>() {
-                super::family_lock::record_lock_status(connection.session_id(), &msg);
+            if let Ok(msg) = raw.into_message::<LockStatus>() {
+                super::family_lock::record_lock_status(connection.session_id(), &msg.0);
             }
         } else {
             super::auth_ticket::absorb_unprocessed(connection.session_id(), raw);
@@ -412,7 +412,7 @@ impl SteamClient {
         let mut persona_stream = connection.on::<CMsgClientPersonaState>();
         let mut clan_stream = connection.on::<CMsgClientClanState>();
         let mut playing_stream = connection.on::<CMsgClientPlayingSessionState>();
-        let mut lock_stream = connection.on::<CMsgClientSharedLibraryLockStatus>();
+        let mut lock_stream = connection.on::<LockStatus>();
         let mut stop_stream = connection.on::<CMsgClientSharedLibraryStopPlaying>();
         let mut logoff_stream = connection.on::<CMsgClientLoggedOff>();
 
@@ -494,7 +494,7 @@ impl SteamClient {
                     super::chat::record_playing_session(connection.session_id(), &state);
                 }
                 Some(Ok(locks)) = lock_stream.next() => {
-                    super::family_lock::record_lock_status(connection.session_id(), &locks);
+                    super::family_lock::record_lock_status(connection.session_id(), &locks.0);
                 }
                 Some(Ok(stop)) = stop_stream.next() => {
                     super::family_lock::note_stop_playing(&stop);
