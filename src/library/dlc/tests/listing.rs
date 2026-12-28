@@ -1,5 +1,5 @@
 use super::super::*;
-use aurelia::core::models::DlcState;
+use crate::core::models::DlcState;
 
 fn store(name: &str) -> StoreAppInfo {
     StoreAppInfo {

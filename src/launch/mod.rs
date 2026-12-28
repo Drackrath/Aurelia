@@ -30,6 +30,7 @@ pub const DAEMON_TCP_ENV: &str = "AURELIAWORKS_DAEMON_TCP";
 /// Hex token the DLL sends first.
 pub const TOKEN_ENV: &str = "AURELIAWORKS_TOKEN";
 pub mod summary;
+pub mod targets;
 pub mod validators;
 
 use crate::core::config::{LauncherConfig, config_dir};

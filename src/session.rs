@@ -3,7 +3,7 @@
 //! [`restored_client`] logs on once per call. Keep the client: Steam
 //! throttles repeated logons.
 
-use crate::core::config::load_session;
+use crate::core::config::{load_session, save_session};
 use crate::core::error::{ErrorKind, TypedError};
 use crate::steam_client::{Friend, SteamClient};
 use crate::web::web_session::WebSession;
@@ -175,4 +175,184 @@ pub async fn account_steam_id(client: &SteamClient) -> Option<u64> {
         return Some(id);
     }
     load_session().await.ok().and_then(|s| s.steam_id)
+}
+
+/// Encrypt the freshly saved session and persist the persona name.
+///
+/// Called after a successful login. The key comes from the OS keyring
+/// (created on demand) — never from the login credentials, and never via
+/// a prompt. The daemon resolves the same keyring key itself. Best-effort
+/// — a failure here must not undo a login that already succeeded.
+pub async fn secure_session(client: &SteamClient) {
+    use crate::core::config::{load_launcher_config, save_launcher_config};
+
+    let persona = client.own_persona_name().await;
+    let result = async {
+        let mut config = load_launcher_config().await?;
+        if !config.encrypt_session {
+            config.encrypt_session = true;
+            save_launcher_config(&config).await?;
+        }
+        let mut session = load_session().await?;
+        if persona.is_some() {
+            session.persona_name = persona;
+        }
+        save_session(&session).await
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!("could not encrypt session.json: {e:#}");
+    }
+}
+
+/// The stored session, peeked without prompting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredSession {
+    /// No usable session on disk.
+    None,
+    /// Session exists; account name unknown.
+    Unknown,
+    /// Session exists for this account.
+    Account(String),
+}
+
+/// Peek at the stored session; never decrypts.
+///
+/// Encrypted sessions are identified by their plaintext display-name hint,
+/// so this stays cheap and free of keyring round trips.
+pub async fn peek_stored_session() -> StoredSession {
+    use crate::core::models::SessionState;
+    use crate::core::session_crypto::EncryptedSession;
+
+    let Ok(path) = crate::core::config::session_path() else {
+        return StoredSession::None;
+    };
+    let Ok(raw) = tokio::fs::read_to_string(&path).await else {
+        return StoredSession::None;
+    };
+    let session: SessionState = if let Some(envelope) = EncryptedSession::from_json(&raw) {
+        return match envelope.display_name.filter(|n| !n.trim().is_empty()) {
+            Some(name) => StoredSession::Account(name),
+            None => StoredSession::Unknown,
+        };
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(session) => session,
+            Err(_) => return StoredSession::None,
+        }
+    };
+    // Persona (display) name first, account name second.
+    let name = session
+        .persona_name
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| session.account_name.filter(|n| !n.trim().is_empty()));
+    if let Some(name) = name {
+        return StoredSession::Account(name);
+    }
+    if session.refresh_token.is_some() || session.web_token.is_some() {
+        return StoredSession::Unknown;
+    }
+    StoredSession::None
+}
+
+/// How long to wait for a single Steam login attempt before giving up. The login
+/// call blocks inside steam-vent while it waits for a Steam Guard code or for the
+/// user to approve the login in the Steam Mobile app; this bounds that wait so a
+/// `--json` driver never hangs indefinitely.
+pub const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Run one `login` attempt with [`LOGIN_TIMEOUT`]. On timeout, returns a clear
+/// error (so a `--json` driver gets `{ "error": ... }` rather than hanging).
+pub async fn login_with_timeout(
+    client: &mut SteamClient,
+    username: &str,
+    password: &str,
+    guard: Option<String>,
+) -> Result<crate::core::models::SessionState> {
+    match tokio::time::timeout(
+        LOGIN_TIMEOUT,
+        client.login(username.to_string(), password.into(), guard, None),
+    )
+    .await
+    {
+        Ok(login_result) => login_result,
+        Err(_) => bail!(
+            "login timed out after {}s waiting for a Steam Guard code or Steam Mobile app approval",
+            LOGIN_TIMEOUT.as_secs()
+        ),
+    }
+}
+
+/// Store a browser's web token in the session.
+///
+/// Accepts the JSON of [`web_token::CLIENTJSTOKEN_URL`] or a bare token.
+/// Refuses expired tokens and ones of another account.
+pub async fn save_web_token(raw: &str) -> Result<SavedWebToken> {
+    // The stored session's SteamID doubles as the identity for bare opaque
+    // tokens, which carry none of their own.
+    let mut session = load_session().await.unwrap_or_default();
+    let info = crate::web::web_token::parse_web_token(raw, session.steam_id)?;
+    let now = crate::web::web_token::now_unix();
+    if info.expires_at.is_some_and(|exp| exp <= now) {
+        bail!(
+            "this web token already expired — reload the clientjstoken page in a signed-in \
+             browser and paste the fresh JSON"
+        );
+    }
+
+    // Never let a web token silently operate a different account than the one
+    // the stored session belongs to.
+    if let Some(stored) = session.steam_id
+        && stored != info.steam_id
+    {
+        bail!(
+            "this web token belongs to SteamID {} but the stored session is for {stored} — \
+             run `aurelia logout` first if you really want to switch accounts",
+            info.steam_id
+        );
+    }
+    session.web_token = Some(info.token.clone());
+    if session.steam_id.is_none() {
+        session.steam_id = Some(info.steam_id);
+    }
+    if session.account_name.is_none() {
+        session.account_name = info.account_name.clone();
+    }
+    let full_session = session.refresh_token.is_some();
+    save_session(&session).await?;
+    Ok(SavedWebToken { info, full_session })
+}
+
+/// Result of [`save_web_token`].
+#[derive(Debug, Clone)]
+pub struct SavedWebToken {
+    pub info: web_token::WebTokenInfo,
+    /// A normal login is stored too.
+    pub full_session: bool,
+}
+
+/// Who is signed in, and how.
+#[derive(Debug, Clone)]
+pub struct SessionStatus {
+    pub authenticated: bool,
+    pub account: Option<String>,
+    pub steam_id: Option<u64>,
+    /// A web token is stored.
+    pub web_token: bool,
+}
+
+/// Status of `client` and the stored session.
+pub async fn status(client: &SteamClient) -> SessionStatus {
+    let session = load_session().await.ok();
+    SessionStatus {
+        authenticated: client.is_authenticated(),
+        account: session.as_ref().and_then(|s| s.account_name.clone()),
+        // Web-token sessions have no connection.
+        steam_id: client
+            .steam_id()
+            .or(session.as_ref().and_then(|s| s.steam_id)),
+        web_token: session
+            .as_ref()
+            .is_some_and(|s| s.web_token.as_ref().is_some_and(|t| !t.is_empty())),
+    }
 }

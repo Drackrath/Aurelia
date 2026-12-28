@@ -367,13 +367,13 @@ async fn run(mut cli: Cli) -> Result<()> {
             filter,
         } => {
             cmd_list(
-                ListArgs {
+                aurelia::library::listing::ListRequest {
                     installed,
                     search,
                     collection,
-                    online,
+                    online_required: online,
                     check_updates,
-                    license,
+                    licensed: license,
                     filter,
                 },
                 json,
@@ -617,7 +617,16 @@ async fn run(mut cli: Cli) -> Result<()> {
             no_cache,
             lang,
             country,
-        } => cmd_info(app_ids, extended, no_cache, lang, country, json).await,
+        } => {
+            let request = aurelia::library::app_info::InfoRequest {
+                app_ids,
+                extended,
+                no_cache,
+                language: lang,
+                country,
+            };
+            cmd_info(request, json).await
+        }
         Command::Price {
             app_id,
             compare,

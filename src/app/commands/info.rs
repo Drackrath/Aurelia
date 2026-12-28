@@ -5,15 +5,12 @@ use aurelia::web::steam_urls;
 
 use crate::app::commands::common::*;
 
-use anyhow::{Context, Result, bail};
-use aurelia::core::config::info_cache_ttl;
-use aurelia::core::config::load_info_cache;
-use aurelia::core::config::save_info_cache;
-use aurelia::steam_client::{SteamClient, StoreAppInfo};
+use anyhow::{Context, Result};
+use aurelia::launch::targets::LaunchOption;
+use aurelia::library::app_info::{ExtendedInfo, InfoRequest, app_details};
+use aurelia::library::dlc::{self, DlcRequest, DlcToggled};
+use aurelia::steam_client::StoreAppInfo;
 use std::path::PathBuf;
-
-/// DLC app ids with optional names.
-type DlcList = Vec<(u32, Option<String>)>;
 
 pub(crate) async fn cmd_set_dlc(
     app_ids: &[u32],
@@ -22,44 +19,19 @@ pub(crate) async fn cmd_set_dlc(
     json: bool,
 ) -> Result<()> {
     let client = restored_client().await?.with_steam_restart(restart_steam);
-    let verb = if enable { "enable" } else { "disable" };
-
-    // Held across every DLC, so Steam, if one stops it, restarts once at the end.
-    let batch = client.lease_steam_files(&[]).await?;
-    let mut bases = Vec::with_capacity(app_ids.len());
-    let mut failed = Vec::new();
-    for &app_id in app_ids {
-        match client.dlc_base_manifest(app_id).await {
-            Ok((base, manifest)) => bases.push((app_id, base, manifest)),
-            Err(error) => failed.push(format!("{app_id}: {error:#}")),
-        }
-    }
-    // Leased together, so play can't start Steam between two edits.
-    let manifests: Vec<_> = bases
-        .iter()
-        .map(|(.., manifest)| manifest.as_path())
-        .collect();
-    let lease = client.lease_steam_files(&manifests).await?;
-    for (app_id, _, manifest) in &bases {
-        if let Err(error) = SteamClient::set_dlc_enabled(&lease, manifest, *app_id, enable) {
-            failed.push(format!("{app_id}: {error:#}"));
-        }
-    }
-    drop(lease);
-    drop(batch);
-    let steam_restarted = client.steam_restarted()?;
-    if !failed.is_empty() {
-        bail!("failed to {verb} DLC {}", failed.join("; "));
-    }
+    let DlcToggled {
+        changed,
+        steam_restarted,
+    } = dlc::set_dlc_enabled(&client, app_ids, enable).await?;
 
     let action = if enable { "enabled" } else { "disabled" };
     if json {
         // First id keeps the old shape.
-        let (first, first_base) = bases.first().map(|&(id, base, _)| (id, base)).unzip();
+        let (first, first_base) = changed.first().copied().unzip();
         print_json(&serde_json::json!({
             "app_id": first,
             "base_app_id": first_base,
-            "app_ids": bases.iter().map(|(id, ..)| id).collect::<Vec<_>>(),
+            "app_ids": changed.iter().map(|(id, _)| id).collect::<Vec<_>>(),
             "status": action,
             "steam_restarted": steam_restarted,
             "steam_restart_required": false,
@@ -67,7 +39,7 @@ pub(crate) async fn cmd_set_dlc(
         return Ok(());
     }
 
-    for (app_id, base, _) in &bases {
+    for (app_id, base) in &changed {
         cli_println!("DLC {app_id} {action} for base game {base}.");
     }
     if enable {
@@ -120,193 +92,26 @@ pub(crate) async fn cmd_set_branch(
     Ok(())
 }
 
-/// `--extended` data: CM fields plus web requirements.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ExtendedInfo {
-    pub genres: Vec<String>,
-    pub categories: Vec<String>,
-    pub metacritic: Option<i64>,
-    pub metacritic_url: Option<String>,
-    pub website: Option<String>,
-    pub drm_notice: Option<String>,
-    pub requirements_minimum: Vec<String>,
-    pub requirements_recommended: Vec<String>,
-}
-
-pub(crate) async fn cmd_info(
-    app_ids: Vec<u32>,
-    extended: bool,
-    no_cache: bool,
-    lang: Option<String>,
-    country: Option<String>,
-    json: bool,
-) -> Result<()> {
-    // Resolve the store-text language once: explicit --lang > `config language` >
-    // English. Threaded into the StoreBrowse fetch, the `--extended` storefront
-    // fetch, and the per-language cache key.
-    let lang = resolve_steam_language(lang).await;
-    // Country selects the price region and cache key.
-    let country = resolve_steam_country(country).await?;
-    // The CM-sourced metadata (StoreBrowse + the DLC list) is effectively static
-    // for hours, and drivers like Heroic call `info` repeatedly. Serve it from a
-    // short-TTL disk cache so a repeat call avoids the Steam CM logon and the
-    // StoreBrowse/PICS round-trips entirely. `--no-cache` forces a fresh fetch.
-    let ttl = if no_cache {
-        std::time::Duration::ZERO
-    } else {
-        info_cache_ttl()
-    };
-    let single = app_ids.len() == 1;
-
-    // Partition the requested ids into cache hits and misses. Every miss is then
-    // fetched over a *single* Steam logon with one batched StoreBrowse call, so
-    // `info 1 2 3` costs one logon — not the three a caller spends running `info 1`,
-    // `info 2`, `info 3` separately.
-    let mut base: std::collections::HashMap<u32, (StoreAppInfo, DlcList)> =
-        std::collections::HashMap::new();
-    let mut misses: Vec<u32> = Vec::new();
-    for &id in &app_ids {
-        match load_info_cache(id, &lang, &country, ttl).await {
-            Some(cached) => {
-                base.insert(id, (cached.details, cached.dlc));
-            }
-            None => misses.push(id),
-        }
-    }
-
-    // One logon for misses and --extended alike.
-    let session = if !misses.is_empty() || extended {
-        Some(authed_client().await?)
-    } else {
-        None
-    };
-
-    if !misses.is_empty() {
-        // Metadata comes from the StoreBrowse service over the Steam CM connection
-        // (no HTTPS storefront API), so a session is needed here.
-        let client = session.as_ref().expect("session created for misses");
-        let store = client
-            .fetch_store_apps(&misses, &lang, &country)
-            .await
-            .context("failed to fetch store information")?;
-        for &id in &misses {
-            let Some(details) = store.iter().find(|i| i.app_id == id).cloned() else {
-                // A single-id caller expects a hard error for an unknown app; in a
-                // batch we skip it (with a warning) so one delisted id doesn't sink
-                // the rest.
-                if single {
-                    return Err(aurelia::core::error::TypedError::new(
-                        aurelia::core::error::ErrorKind::NotFound,
-                        format!("no store information available for app {id}"),
-                    )
-                    .into());
-                }
-                tracing::warn!("no store information available for app {id}; skipping");
-                continue;
-            };
-
-            // The DLC id list isn't part of StoreBrowse's per-item data; read it
-            // from PICS appinfo (`common.dlc`), then resolve the DLC names in a
-            // single batched StoreBrowse call.
-            let dlc_ids = client
-                .get_extended_app_info(id)
-                .await
-                .map(|e| e.dlcs)
-                .unwrap_or_default();
-            let dlc = resolve_dlc_names_via_store(client, &dlc_ids, &lang, &country).await;
-
-            // Best-effort cache write — a failure here must not fail the command.
-            if let Err(e) = save_info_cache(id, &lang, &country, &details, &dlc).await {
-                tracing::warn!("could not cache info for app {id}: {e:#}");
-            }
-            base.insert(id, (details, dlc));
-        }
-    }
-
-    // Extended: PICS + CM, requirements from web.
-    let mut extended_by_id: std::collections::HashMap<u32, ExtendedInfo> =
-        std::collections::HashMap::new();
-    if extended {
-        let client = session.as_ref().expect("session created for --extended");
-        let category_names = client
-            .store_category_names(&lang)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!("category names unavailable: {e:#}");
-                Default::default()
-            });
-        let http = aurelia::core::net::steam_web_client().ok();
-        for &id in &app_ids {
-            if !base.contains_key(&id) {
-                continue;
-            }
-            let mut ext = ExtendedInfo::default();
-            match client.get_extended_app_info(id).await {
-                Ok(pics) => {
-                    ext.metacritic = pics.metacritic_score;
-                    ext.metacritic_url = pics.metacritic_url;
-                    ext.website = pics.homepage;
-                    ext.genres = pics
-                        .genre_ids
-                        .iter()
-                        .filter_map(|&g| aurelia::steam_client::genres_table::genre_name(g))
-                        .map(String::from)
-                        .collect();
-                    ext.categories = pics
-                        .category_ids
-                        .iter()
-                        .filter_map(|c| category_names.get(c).cloned())
-                        .collect();
-                }
-                Err(e) => tracing::warn!("appinfo unavailable for app {id}: {e:#}"),
-            }
-            if let Some(http) = &http {
-                match aurelia::web::store::fetch_requirements(http, id, &lang, &country).await {
-                    Ok(Some(req)) => {
-                        ext.drm_notice = req.drm_notice;
-                        ext.requirements_minimum = req.minimum;
-                        ext.requirements_recommended = req.recommended;
-                    }
-                    Ok(None) => {}
-                    Err(e) => tracing::warn!("requirements unavailable for app {id}: {e:#}"),
-                }
-            }
-            extended_by_id.insert(id, ext);
-        }
-    }
-
-    // --- Render in the order the ids were requested ---
+pub(crate) async fn cmd_info(request: InfoRequest, json: bool) -> Result<()> {
+    let single = request.app_ids.len() == 1;
+    let apps = app_details(authed_client(), request).await?;
     if json {
-        let items: Vec<serde_json::Value> = app_ids
+        let items: Vec<serde_json::Value> = apps
             .iter()
-            .filter_map(|id| {
-                base.get(id)
-                    .map(|(details, dlc)| info_json_value(details, dlc, extended_by_id.get(id)))
-            })
+            .map(|a| info_json_value(&a.store, &a.dlc, a.extended.as_ref()))
             .collect();
-        // One id keeps the original single-object shape (backward compatible);
-        // several ids produce an array.
-        if single {
-            match items.into_iter().next() {
-                Some(v) => print_json(&v),
-                None => bail!("no store information available for app {}", app_ids[0]),
-            }
-        } else {
-            print_json(&serde_json::Value::Array(items));
+        // One id keeps the object shape.
+        match items.as_slice() {
+            [only] if single => print_json(only),
+            _ => print_json(&serde_json::Value::Array(items)),
         }
         return Ok(());
     }
-
-    let mut first = true;
-    for id in &app_ids {
-        let Some((details, dlc)) = base.get(id) else {
-            continue;
-        };
-        if !first {
+    for (i, app) in apps.iter().enumerate() {
+        if i > 0 {
             cli_println!("\n{}", "─".repeat(60));
         }
-        first = false;
-        print_info_human(details, dlc, extended_by_id.get(id));
+        print_info_human(&app.store, &app.dlc, app.extended.as_ref());
     }
     Ok(())
 }
@@ -546,231 +351,37 @@ pub(crate) fn print_info_human(
     }
 }
 
-/// Resolve DLC names via a single batched `StoreBrowse.GetItems` call (over the
-/// Steam CM connection — no storefront API), returning `(app_id, name)` pairs
-/// sorted by app id. A `None` name means the store didn't return that id.
-pub(crate) async fn resolve_dlc_names_via_store(
-    client: &SteamClient,
-    dlc_ids: &[u32],
-    language: &str,
-    country: &str,
-) -> Vec<(u32, Option<String>)> {
-    if dlc_ids.is_empty() {
-        return Vec::new();
-    }
-    let name_by_id: std::collections::HashMap<u32, String> = client
-        .fetch_store_apps(dlc_ids, language, country)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|i| (i.app_id, i.name))
-        .collect();
-
-    let mut dlc: Vec<(u32, Option<String>)> = dlc_ids
-        .iter()
-        .map(|&id| (id, name_by_id.get(&id).cloned().filter(|s| !s.is_empty())))
-        .collect();
-    dlc.sort_by_key(|(id, _)| *id);
-    dlc
-}
-
-/// No named store item: retired.
-pub(crate) fn dlc_is_retired(store: Option<&StoreAppInfo>) -> bool {
-    store.is_none_or(|i| i.name.trim().is_empty())
-}
-
-/// Store header, else flat CDN path.
-pub(crate) fn dlc_image(store: Option<&StoreAppInfo>, id: u32) -> String {
-    store
-        .and_then(|i| i.assets.header.clone())
-        .unwrap_or_else(|| steam_urls::header_url(id))
-}
-
-/// Store small capsule, else CDN.
-pub(crate) fn dlc_fallback_image(store: Option<&StoreAppInfo>, id: u32) -> String {
-    store
-        .and_then(|i| i.assets.small_capsule.clone())
-        .unwrap_or_else(|| steam_urls::small_capsule_url(id))
-}
-
-/// Listed unless retired and untouched.
-pub(crate) fn dlc_is_listed(
-    retired: bool,
-    state: Option<&aurelia::core::models::DlcState>,
-    all: bool,
-) -> bool {
-    all || !retired || state.is_some_and(|s| s.owned || s.installed || s.disabled)
-}
-
 pub(crate) async fn cmd_dlc(app_id: u32, all: bool, no_cache: bool, json: bool) -> Result<()> {
-    use aurelia::core::config::{
-        DLC_OWNED_BACKOFF_SECS, DlcRefresh, load_dlc_cache, load_launcher_config, save_dlc_cache,
+    let request = DlcRequest {
+        app_id,
+        all,
+        no_cache,
     };
-    use aurelia::core::error::{ErrorKind, TypedError, classify};
-    let country = resolve_steam_country(None).await?;
-    let lang = resolve_steam_language(None).await;
-    let now = aurelia::core::time::now_unix();
-    let cached = if no_cache {
-        None
-    } else {
-        load_dlc_cache(app_id, &lang, &country).await
-    };
-    // Cache times from `config dlc-cache`.
-    let config = load_launcher_config().await.unwrap_or_default();
-    let (list_ttl, owned_ttl) = (config.dlc_list_cache_secs, config.dlc_owned_cache_secs);
-    // Ownership is per account.
-    let account = aurelia::core::config::load_session()
-        .await
-        .ok()
-        .and_then(|s| s.steam_id);
-    // Daemon knows the live licence list.
-    let licences = account.and_then(aurelia::steam_client::licence_list::current_fingerprint);
-    let cached = cached.map(|mut c| {
-        c.bind_account(account);
-        c.bind_licences(licences);
-        c
-    });
-    let need = cached.as_ref().map_or(
-        DlcRefresh {
-            list: true,
-            owned: true,
-        },
-        |c| c.refresh_needed(now, list_ttl, owned_ttl),
-    );
-    let mut record = cached.unwrap_or_else(|| aurelia::core::config::CachedDlcList {
-        steam_id: account,
-        ..Default::default()
-    });
-    // Throttled: keep old ownership, ask later.
-    let paused = need.owned && record.ownership_paused(now);
-    if paused {
-        let wait = record.retry_after.saturating_sub(now);
-        if record.owned_at == 0 {
-            return Err(TypedError::new(
-                ErrorKind::RateLimited,
-                format!("Steam throttled DLC ownership checks; retry in {wait} s"),
-            )
-            .with_retry_after(Some(std::time::Duration::from_secs(wait)))
-            .into());
-        }
-        tracing::warn!("Steam throttled DLC ownership checks; showing ownership from the cache");
-    }
-    let check_owned = need.owned && !paused;
-    // Fresh cache: no logon at all.
-    let steam = if need.list || check_owned {
-        authed_client().await?
-    } else {
-        SteamClient::new()?
-    };
-
-    // Store data failed: retirement is unknown.
-    let mut store_ok = true;
-    if need.list {
-        // Ids from PICS, data from StoreBrowse.
-        let ids = steam
-            .get_extended_app_info(app_id)
-            .await
-            .with_context(|| format!("failed to read the DLC list of app {app_id}"))?
-            .dlcs;
-        record.store = steam
-            .fetch_store_apps(&ids, &lang, &country)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!("could not fetch DLC store records: {e:#}");
-                store_ok = false;
-                Vec::new()
-            });
-        record.dlc_ids = ids;
-        record.fetched_at = now;
-    }
-    if check_owned {
-        match steam.owned_among(app_id, &record.dlc_ids).await {
-            Ok(owned) => {
-                record.owned = owned.into_iter().collect();
-                record.owned_at = now;
-                record.retry_after = 0;
-                record.licence_fingerprint =
-                    account.and_then(aurelia::steam_client::licence_list::current_fingerprint);
-            }
-            Err(e) => {
-                let kind = classify(&e).kind;
-                if matches!(
-                    kind,
-                    ErrorKind::RateLimited | ErrorKind::NetworkTimeout | ErrorKind::Offline
-                ) {
-                    // Remember the pause for later calls.
-                    record.retry_after = now + DLC_OWNED_BACKOFF_SECS;
-                    if store_ok
-                        && let Err(save) = save_dlc_cache(app_id, &lang, &country, &record).await
-                    {
-                        tracing::warn!("could not write the DLC cache: {save:#}");
-                    }
-                }
-                return Err(e.context(format!("failed to resolve DLC status for app {app_id}")));
-            }
-        }
-    }
-    if (need.list || check_owned)
-        && store_ok
-        && let Err(e) = save_dlc_cache(app_id, &lang, &country, &record).await
-    {
-        tracing::warn!("could not write the DLC cache: {e:#}");
-    }
-
-    let dlc_ids = record.dlc_ids.clone();
-    let owned: std::collections::HashSet<u32> = record.owned.iter().copied().collect();
-    let store: std::collections::HashMap<u32, StoreAppInfo> =
-        record.store.into_iter().map(|i| (i.app_id, i)).collect();
-    // Installed/disabled: always fresh, local only.
-    let states = steam
-        .dlc_states_with_owned(app_id, &dlc_ids, &owned)
-        .await
-        .with_context(|| format!("failed to resolve DLC status for app {app_id}"))?;
-    let mut dlc: Vec<(u32, Option<String>)> = dlc_ids
-        .iter()
-        .map(|&id| {
-            (
-                id,
-                store
-                    .get(&id)
-                    .map(|i| i.name.clone())
-                    .filter(|s| !s.is_empty()),
-            )
-        })
-        .collect();
-    dlc.sort_by_key(|(id, _)| *id);
-    let state_by_id: std::collections::HashMap<u32, &aurelia::core::models::DlcState> =
-        states.iter().map(|s| (s.app_id, s)).collect();
-    let retired = |id: &u32| store_ok && dlc_is_retired(store.get(id));
-    dlc.retain(|(id, _)| dlc_is_listed(retired(id), state_by_id.get(id).copied(), all));
+    let dlc = dlc::list_dlc(authed_client(), request).await?;
 
     if json {
         let value = serde_json::json!({
             "app_id": app_id,
-            "dlc": dlc.iter().map(|(id, name)| {
-                let s = state_by_id.get(id);
+            "dlc": dlc.iter().map(|d| {
+                let (s, store) = (d.state.as_ref(), d.store.as_ref());
                 serde_json::json!({
-                    "app_id": id,
-                    "name": name,
+                    "app_id": d.app_id,
+                    "name": d.name(),
                     "owned": s.map(|s| s.owned),
                     "installed": s.map(|s| s.installed),
                     "disabled": s.map(|s| s.disabled),
-                    "price": store.get(id).and_then(|i| i.price.clone()),
-                    "discount_pct": store.get(id).map(|i| i.discount_pct),
+                    "price": store.and_then(|i| i.price.clone()),
+                    "discount_pct": store.map(|i| i.discount_pct),
                     "discount_end_date": store
-                        .get(id)
                         .and_then(|i| i.discount_end)
                         .map(|t| aurelia::core::time::unix_to_ymd(t as i64)),
-                    "release_date": store.get(id).and_then(|i| i.release_date.clone()),
-                    "reviews": store.get(id).and_then(|i| i.review_summary.clone()),
-                    "image_url": dlc_image(store.get(id), *id),
-                    "image_fallback_url": dlc_fallback_image(store.get(id), *id),
-                    "store_url": steam_urls::store_url(*id),
-                    "retired": store_ok.then(|| retired(id)),
-                    "type": store
-                        .get(id)
-                        .map(|i| i.app_type.clone())
-                        .filter(|t| !t.is_empty()),
+                    "release_date": store.and_then(|i| i.release_date.clone()),
+                    "reviews": store.and_then(|i| i.review_summary.clone()),
+                    "image_url": d.image_url(),
+                    "image_fallback_url": d.fallback_image_url(),
+                    "store_url": steam_urls::store_url(d.app_id),
+                    "retired": d.retired,
+                    "type": store.map(|i| i.app_type.clone()).filter(|t| !t.is_empty()),
                 })
             }).collect::<Vec<_>>(),
         });
@@ -788,15 +399,14 @@ pub(crate) async fn cmd_dlc(app_id: u32, all: bool, no_cache: bool, json: bool) 
         .left("Status")
         .left("Price")
         .left("Name");
-    for (id, name) in &dlc {
-        let mut name = name
-            .clone()
-            .unwrap_or_else(|| "(name unavailable)".to_string());
-        if retired(id) {
+    for d in &dlc {
+        let mut name = d.name().unwrap_or("(name unavailable)").to_string();
+        if d.retired == Some(true) {
             name.push_str(" (retired)");
         }
-        let price = store
-            .get(id)
+        let price = d
+            .store
+            .as_ref()
             .map(|i| {
                 let p = i.price.clone().unwrap_or_else(|| "-".to_string());
                 if i.discount_pct > 0 {
@@ -806,7 +416,7 @@ pub(crate) async fn cmd_dlc(app_id: u32, all: bool, no_cache: bool, json: bool) 
                 }
             })
             .unwrap_or_else(|| "-".to_string());
-        let s = state_by_id.get(id);
+        let s = d.state.as_ref();
         let owned = match s.map(|s| s.owned) {
             Some(true) => "yes",
             Some(false) => "no",
@@ -820,7 +430,7 @@ pub(crate) async fn cmd_dlc(app_id: u32, all: bool, no_cache: bool, json: bool) 
             None => "?",
         };
         table.row([
-            id.to_string(),
+            d.app_id.to_string(),
             owned.to_string(),
             status.to_string(),
             price,
@@ -1003,14 +613,10 @@ pub(crate) async fn cmd_depots(app_id: u32, json: bool) -> Result<()> {
 }
 
 /// `launch-options --json` payload.
-pub(crate) fn launch_options_json(
-    app_id: u32,
-    options: &[aurelia::steam_client::LaunchOptionInfo],
-    installed: impl Fn(&aurelia::steam_client::LaunchOptionInfo) -> bool,
-) -> serde_json::Value {
+pub(crate) fn launch_options_json(app_id: u32, options: &[LaunchOption]) -> serde_json::Value {
     let arr: Vec<_> = options
         .iter()
-        .map(|o| {
+        .map(|LaunchOption { info: o, installed }| {
             serde_json::json!({
                 "id": o.id,
                 "description": o.description,
@@ -1020,7 +626,7 @@ pub(crate) fn launch_options_json(
                 "oslist": o.oslist,
                 "osarch": o.osarch,
                 "type": o.launch_type,
-                "installed": installed(o),
+                "installed": installed,
             })
         })
         .collect();
@@ -1029,27 +635,10 @@ pub(crate) fn launch_options_json(
 
 pub(crate) async fn cmd_launch_options(app_id: u32, json: bool) -> Result<()> {
     let mut client = authed_client().await?;
-    let mut options = client
-        .fetch_launch_options(app_id)
-        .await
-        .with_context(|| format!("failed to load launch options for app {app_id}"))?;
-
-    // Unowned apps still list options.
-    let game = find_game(&mut client, app_id).await.ok();
-    let config = aurelia::core::config::load_launcher_config().await?;
-    if let Some(game) = game
-        .as_ref()
-        .filter(|_| config.hide_uninstalled_launch_options)
-    {
-        aurelia::steam_client::hide_uninstalled_launch_options(&mut options, game);
-    }
+    let options = aurelia::launch::targets::launch_options(&mut client, app_id).await?;
 
     if json {
-        print_json(&launch_options_json(app_id, &options, |o| {
-            game.as_ref().is_some_and(|g| {
-                aurelia::steam_client::launch_executable_installed(g, &o.executable)
-            })
-        }));
+        print_json(&launch_options_json(app_id, &options));
         return Ok(());
     }
 
@@ -1062,7 +651,7 @@ pub(crate) async fn cmd_launch_options(app_id: u32, json: bool) -> Result<()> {
         .left("Os")
         .left("Name")
         .left("Command");
-    for o in &options {
+    for LaunchOption { info: o, .. } in &options {
         let os = if o.oslist.is_empty() {
             "any"
         } else {
@@ -1091,42 +680,7 @@ pub(crate) async fn cmd_image(
     force: bool,
     json: bool,
 ) -> Result<()> {
-    let cache_dir = aurelia::core::config::opensteam_image_cache_dir()?;
-    tokio::fs::create_dir_all(&cache_dir)
-        .await
-        .with_context(|| format!("failed creating {}", cache_dir.display()))?;
-    let cache_path = cache_dir.join(format!("{app_id}_library.jpg"));
-
-    if force || tokio::fs::metadata(&cache_path).await.is_err() {
-        // Steam CDN artwork variants, tried in order of preference.
-        let candidates = [
-            format!(
-                "https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_600x900_2x.jpg"
-            ),
-            format!("https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg"),
-            format!("https://steamcdn-a.akamaihd.net/steam/apps/{app_id}/library_capsule_2x.jpg"),
-        ];
-
-        let mut downloaded = false;
-        for url in candidates {
-            match reqwest::get(&url).await {
-                Ok(resp) if resp.status().is_success() => {
-                    let bytes = resp.bytes().await.context("failed reading image bytes")?;
-                    tokio::fs::write(&cache_path, &bytes)
-                        .await
-                        .with_context(|| format!("failed writing {}", cache_path.display()))?;
-                    downloaded = true;
-                    break;
-                }
-                _ => continue,
-            }
-        }
-
-        if !downloaded {
-            bail!("no artwork found on the Steam CDN for app {app_id}");
-        }
-    }
-
+    let cache_path = aurelia::library::art::library_image(app_id, force).await?;
     let final_path = match output {
         Some(out) => {
             tokio::fs::copy(&cache_path, &out)
@@ -1146,6 +700,3 @@ pub(crate) async fn cmd_image(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -3,246 +3,33 @@
 use crate::app::output::table::Table;
 
 use crate::app::commands::common::*;
-use aurelia::library::art::{library_app_type, library_art, resolve_library_art};
-use aurelia::library::platform::detect_installed_platform;
+use aurelia::library::art::library_art;
+use aurelia::library::listing::{ListRequest, list_games};
 use aurelia::web::steam_urls;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 
-/// `aurelia list` options.
-pub(crate) struct ListArgs {
-    pub installed: bool,
-    pub search: Option<String>,
-    pub collection: Option<String>,
-    pub online: bool,
-    pub check_updates: bool,
-    pub license: bool,
-    pub filter: Option<String>,
-}
-
-/// Parsed `--filter` type rules.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct TypeFilter {
-    pub include: Vec<String>,
-    pub exclude: Vec<String>,
-}
-
-impl TypeFilter {
-    /// Parse `"A;-B"`; `None` if empty.
-    pub(crate) fn parse(spec: &str) -> Option<Self> {
-        let mut filter = Self::default();
-        for token in spec.split(';').map(str::trim).filter(|t| !t.is_empty()) {
-            match token.strip_prefix('-') {
-                Some(name) if !name.trim().is_empty() => {
-                    filter.exclude.push(name.trim().to_ascii_lowercase());
-                }
-                Some(_) => {}
-                None => filter.include.push(token.to_ascii_lowercase()),
-            }
-        }
-        (filter.include.len() + filter.exclude.len() > 0).then_some(filter)
-    }
-
-    /// Whether a row with these labels stays.
-    pub(crate) fn keeps(&self, labels: &[&str]) -> bool {
-        let hit = |names: &[String]| {
-            labels
-                .iter()
-                .any(|l| names.iter().any(|n| n.eq_ignore_ascii_case(l)))
-        };
-        (self.include.is_empty() || hit(&self.include)) && !hit(&self.exclude)
-    }
-}
-
-pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
-    let ListArgs {
-        installed,
-        search,
-        collection,
-        online,
-        check_updates,
-        license,
-        filter,
-    } = args;
-    let type_filter = filter.as_deref().and_then(TypeFilter::parse);
-    let show_pics_type = license;
+pub(crate) async fn cmd_list(request: ListRequest, json: bool) -> Result<()> {
+    let (online, show_pics_type) = (request.online_required, request.licensed);
     let mut client = restored_client().await?;
-    let (mut games, licence_types) = if license {
-        load_licensed_library(&mut client).await?
-    } else {
-        (
-            load_library(&mut client).await,
-            std::collections::HashMap::new(),
-        )
-    };
-    // Availability label, licence, then store.
-    let app_type = |g: &aurelia::core::models::LibraryGame,
-                    art: Option<&aurelia::core::config::CachedArt>| {
-        art.and_then(|c| c.availability_label())
-            .map(ToString::to_string)
-            .or_else(|| licence_types.get(&g.app_id).cloned())
-            .or_else(|| library_app_type(g, art))
-    };
-
-    // Load the local collections store (best-effort; ignore if none). Only static
-    // collections contribute here — dynamic (filter-based) collections have no
-    // explicit membership list, so their members can't be resolved offline.
-    let collections_store = aurelia::library::collections::CollectionsStore::load().ok();
-
-    // Include Family-Shared games that aren't installed (and which we don't own),
-    // such as titles only available through a family member's library.
-    if client.is_authenticated() {
-        tracing::info!("Fetching Family Sharing library from Steam ...");
-        match client.fetch_family_shared_apps().await {
-            Ok(shared) => {
-                tracing::info!("Fetched {} Family-Shared apps", shared.len());
-                merge_family_shared(&mut games, shared);
-            }
-            Err(e) => tracing::warn!("could not fetch family shared apps: {e:#}"),
-        }
-    }
-
-    if installed {
-        games.retain(|g| g.is_installed);
-    }
-    if let Some(needle) = search.as_deref().map(str::to_ascii_lowercase) {
-        games.retain(|g| g.name.to_ascii_lowercase().contains(&needle));
-    }
-    // Filter to a single collection's members when requested. Resolved against
-    // the local store (static collections only); an unknown name/id is an error.
-    if let Some(name) = collection.as_deref() {
-        let store = collections_store
-            .as_ref()
-            .context("no collections found — run `aurelia collections pull` first")?;
-        let col = store.resolve(name)?;
-        if col.is_dynamic() {
-            bail!(
-                "'{}' is a dynamic (filter-based) collection; its membership is computed by \
-                 Steam and can't be resolved offline",
-                col.name
-            );
-        }
-        let members: std::collections::HashSet<u32> = col.added.iter().copied().collect();
-        let removed: std::collections::HashSet<u32> = col.removed.iter().copied().collect();
-        games.retain(|g| members.contains(&g.app_id) && !removed.contains(&g.app_id));
-    }
-    games.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-    });
-
-    // Precompute each game's static-collection membership names for display.
-    let game_collections = |app_id: u32| -> Vec<String> {
-        collections_store
-            .as_ref()
-            .map(|s| {
-                s.collections
-                    .iter()
-                    .filter(|c| !c.deleted && !c.is_dynamic() && c.contains(app_id))
-                    .map(|c| c.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-
-    // Resolve the "online required" status only when requested: it needs a PICS
-    // appinfo fetch per game, which is too costly to do on every `list`.
-    if online {
-        if client.is_authenticated() && !client.is_offline() {
-            tracing::info!(
-                "Resolving online-required status for {} game(s) ...",
-                games.len()
-            );
-            for g in &mut games {
-                match client.fetch_online_required(g.app_id).await {
-                    Ok(required) => g.online_required = Some(required),
-                    Err(e) => {
-                        tracing::warn!(
-                            "could not determine online-required for {}: {e:#}",
-                            g.app_id
-                        );
-                    }
-                }
-            }
-        } else {
-            tracing::warn!(
-                "--online needs an authenticated, online session; ONLINE column will be unknown"
-            );
-        }
-    }
-
-    // Resolve `update_available` only when requested: it reads each installed
-    // game's appmanifest and fetches its remote depot manifests, too costly for a
-    // plain `list`. `check_for_updates` compares local vs remote manifests and is
-    // ownership-agnostic, so Family-Shared games (which won't launch when stale)
-    // are flagged just like owned ones.
-    if check_updates {
-        if client.is_authenticated() && !client.is_offline() {
-            tracing::info!("Checking {} game(s) for updates ...", games.len());
-            if let Err(e) = client.check_for_updates(&mut games).await {
-                tracing::warn!("could not check for updates: {e:#}");
-            }
-        } else {
-            tracing::warn!(
-                "--check-updates needs an authenticated, online session; update status will be unknown"
-            );
-        }
-    }
-
-    // Record each installed game's depot platform so a driver (e.g. Heroic) can
-    // tell native-Linux games from Windows-via-Proton ones. Only installed games
-    // have files to inspect; the scan early-exits on the first `.exe`.
-    for g in &mut games {
-        if g.is_installed
-            && let Some(path) = g.install_path.as_deref()
-        {
-            g.platform = detect_installed_platform(path);
-        }
-    }
-
-    // Art cache also carries app types.
-    let art = resolve_library_art(&client, &games).await;
-    // Filter sees every label, not just shown.
-    if let Some(f) = &type_filter {
-        games.retain(|g| {
-            let cached = art.get(&g.app_id);
-            let labels = [
-                cached
-                    .and_then(|c| c.availability_label())
-                    .map(str::to_string),
-                licence_types.get(&g.app_id).cloned(),
-                library_app_type(g, cached),
-            ];
-            let labels: Vec<&str> = labels.iter().flatten().map(String::as_str).collect();
-            f.keeps(&labels)
-        });
-    }
+    let games = list_games(&mut client, request).await?;
     if json {
         let enriched: Vec<serde_json::Value> = games
             .iter()
-            .map(|g| {
+            .map(|listed| {
+                let g = &listed.game;
                 let mut v = serde_json::to_value(g).unwrap_or_default();
                 if let Some(obj) = v.as_object_mut() {
-                    obj.insert("assets".into(), library_art(g.app_id, art.get(&g.app_id)));
-                    obj.insert(
-                        "type".into(),
-                        serde_json::json!(app_type(g, art.get(&g.app_id))),
-                    );
-                    if license {
-                        obj.insert(
-                            "pics_type".into(),
-                            serde_json::json!(licence_types.get(&g.app_id)),
-                        );
+                    obj.insert("assets".into(), library_art(g.app_id, listed.art.as_ref()));
+                    obj.insert("type".into(), serde_json::json!(listed.app_type));
+                    if show_pics_type {
+                        obj.insert("pics_type".into(), serde_json::json!(listed.licence_type));
                     }
                     obj.insert(
                         "store_url".into(),
                         serde_json::json!(steam_urls::store_url(g.app_id)),
                     );
-                    obj.insert(
-                        "collections".into(),
-                        serde_json::json!(game_collections(g.app_id)),
-                    );
+                    obj.insert("collections".into(), serde_json::json!(listed.collections));
                 }
                 v
             })
@@ -268,7 +55,8 @@ pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
         table = table.left("Online");
     }
     let mut table = table.left("Collections").left("Name");
-    for g in &games {
+    for listed in &games {
+        let g = &listed.game;
         let status = if g.is_installed {
             if g.update_available {
                 "update"
@@ -294,8 +82,8 @@ pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
         if g.from_windows_steam {
             branch.push_str(" [wine]");
         }
-        let kind = app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
-        let cols = game_collections(g.app_id);
+        let kind = listed.app_type.clone().unwrap_or_else(|| "-".to_string());
+        let cols = &listed.collections;
         let cols = if cols.is_empty() {
             "-".to_string()
         } else {
@@ -309,9 +97,9 @@ pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
         ];
         if show_pics_type {
             row.push(
-                licence_types
-                    .get(&g.app_id)
-                    .cloned()
+                listed
+                    .licence_type
+                    .clone()
                     .unwrap_or_else(|| "-".to_string()),
             );
         }
@@ -329,7 +117,7 @@ pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
     }
     table.print();
 
-    let shared = games.iter().filter(|g| g.is_family_shared).count();
+    let shared = games.iter().filter(|l| l.game.is_family_shared).count();
     if shared > 0 {
         cli_println!(
             "\n{} game(s), {} via Family Sharing (not licensed to this account).",
@@ -423,6 +211,3 @@ pub(crate) async fn cmd_libraries(json: bool) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -10,11 +10,6 @@ use std::io::Write;
 
 pub(crate) use aurelia::core::fsutil::human_bytes;
 pub(crate) use aurelia::core::locale::{resolve_steam_country, resolve_steam_language};
-pub(crate) use aurelia::library::account::{
-    find_game, load_library, load_licensed_library, merge_family_shared, require_licence,
-    steam_by_default,
-};
-
 use aurelia::library::install::InstallEvent;
 
 /// Pretty-print JSON to stdout.
@@ -299,17 +294,6 @@ impl ProgressPrinter {
     }
 }
 
-/// Render a progress stream until it ends.
-pub(crate) async fn drive_progress(
-    rx: tokio::sync::mpsc::Receiver<DownloadProgress>,
-    json: bool,
-) -> Result<()> {
-    let mut printer = ProgressPrinter::new(json);
-    aurelia::library::install::drive(rx, &mut |e| printer.event(e))
-        .await
-        .map(drop)
-}
-
 /// Percentage (one decimal) of `done` out of `total`, 0 when total is unknown.
 pub(crate) fn percent_of(done: u64, total: u64) -> f64 {
     if total > 0 {
@@ -400,7 +384,7 @@ pub(crate) fn print_progress(
 }
 
 /// Tracks the transfer rate across successive progress samples, deriving a lightly
-/// smoothed speed (bytes/sec) and an ETA. Used by `drive_progress` so every
+/// smoothed speed (bytes/sec) and an ETA. Used by `ProgressPrinter` so every
 /// long-running op (download/verify/move) reports speed and time remaining.
 pub(crate) struct RateTracker {
     /// `(time, bytes)` within the window.

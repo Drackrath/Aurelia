@@ -3,11 +3,10 @@
 use crate::app::commands::common::*;
 use crate::app::output::table::Table;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
+use aurelia::compat::proton::ProtonSource;
+use aurelia::compat::runtimes::{self, MappingReport, SteamWineStatus};
 use aurelia::core::config::load_launcher_config;
-use aurelia::core::models::{DepotPlatform, DownloadState};
-use aurelia::steam_client::InstallOptions;
-use std::sync::{Arc, RwLock};
 
 /// `proton list`: show installable runtimes and what's installed.
 pub(crate) async fn cmd_proton_list(installed_only: bool, json: bool) -> Result<()> {
@@ -100,15 +99,6 @@ pub(crate) async fn cmd_proton_list(installed_only: bool, json: bool) -> Result<
     Ok(())
 }
 
-/// Steam root's mappings with a suggestion.
-fn tool_mapping_report() -> Option<(Vec<aurelia::compat::mapping::ToolMapping>, String)> {
-    let root = aurelia::core::config::detect_steam_path()?;
-    let mappings = aurelia::compat::mapping::steam_tool_mappings(&root);
-    let suggestion =
-        aurelia::compat::mapping::suggest_tool(&aurelia::compat::mapping::installed_tools(&root));
-    Some((mappings, suggestion))
-}
-
 /// Label for a mapping's app id.
 fn mapping_target(app_id: u64) -> String {
     if app_id == 0 {
@@ -120,7 +110,11 @@ fn mapping_target(app_id: u64) -> String {
 
 /// Print dangling mappings to stderr.
 fn warn_dangling_mappings() {
-    let Some((mappings, suggestion)) = tool_mapping_report() else {
+    let Some(MappingReport {
+        mappings,
+        suggestion,
+    }) = runtimes::tool_mappings()
+    else {
         return;
     };
     let dangling: Vec<_> = mappings.iter().filter(|m| !m.known).collect();
@@ -142,7 +136,11 @@ fn warn_dangling_mappings() {
 
 /// `proton mappings`: list tool mappings.
 pub(crate) async fn cmd_proton_mappings(json: bool) -> Result<()> {
-    let Some((mappings, suggestion)) = tool_mapping_report() else {
+    let Some(MappingReport {
+        mappings,
+        suggestion,
+    }) = runtimes::tool_mappings()
+    else {
         bail!("no Steam installation found");
     };
     let dangling = mappings.iter().filter(|m| !m.known).count();
@@ -181,54 +179,26 @@ pub(crate) async fn cmd_proton_install(
     restart_steam: bool,
     json: bool,
 ) -> Result<()> {
-    // Before resolving: no download is useful where the runtime can't run.
-    if !aurelia::core::runner::PROTON_SUPPORTED {
-        bail!(
-            "{} Nothing to install.",
-            aurelia::core::runner::linux_only_msg("Proton/Wine")
-        );
-    }
-    let pkg = aurelia::compat::proton::resolve_package(&version).await?;
-
-    match &pkg.source {
-        aurelia::compat::proton::ProtonSource::Valve { app_id } => {
-            let app_id = *app_id;
-            if !json {
+    // Before downloading: refuses unsupported platforms.
+    let pkg = runtimes::find_proton(&version).await?;
+    if !json {
+        match &pkg.source {
+            ProtonSource::Valve { app_id } => {
                 cli_println!("Installing {} via Steam (app {app_id}) ...", pkg.name);
             }
-            let client = authed_client().await?.with_steam_restart(restart_steam);
-            let state = Arc::new(RwLock::new(DownloadState::default()));
-            let rx = client
-                .install_game(
-                    app_id,
-                    DepotPlatform::Linux,
-                    InstallOptions::default(),
-                    state,
-                )
-                .await
-                .with_context(|| format!("failed to start installing {}", pkg.name))?;
-            drive_progress(rx, json).await?;
-            client.steam_restarted()?;
-        }
-        aurelia::compat::proton::ProtonSource::Github { .. } => {
-            if !json {
+            ProtonSource::Github { .. } => {
                 cli_println!("Downloading {} ({}) ...", pkg.name, pkg.label);
-            }
-            let mut on_progress = byte_progress_printer(json);
-            let path =
-                aurelia::compat::proton::install_github_package(&pkg, &mut on_progress).await?;
-            if !json {
-                cli_println!("\n  Extracted to {}", path.display());
             }
         }
     }
-
-    // The freshly installed runtime becomes the global default ("last downloaded").
-    let mut cfg = load_launcher_config().await?;
-    cfg.proton_version = pkg.name.clone();
-    cfg.save()
-        .await
-        .context("failed saving the default Proton version")?;
+    let client = async { Ok(authed_client().await?.with_steam_restart(restart_steam)) };
+    let mut printer = ProgressPrinter::new(json);
+    let mut on_bytes = byte_progress_printer(json);
+    let path =
+        runtimes::install_proton(client, &pkg, &mut |e| printer.event(e), &mut on_bytes).await?;
+    if let Some(path) = path.filter(|_| !json) {
+        cli_println!("\n  Extracted to {}", path.display());
+    }
 
     if json {
         print_json(&serde_json::json!({
@@ -248,40 +218,23 @@ pub(crate) async fn cmd_proton_anticheat(
     restart_steam: bool,
     json: bool,
 ) -> Result<()> {
-    if !aurelia::core::runner::PROTON_SUPPORTED {
-        bail!(
-            "{} Nothing to install.",
-            aurelia::core::runner::linux_only_msg("Proton anti-cheat runtimes")
-        );
-    }
     let app_id = kind.runtime_app_id();
-    let installed = aurelia::compat::anticheat::installed_runtimes().await;
-    let already = installed.contains_key(&app_id);
-    if !already {
-        if !json {
-            cli_println!(
-                "Installing {} via Steam (app {app_id}) ...",
-                kind.runtime_name()
-            );
+    let installed = runtimes::anticheat_path(kind).await?;
+    let already = installed.is_some();
+    let path = match installed {
+        Some(path) => path,
+        None => {
+            if !json {
+                cli_println!(
+                    "Installing {} via Steam (app {app_id}) ...",
+                    kind.runtime_name()
+                );
+            }
+            let client = authed_client().await?.with_steam_restart(restart_steam);
+            let mut printer = ProgressPrinter::new(json);
+            runtimes::install_anticheat(&client, kind, &mut |e| printer.event(e)).await?
         }
-        let client = authed_client().await?.with_steam_restart(restart_steam);
-        let state = Arc::new(RwLock::new(DownloadState::default()));
-        let rx = client
-            .install_game(
-                app_id,
-                DepotPlatform::Linux,
-                InstallOptions::default(),
-                state,
-            )
-            .await
-            .with_context(|| format!("failed to start installing {}", kind.runtime_name()))?;
-        drive_progress(rx, json).await?;
-        client.steam_restarted()?;
-    }
-    let path = aurelia::compat::anticheat::installed_runtimes()
-        .await
-        .remove(&app_id)
-        .with_context(|| format!("{} finished but was not found on disk", kind.runtime_name()))?;
+    };
     let status = if already {
         "already_installed"
     } else {
@@ -309,12 +262,7 @@ pub(crate) async fn cmd_proton_anticheat(
 
 /// `proton uninstall`: delete an installed custom (GE) runtime.
 pub(crate) async fn cmd_proton_uninstall(version: String, json: bool) -> Result<()> {
-    aurelia::compat::proton::remove(&version)
-        .with_context(|| format!("failed to uninstall {version}"))?;
-
-    // If it was the global default, the default now points at something gone; warn.
-    let cfg = load_launcher_config().await?;
-    let was_default = cfg.proton_version.eq_ignore_ascii_case(&version);
+    let was_default = runtimes::uninstall_proton(&version).await?;
 
     if json {
         print_json(&serde_json::json!({
@@ -336,17 +284,7 @@ pub(crate) async fn cmd_proton_uninstall(version: String, json: bool) -> Result<
 
 /// `proton default`: set the global default Proton/Wine version.
 pub(crate) async fn cmd_proton_default(version: String, json: bool) -> Result<()> {
-    let mut cfg = load_launcher_config().await?;
-    let installed =
-        aurelia::compat::proton::list_installed(std::path::Path::new(&cfg.steam_library_path));
-    let present = installed
-        .iter()
-        .any(|i| i.name.eq_ignore_ascii_case(&version));
-
-    cfg.proton_version = version.clone();
-    cfg.save()
-        .await
-        .context("failed saving the default Proton version")?;
+    let present = runtimes::set_default_proton(&version).await?;
 
     if json {
         print_json(&serde_json::json!({
@@ -369,26 +307,11 @@ pub(crate) async fn cmd_proton_default(version: String, json: bool) -> Result<()
     Ok(())
 }
 
-/// Config, refusing when the platform can't host Steam-Wine or the runner is unset.
-async fn steam_wine_config(gerund: &str) -> Result<aurelia::core::config::LauncherConfig> {
-    // A corrupt config is reported first; then the platform, since no runner
-    // choice makes this work off Linux.
-    let config = load_launcher_config().await?;
-    aurelia::core::runner::ensure_steam_wine_supported()?;
-    if config.steam_wine_runner.as_os_str().is_empty() {
-        bail!(
-            "{}",
-            aurelia::core::runner::steam_wine_runner_unset_msg(gerund)
-        );
-    }
-    Ok(config)
-}
-
 /// `steam-wine install`: install Steam into the master Windows prefix.
 pub(crate) async fn cmd_steam_wine_install(reinstall: bool, json: bool) -> Result<()> {
     // Pre-check here (before install_master_steam downloads SteamSetup.exe) so an
     // unconfigured runner fails fast with an actionable message and no wasted work.
-    let config = steam_wine_config("installing").await?;
+    let config = runtimes::steam_wine_config("installing").await?;
     // `--reinstall`: wipe the old (possibly corrupted) prefix first, then install fresh.
     if reinstall {
         if !json {
@@ -443,7 +366,7 @@ pub(crate) async fn cmd_steam_wine_uninstall(json: bool) -> Result<()> {
 
 /// `steam-wine repair`: back up the master prefix and reinstall.
 pub(crate) async fn cmd_steam_wine_repair(json: bool) -> Result<()> {
-    let config = steam_wine_config("repairing").await?;
+    let config = runtimes::steam_wine_config("repairing").await?;
     aurelia::launch::repair_master_steam(&config).await?;
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     if json {
@@ -460,7 +383,7 @@ pub(crate) async fn cmd_steam_wine_repair(json: bool) -> Result<()> {
 /// `steam-wine login`: (re-)start the in-Wine Steam client interactively so the
 /// user can sign in again (expired session, or switching accounts) without a reinstall.
 pub(crate) async fn cmd_steam_wine_login(json: bool) -> Result<()> {
-    let config = steam_wine_config("signing in").await?;
+    let config = runtimes::steam_wine_config("signing in").await?;
     aurelia::launch::relogin_master_steam(&config).await?;
     let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
     if json {
@@ -494,15 +417,14 @@ pub(crate) async fn cmd_steam_wine_stop(json: bool) -> Result<()> {
 
 /// `steam-wine status`: report the resolved master prefix and configuration.
 pub(crate) async fn cmd_steam_wine_status(json: bool) -> Result<()> {
-    let config = load_launcher_config().await?;
-    let steam_cfg = aurelia::core::steam_host::get_master_steam_config();
+    let SteamWineStatus {
+        config: steam_cfg,
+        runner,
+        running,
+        logged_in,
+        saved_login,
+    } = runtimes::steam_wine_status().await?;
     let steam_exe_present = steam_cfg.steam_exe.is_some();
-    let runner = config.steam_wine_runner.to_string_lossy().to_string();
-    let runner_configured = !runner.is_empty();
-    let running =
-        aurelia::steam_client::SteamClient::is_steam_running_in_prefix(&steam_cfg.wine_prefix);
-    let logged_in = running && aurelia::core::steam_host::master_steam_is_logged_on();
-    let saved_login = aurelia::core::steam_host::master_steam_has_saved_login();
 
     if json {
         print_json(&serde_json::json!({
@@ -514,8 +436,8 @@ pub(crate) async fn cmd_steam_wine_status(json: bool) -> Result<()> {
             "logged_in": logged_in,
             "saved_login": saved_login,
             "running": running,
-            "steam_wine_runner": runner_configured.then_some(runner.clone()),
-            "steam_wine_runner_configured": runner_configured,
+            "steam_wine_runner": runner,
+            "steam_wine_runner_configured": runner.is_some(),
             "supported": aurelia::core::runner::STEAM_WINE_SUPPORTED,
         }));
     } else {
@@ -546,11 +468,7 @@ pub(crate) async fn cmd_steam_wine_status(json: bool) -> Result<()> {
         }
         cli_println!(
             "Runtime runner    : {}",
-            if runner_configured {
-                runner.as_str()
-            } else {
-                "(unset)"
-            }
+            runner.as_deref().unwrap_or("(unset)")
         );
     }
     Ok(())

@@ -8,10 +8,13 @@ use crate::app::commands::common::*;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use aurelia::core::config::{experimental_enabled, load_session, save_session};
+use aurelia::core::config::{experimental_enabled, load_session};
 use aurelia::core::error::{ErrorKind, Reported, TypedError, classify};
 use aurelia::core::models::QrEvent;
-use aurelia::session::Revocation;
+use aurelia::session::{
+    self, Revocation, SavedWebToken, SessionStatus, StoredSession, login_with_timeout,
+    peek_stored_session, secure_session,
+};
 use aurelia::steam_client::SteamClient;
 
 /// Refuse an experimental command unless experimental features are enabled.
@@ -32,83 +35,6 @@ pub(crate) async fn require_experimental(what: &str) -> Result<()> {
          those. To enable it, run `aurelia config experimental true` (or set \
          AURELIA_EXPERIMENTAL=1)."
     )
-}
-
-/// Encrypt the freshly saved session and persist the persona name.
-///
-/// Called after a successful login. The key comes from the OS keyring
-/// (created on demand) — never from the login credentials, and never via
-/// a prompt. The daemon resolves the same keyring key itself. Best-effort
-/// — a failure here must not undo a login that already succeeded.
-async fn secure_session(client: &SteamClient) {
-    use aurelia::core::config::{load_launcher_config, save_launcher_config};
-
-    let persona = client.own_persona_name().await;
-    let result = async {
-        let mut config = load_launcher_config().await?;
-        if !config.encrypt_session {
-            config.encrypt_session = true;
-            save_launcher_config(&config).await?;
-        }
-        let mut session = load_session().await?;
-        if persona.is_some() {
-            session.persona_name = persona;
-        }
-        save_session(&session).await
-    }
-    .await;
-    if let Err(e) = result {
-        tracing::warn!("could not encrypt session.json: {e:#}");
-    }
-}
-
-/// The stored session, peeked without prompting.
-enum StoredSession {
-    /// No usable session on disk.
-    None,
-    /// Session exists; account name unknown.
-    Unknown,
-    /// Session exists for this account.
-    Account(String),
-}
-
-/// Peek at the stored session; never decrypts.
-///
-/// Encrypted sessions are identified by their plaintext display-name hint,
-/// so this stays cheap and free of keyring round trips.
-async fn peek_stored_session() -> StoredSession {
-    use aurelia::core::models::SessionState;
-    use aurelia::core::session_crypto::EncryptedSession;
-
-    let Ok(path) = aurelia::core::config::session_path() else {
-        return StoredSession::None;
-    };
-    let Ok(raw) = tokio::fs::read_to_string(&path).await else {
-        return StoredSession::None;
-    };
-    let session: SessionState = if let Some(envelope) = EncryptedSession::from_json(&raw) {
-        return match envelope.display_name.filter(|n| !n.trim().is_empty()) {
-            Some(name) => StoredSession::Account(name),
-            None => StoredSession::Unknown,
-        };
-    } else {
-        match serde_json::from_str(&raw) {
-            Ok(session) => session,
-            Err(_) => return StoredSession::None,
-        }
-    };
-    // Persona (display) name first, account name second.
-    let name = session
-        .persona_name
-        .filter(|n| !n.trim().is_empty())
-        .or_else(|| session.account_name.filter(|n| !n.trim().is_empty()));
-    if let Some(name) = name {
-        return StoredSession::Account(name);
-    }
-    if session.refresh_token.is_some() || session.web_token.is_some() {
-        return StoredSession::Unknown;
-    }
-    StoredSession::None
 }
 
 /// Warn (on stderr) when a session already exists.
@@ -462,38 +388,7 @@ pub(crate) async fn cmd_login_web_token(pasted: Option<String>, json: bool) -> R
         }
     };
 
-    // The stored session's SteamID doubles as the identity for bare opaque
-    // tokens, which carry none of their own.
-    let mut session = load_session().await.unwrap_or_default();
-    let info = aurelia::web::web_token::parse_web_token(&raw, session.steam_id)?;
-    let now = aurelia::web::web_token::now_unix();
-    if info.expires_at.is_some_and(|exp| exp <= now) {
-        bail!(
-            "this web token already expired — reload the clientjstoken page in a signed-in \
-             browser and paste the fresh JSON"
-        );
-    }
-
-    // Never let a web token silently operate a different account than the one
-    // the stored session belongs to.
-    if let Some(stored) = session.steam_id
-        && stored != info.steam_id
-    {
-        bail!(
-            "this web token belongs to SteamID {} but the stored session is for {stored} — \
-             run `aurelia logout` first if you really want to switch accounts",
-            info.steam_id
-        );
-    }
-    session.web_token = Some(info.token.clone());
-    if session.steam_id.is_none() {
-        session.steam_id = Some(info.steam_id);
-    }
-    if session.account_name.is_none() {
-        session.account_name = info.account_name.clone();
-    }
-    let full_session = session.refresh_token.is_some();
-    save_session(&session).await?;
+    let SavedWebToken { info, full_session } = session::save_web_token(&raw).await?;
 
     if json {
         print_json(&serde_json::json!({
@@ -527,34 +422,6 @@ pub(crate) async fn cmd_login_web_token(pasted: Option<String>, json: bool) -> R
         }
     }
     Ok(())
-}
-
-/// How long to wait for a single Steam login attempt before giving up. The login
-/// call blocks inside steam-vent while it waits for a Steam Guard code or for the
-/// user to approve the login in the Steam Mobile app; this bounds that wait so a
-/// `--json` driver never hangs indefinitely.
-pub(crate) const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// Run one `login` attempt with [`LOGIN_TIMEOUT`]. On timeout, returns a clear
-/// error (so a `--json` driver gets `{ "error": ... }` rather than hanging).
-pub(crate) async fn login_with_timeout(
-    client: &mut SteamClient,
-    username: &str,
-    password: &str,
-    guard: Option<String>,
-) -> Result<aurelia::core::models::SessionState> {
-    match tokio::time::timeout(
-        LOGIN_TIMEOUT,
-        client.login(username.to_string(), password.into(), guard, None),
-    )
-    .await
-    {
-        Ok(login_result) => login_result,
-        Err(_) => bail!(
-            "login timed out after {}s waiting for a Steam Guard code or Steam Mobile app approval",
-            LOGIN_TIMEOUT.as_secs()
-        ),
-    }
 }
 
 /// Non-interactive password login for `--json` drivers (e.g. Heroic). Credentials
@@ -719,7 +586,7 @@ pub(crate) fn report_login_success(account: &str, json: bool) {
 }
 
 pub(crate) async fn cmd_logout(json: bool) -> Result<()> {
-    let revocation = aurelia::session::logout(restored_client()).await?;
+    let revocation = session::logout(restored_client()).await?;
     let token = match &revocation {
         Revocation::Revoked => "revoked",
         Revocation::NoToken => "none",
@@ -748,20 +615,7 @@ pub(crate) async fn cmd_login_health(json: bool) -> Result<()> {
     let status = if via_daemon {
         daemon::session_status().await
     } else {
-        let client = restored_client().await?;
-        let session = load_session().await.ok();
-        daemon::SessionStatus {
-            authenticated: client.is_authenticated(),
-            account: session.as_ref().and_then(|s| s.account_name.clone()),
-            // Fall back to the persisted SteamID so a web-token-only session
-            // (no live connection) still reports who is signed in.
-            steam_id: client
-                .steam_id()
-                .or(session.as_ref().and_then(|s| s.steam_id)),
-            web_token: session
-                .as_ref()
-                .is_some_and(|s| s.web_token.as_ref().is_some_and(|t| !t.is_empty())),
-        }
+        session::status(&restored_client().await?).await
     };
     report_session_status(&status, via_daemon, json);
     Ok(())
@@ -781,8 +635,8 @@ pub(crate) async fn cmd_login_reconnect(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Print a [`daemon::SessionStatus`] for `--health`/`--reconnect`.
-pub(crate) fn report_session_status(status: &daemon::SessionStatus, via_daemon: bool, json: bool) {
+/// Print a [`SessionStatus`] for `--health`/`--reconnect`.
+pub(crate) fn report_session_status(status: &SessionStatus, via_daemon: bool, json: bool) {
     if json {
         print_json(&serde_json::json!({
             "logged_in": status.authenticated,

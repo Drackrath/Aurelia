@@ -69,29 +69,8 @@ pub(crate) async fn cmd_scripts_list(json: bool) -> Result<()> {
 /// `scripts new`: scaffold a launch script at `<script_dir>/<app_id>.sh|bat`.
 pub(crate) async fn cmd_scripts_new(app_id: u32, force: bool, json: bool) -> Result<()> {
     use aurelia::launch::launch_script;
-    let dir = launch_script::script_dir();
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("failed creating script dir {}", dir.display()))?;
-    let path = launch_script::dir_script_path(app_id);
-    if path.exists() && !force {
-        anyhow::bail!(
-            "a launch script already exists at {} (use --force to overwrite)",
-            path.display()
-        );
-    }
     let name = resolve_game_name(app_id).await.unwrap_or_default();
-    let body = launch_script::template(app_id, &name);
-    std::fs::write(&path, body).with_context(|| format!("failed writing {}", path.display()))?;
-
-    // Make it directly executable on unix so `exec "$@"`-style wrappers can be run.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&path)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&path, perms)
-            .with_context(|| format!("failed setting executable bit on {}", path.display()))?;
-    }
+    let path = launch_script::create(app_id, &name, force)?;
 
     if json {
         print_json(&serde_json::json!({ "app_id": app_id, "path": path, "status": "created" }));

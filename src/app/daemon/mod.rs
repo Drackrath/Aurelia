@@ -662,16 +662,7 @@ pub async fn shared_roster() -> Vec<Friend> {
     friends
 }
 
-/// Snapshot of the daemon's shared session, for `login --health` / `--reconnect`.
-#[derive(Debug, Default)]
-pub struct SessionStatus {
-    pub authenticated: bool,
-    pub account: Option<String>,
-    pub steam_id: Option<u64>,
-    /// Whether a browser web token is stored (`login --web-token`) — the
-    /// web-surface commands work even when `authenticated` is false.
-    pub web_token: bool,
-}
+pub use aurelia::session::SessionStatus;
 
 async fn status_from_slot(slot: &Slot) -> SessionStatus {
     // Identity comes from the persisted session file, not only the live slot:

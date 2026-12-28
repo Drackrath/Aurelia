@@ -7,10 +7,8 @@ use crate::app::commands::common::*;
 
 use crate::app::cli::SteamModeArg;
 use anyhow::{Context, Result, bail};
-use aurelia::core::config::load_launcher_config;
-use aurelia::core::config::load_user_configs;
 use aurelia::launch::play::{self, OnPlayEvent, PlayEvent, PlayRequest, SteamMode};
-use aurelia::launch::shaders::replays::ReplayGuard;
+use aurelia::launch::targets::LaunchTargets;
 use aurelia::steam_client::SteamClient;
 use std::sync::Arc;
 
@@ -138,11 +136,6 @@ pub(crate) fn cmd_shaders_skip(app_id: u32, json: bool) -> Result<()> {
         cli_println!("Skipped processing Vulkan shaders for app {app_id}.");
     }
     Ok(())
-}
-
-/// macOS has no host-Steam bridge.
-fn mac_launch_target(id: &str) -> bool {
-    id != "windows-host"
 }
 
 /// Prints shader replay progress.
@@ -277,31 +270,16 @@ fn shader_reporter(
 
 /// `aurelia shaders <app_id>`: replay on demand.
 pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<()> {
-    use aurelia::launch::shaders::{self, ShaderEvent};
-    if !cfg!(target_os = "linux") {
-        bail!("Vulkan shader pre-caching is only needed on Linux");
-    }
+    use aurelia::launch::shaders::{self, Precached, ShaderEvent};
+    shaders::supported()?;
     let mut client = authed_client().await?;
-    let game = find_game(&mut client, app_id).await?;
-    let Some(install) = game.install_path.as_deref().filter(|_| game.is_installed) else {
-        bail!(
-            "{} is not installed — install it with `aurelia install {app_id}`",
-            game.name
-        );
-    };
-    let Some(dir) = shaders::shader_cache_dir(std::path::Path::new(install), app_id) else {
-        bail!(
-            "{} isn't in a Steam library, so it has no shader cache",
-            game.name
-        );
-    };
-    let env = shaders::cache_env(&dir)
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), std::env::var(k).unwrap_or(v)))
-        .collect();
     let reporter = shader_reporter(json, app_id, false);
-    let (_replay, cancel) = ReplayGuard::register(app_id);
-    let outcome = shaders::precache(&dir, &env, force, Some(&reporter), &cancel).await?;
+    let Precached {
+        name,
+        cache,
+        outcome,
+        cancelled,
+    } = shaders::precache_game(&mut client, app_id, force, &reporter).await?;
     let (status, done, total, reason) = match &outcome {
         ShaderEvent::Finished { done, total } => ("processed", *done, *total, None),
         ShaderEvent::Skipped(reason) => ("skipped", 0, 0, Some(reason.as_str())),
@@ -314,12 +292,12 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
             "done": done,
             "total": total,
             "reason": reason,
-            "cache": dir.to_string_lossy(),
+            "cache": cache.to_string_lossy(),
         }));
-    } else if cancel.is_cancelled() && reason.is_some() {
-        cli_println!("Stopped processing shaders for {}.", game.name);
+    } else if cancelled && reason.is_some() {
+        cli_println!("Stopped processing shaders for {}.", name);
     } else if let Some(reason) = reason {
-        cli_println!("Nothing to do for {}: {reason}.", game.name);
+        cli_println!("Nothing to do for {}: {reason}.", name);
     }
     Ok(())
 }
@@ -348,74 +326,8 @@ pub(crate) fn launch_targets_json(
 
 pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> Result<()> {
     let mut client = authed_client().await?;
-    let mut game = find_game(&mut client, app_id).await?;
-    if !game.is_installed {
-        bail!("{} is not installed", game.name);
-    }
-    // Same ownership answer as `play`.
-    require_licence(&client, &mut game).await?;
-    let (options, installed) = client
-        .get_product_info(&game)
-        .await
-        .with_context(|| format!("failed to load launch options for app {app_id}"))?;
-
-    // Mirror `cmd_play` default resolution.
-    let launcher_config = load_launcher_config().await?;
-    let game_cfg = launcher_config.game_configs.get(&app_id);
-    let platform_preference = game_cfg.and_then(|c| c.platform_preference.as_deref());
-    let prefer_windows = cfg!(target_os = "windows")
-        || platform_preference == Some("windows")
-        || game_cfg.is_some_and(|c| c.forced_proton_version.is_some());
-    let prefer_native = platform_preference == Some("linux") && !cfg!(target_os = "windows");
-    let default_entry = aurelia::steam_client::select_launch_entry(
-        &options,
-        &game,
-        installed,
-        prefer_windows,
-        prefer_native,
-    )
-    .map(|e| e.target);
-
-    let user_configs = load_user_configs().await?;
-    let steam = steam
-        || aurelia::steam_client::forced_steam_reason(&game).is_some()
-        || steam_by_default(&game).await.is_some();
-    let (default_mode, _) = aurelia::launch::runners::wine_tkg::steam_mode::resolve_steam_mode_for(
-        user_configs.get(&app_id),
-        &launcher_config,
-        steam,
-    );
-    // Plain `play` on macOS uses Steam-Wine.
-    let default_mode = if cfg!(target_os = "macos") {
-        aurelia::launch::runners::wine_tkg::steam_mode::SteamMode::InWineSteam
-    } else {
-        default_mode
-    };
-    let mut targets = aurelia::steam_client::launch_targets(
-        &options,
-        &game,
-        aurelia::core::steam_host::get_master_steam_config()
-            .steam_exe
-            .is_some(),
-        aurelia::core::steam_host::host_steam_client_path().is_some(),
-        steam,
-        default_entry,
-        default_mode,
-    );
-    if !aurelia::core::runner::PROTON_SUPPORTED {
-        targets.retain(|t| t.platform != "linux");
-    }
-    if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
-        targets.retain(|t| t.id != "windows-wine");
-    }
-    if cfg!(target_os = "macos") {
-        targets.retain(|t| mac_launch_target(t.id));
-    }
-    if !targets.iter().any(|t| t.default)
-        && let Some(first) = targets.iter_mut().find(|t| t.available)
-    {
-        first.default = true;
-    }
+    let LaunchTargets { name, targets } =
+        aurelia::launch::targets::launch_targets(&mut client, app_id, steam).await?;
 
     if json {
         print_json(&launch_targets_json(app_id, &targets));
@@ -423,10 +335,10 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     }
 
     if targets.is_empty() {
-        cli_println!("{} has no launch entries this OS can run.", game.name);
+        cli_println!("{} has no launch entries this OS can run.", name);
         return Ok(());
     }
-    cli_println!("Launch targets for {} (* = default):", game.name);
+    cli_println!("Launch targets for {} (* = default):", name);
     for t in &targets {
         let mark = if t.default { "*" } else { " " };
         match t.missing {
@@ -631,6 +543,3 @@ pub(crate) fn cmd_daemon_list(json: bool) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

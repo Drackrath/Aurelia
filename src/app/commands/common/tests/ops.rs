@@ -9,7 +9,9 @@ async fn drive(messages: Vec<DownloadProgress>) -> Result<()> {
         tx.send(m).await.unwrap();
     }
     drop(tx);
-    drive_progress(rx, true).await
+    aurelia::library::install::drive(rx, &mut |_| {})
+        .await
+        .map(drop)
 }
 
 #[tokio::test]
