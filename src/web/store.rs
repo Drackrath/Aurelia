@@ -179,27 +179,105 @@ const BBCODE_TAGS: &[&str] = &[
     "dynamiclink",
 ];
 
-/// Tags that become a line break.
-const BBCODE_BREAKS: &[&str] = &[
-    "*", "br", "hr", "/p", "/h1", "/h2", "/h3", "/h4", "/h5", "/list", "/olist", "/quote", "/code",
+/// Tags that end a line.
+const BBCODE_LINE_ENDS: &[&str] = &[
+    "br", "hr", "/p", "/h1", "/h2", "/h3", "/h4", "/h5", "/list", "/olist", "/quote", "/code",
     "/table", "/tr",
 ];
 
+/// Tags that start on their own line.
+const BBCODE_LINE_STARTS: &[&str] = &["*", "table", "tr", "code"];
+
+/// Text built up by [`strip_bbcode`].
+#[derive(Default)]
+struct PlainText {
+    text: String,
+    /// Where the current block starts.
+    block: usize,
+    /// Byte ranges holding `[code]`.
+    code: Vec<std::ops::Range<usize>>,
+}
+
+impl PlainText {
+    fn apply_tag(&mut self, name: &str) {
+        if name == "td" || name == "th" {
+            self.trim_block();
+            if !self.at_line_start() {
+                self.text.push_str(" | ");
+            }
+        } else if BBCODE_LINE_ENDS.contains(&name) {
+            // Line breaks before the tag don't count.
+            if name.starts_with('/') {
+                self.trim_block();
+            }
+            self.end_line();
+        } else if BBCODE_LINE_STARTS.contains(&name) && !self.at_line_start() {
+            self.end_line();
+        }
+        match name {
+            // Unclosed code runs to the end.
+            "code" => self.code.push(self.text.len()..usize::MAX),
+            "/code" => {
+                if let Some(range) = self.code.last_mut() {
+                    range.end = range.end.min(self.text.len());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_line(&mut self) {
+        self.text.push('\n');
+        self.block = self.text.len();
+    }
+
+    /// Drop whitespace the block ends with.
+    fn trim_block(&mut self) {
+        let kept = self.text[self.block..].trim_end().len();
+        self.text.truncate(self.block + kept);
+    }
+
+    fn at_line_start(&self) -> bool {
+        let line = self.text.trim_end_matches([' ', '\t']);
+        line.is_empty() || line.ends_with('\n')
+    }
+
+    /// Trimmed lines, one blank at most.
+    fn finish(self) -> String {
+        let mut out = String::with_capacity(self.text.len());
+        let mut start = 0;
+        for line in self.text.split_inclusive('\n') {
+            // Code keeps its indentation.
+            let line_text = if self.code.iter().any(|range| range.contains(&start)) {
+                line.trim_end()
+            } else {
+                line.trim()
+            };
+            start += line.len();
+            if !line_text.is_empty() || !out.ends_with("\n\n") {
+                out.push_str(line_text);
+                out.push('\n');
+            }
+        }
+        out.trim_end().trim_start_matches('\n').to_string()
+    }
+}
+
 /// Drop BBCode tags and image paths.
 pub fn strip_bbcode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let mut out = PlainText::default();
     let mut rest = input;
     let mut in_media = false;
     while let Some(at) = rest.find('[') {
         let (text, tail) = rest.split_at(at);
         if !in_media {
-            out.push_str(text);
+            out.text.push_str(text);
         }
         rest = &tail[1..];
         // Backslash marks a literal bracket.
-        if !in_media && out.ends_with('\\') {
-            out.pop();
-            out.push('[');
+        if !in_media && out.text.ends_with('\\') {
+            out.text.pop();
+            out.text.push('[');
             continue;
         }
         let tag = tail[1..].split_once(']').filter(|(body, _)| {
@@ -214,24 +292,17 @@ pub fn strip_bbcode(input: &str) -> String {
                     in_media = after.to_ascii_lowercase().contains("[/img]");
                 } else if name == "/img" {
                     in_media = false;
-                } else if BBCODE_BREAKS.contains(&name.split(['=', ' ']).next().unwrap_or("")) {
-                    out.push('\n');
+                } else if !in_media {
+                    out.apply_tag(name.split(['=', ' ']).next().unwrap_or_default());
                 }
                 rest = after;
             }
-            None if !in_media => out.push('['),
+            None if !in_media => out.text.push('['),
             None => {}
         }
     }
-    out.push_str(rest);
-    let mut text = String::with_capacity(out.len());
-    for line in out.lines().map(str::trim) {
-        if !line.is_empty() || !text.ends_with("\n\n") {
-            text.push_str(line);
-            text.push('\n');
-        }
-    }
-    text.trim().to_string()
+    out.text.push_str(rest);
+    out.finish()
 }
 
 #[cfg(test)]
@@ -248,7 +319,32 @@ mod tests {
     #[test]
     fn bbcode_becomes_paragraphs() {
         let raw = "[h2]Title[/h2][p]First.[/p][p][/p][p]Second.[/p][list][*]One[*]Two[/list]";
-        assert_eq!(strip_bbcode(raw), "Title\nFirst.\n\nSecond.\n\nOne\nTwo");
+        assert_eq!(strip_bbcode(raw), "Title\nFirst.\n\nSecond.\nOne\nTwo");
+    }
+
+    #[test]
+    fn bbcode_list_items_stay_together() {
+        for raw in [
+            "[*]One\r\n[*]Two",
+            "[list][*][p]One[/p][/*][*][p]Two[/p][/*][/list]",
+            "[list][*][p]One\r\n[/p][/*][*][p]Two\r\n[/p][/*][/list]",
+        ] {
+            assert_eq!(strip_bbcode(raw), "One\nTwo", "{raw}");
+        }
+    }
+
+    #[test]
+    fn bbcode_code_keeps_indentation() {
+        let raw = "Run:[code]if x:\n    y()\n[/code]  Done[code]  z[/code]";
+        assert_eq!(strip_bbcode(raw), "Run:\nif x:\n    y()\nDone\n  z");
+        assert_eq!(strip_bbcode("[code]  a\n  b"), "  a\n  b");
+    }
+
+    #[test]
+    fn bbcode_table_cells_are_separated() {
+        let raw = "Specs[table]\n[tr]\n[th]OS[/th]\n[th]RAM[/th]\n[/tr]\n\
+                   [tr][td]Linux[/td][td]8 GB[/td][/tr][/table]";
+        assert_eq!(strip_bbcode(raw), "Specs\nOS | RAM\nLinux | 8 GB");
     }
 
     fn raw(json: &str) -> RawRequirements {
