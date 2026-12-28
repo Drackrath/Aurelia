@@ -407,7 +407,7 @@ impl SteamClient {
         let mut persona_stream = connection.on::<CMsgClientPersonaState>();
         let mut clan_stream = connection.on::<CMsgClientClanState>();
         let mut playing_stream = connection.on::<CMsgClientPlayingSessionState>();
-        // Notifications aren't buffered: only pushes from here on.
+        // Unbuffered; earlier pushes are requested below.
         let mut lock_stream =
             connection.on_notification::<CFamilyGroupsClient_NotifyRunningApps_Notification>();
         let mut stop_stream = connection.on::<CMsgClientSharedLibraryStopPlaying>();
@@ -445,8 +445,18 @@ impl SteamClient {
         let mut retry = tokio::time::interval(UNNAMED_RETRY_EVERY);
         retry.tick().await;
         let mut retries_left = UNNAMED_RETRIES;
+        // Runs alongside, never delaying the watcher.
+        let running_apps = self.request_running_apps();
+        tokio::pin!(running_apps);
+        let mut running_apps_asked = false;
         loop {
             tokio::select! {
+                asked = &mut running_apps, if !running_apps_asked => {
+                    running_apps_asked = true;
+                    if let Err(e) = asked {
+                        tracing::warn!("could not ask which family games are running: {e:#}");
+                    }
+                }
                 _ = retry.tick(), if retries_left > 0 => {
                     let ids = unnamed_friend_ids(&roster.read().expect("roster lock poisoned"));
                     if ids.is_empty() {

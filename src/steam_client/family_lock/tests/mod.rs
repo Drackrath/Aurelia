@@ -55,6 +55,10 @@ fn running_apps_are_recorded_per_session() {
     member.set_owner_steamid(LENDER);
     member.set_member_steamid(ME);
     app.playing_members.push(member);
+    // No player: not locked.
+    let mut idle = PlayingMember::new();
+    idle.set_owner_steamid(LENDER);
+    app.playing_members.push(idle);
     msg.running_apps.push(app);
     record_running_apps(-42, &msg);
     let stored = LOCKS.lock().unwrap().clone();
@@ -68,4 +72,11 @@ fn running_apps_are_recorded_per_session() {
         ))
     );
     assert_eq!(account_id(LENDER), (LENDER & 0xFFFF_FFFF) as u32);
+}
+
+#[test]
+fn running_apps_are_requested_for_the_family() {
+    let request = running_apps_request(12);
+    assert_eq!(request.family_groupid(), 12);
+    assert!(request.send_running_apps());
 }

@@ -3,7 +3,10 @@
 //! Steam pushes which family games are running; each copy has one player at a time.
 use super::*;
 use steam_vent_proto::steammessages_clientserver_2::CMsgClientSharedLibraryStopPlaying;
-use steam_vent_proto::steammessages_familygroups_steamclient::CFamilyGroupsClient_NotifyRunningApps_Notification;
+use steam_vent_proto::steammessages_familygroups_steamclient::{
+    CFamilyGroups_GetFamilyGroup_Request, CFamilyGroups_GetFamilyGroup_Response,
+    CFamilyGroupsClient_NotifyRunningApps_Notification,
+};
 
 /// Pushed family games in play.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,6 +36,8 @@ pub(crate) fn record_running_apps(
                     )
                 })
             })
+            // Without a player nothing is locked.
+            .filter(|(_, _, player)| *player != 0)
             .collect(),
     };
     tracing::debug!(?locks, "family running apps");
@@ -104,7 +109,30 @@ impl std::fmt::Display for LibraryInUse {
 
 impl std::error::Error for LibraryInUse {}
 
+/// Asks Steam to push the running apps.
+fn running_apps_request(family_groupid: u64) -> CFamilyGroups_GetFamilyGroup_Request {
+    let mut request = CFamilyGroups_GetFamilyGroup_Request::new();
+    request.set_family_groupid(family_groupid);
+    request.set_send_running_apps(true);
+    request
+}
+
 impl SteamClient {
+    /// Request games already in play.
+    ///
+    /// Subscribe first; the answer is a push.
+    pub(crate) async fn request_running_apps(&self) -> Result<()> {
+        let Some(family_groupid) = self.family_group_id().await? else {
+            return Ok(());
+        };
+        let _: CFamilyGroups_GetFamilyGroup_Response = self
+            .require_connection()?
+            .service_method(running_apps_request(family_groupid))
+            .await
+            .context("failed calling FamilyGroups.GetFamilyGroup")?;
+        Ok(())
+    }
+
     /// Lock state for this session.
     pub fn library_locks(&self) -> Option<LibraryLocks> {
         let session = self.connection.as_ref()?.session_id();
