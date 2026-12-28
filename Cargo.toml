@@ -57,7 +57,7 @@ encoding_rs = "0.8" # Web body charsets, as reqwest decodes them
 xz2 = "0.1"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 aes = "0.9"
-base64 = "0.22" # Encrypted file names in depot manifests
+base64 = "0.23" # Encrypted file names in depot manifests
 tempfile = "3" # Holds built Workshop chunks until they are sent
 zstd = { version = "0.13", default-features = false } # Workshop chunks for upload
 steam-cdn = { package = "aurelia-steam-cdn", version = "6.0.0" } # Fork on aurelia-steam-vent 0.9
