@@ -88,9 +88,10 @@ pub(crate) async fn cmd_join(args: JoinArgs, json: bool) -> Result<()> {
     let needs_presence = args.lobby.is_none()
         && args.connect.is_none()
         && friend.and_then(|f| f.game_lobby_id).is_none();
-    let presence = if needs_presence {
+    let presence_app = args.app.or(friend.and_then(|f| f.game_app_id));
+    let presence = if let (true, Some(app)) = (needs_presence, presence_app) {
         client
-            .friend_rich_presence(friend_id)
+            .friend_rich_presence(app, friend_id)
             .await
             .ok()
             .and_then(|pairs| pairs.into_iter().find(|(k, _)| k == "connect"))

@@ -524,6 +524,7 @@ pub(crate) struct AureliaworksArgs {
     pub mode: Option<StandInModeArg>,
     pub path: Option<String>,
     pub install: bool,
+    pub check_update: bool,
     pub stats_writes: Option<OnOffArg>,
     pub allow: Option<u32>,
     pub disallow: Option<u32>,
@@ -546,6 +547,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         mode,
         path,
         install,
+        check_update,
         stats_writes,
         allow,
         disallow,
@@ -636,17 +638,13 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         .as_deref()
         .filter(|_| config.aureliaworks_path.is_none())
         .and_then(|d| aurelia::launch::stand_in_download::installed_release(d.as_ref()));
+    let update = release_update(
+        check_update,
+        default_dir.as_deref(),
+        installed_release.as_deref(),
+    )
+    .await;
     if json {
-        let update = match default_dir.as_deref() {
-            Some(dir) => {
-                aurelia::launch::stand_in_download::check_update(
-                    dir.as_ref(),
-                    installed_release.as_deref(),
-                )
-                .await
-            }
-            None => Default::default(),
-        };
         print_json(&serde_json::json!({
             "aureliaworks": config.aureliaworks,
             "aureliaworks_mode": stand_in_mode_name(&config),
@@ -692,6 +690,17 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
     cli_println!("Ticket check: {check}");
     if let Some(tag) = &installed_release {
         cli_println!("Installed release: {tag}");
+    }
+    if let Some(tag) = &update.latest {
+        let note = match update.available {
+            Some(true) => " (update with `aurelia config aureliaworks --install`)",
+            Some(false) => " (up to date)",
+            None => "",
+        };
+        cli_println!("Latest release: {tag}{note}");
+    }
+    if let Some(error) = &update.error {
+        cli_eprintln!("Warning: update check failed: {error}");
     }
     if let Some(i) = &installed {
         let show = |p: &Option<std::path::PathBuf>| {
@@ -749,6 +758,20 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         cli_println!("Saved. Applies to the next launch.");
     }
     Ok(())
+}
+
+/// Skips the network unless asked.
+async fn release_update(
+    check: bool,
+    dir: Option<&str>,
+    installed: Option<&str>,
+) -> aurelia::launch::stand_in_download::UpdateCheck {
+    match dir.filter(|_| check) {
+        Some(dir) => {
+            aurelia::launch::stand_in_download::check_update(dir.as_ref(), installed).await
+        }
+        None => Default::default(),
+    }
 }
 
 /// `host`, `in-wine` or `auto`.

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::core::time::unix_to_ymd;
+use steam_vent_proto::steammessages_storebrowse_steamclient::store_item::trailers::AdaptiveTrailer;
 
 /// Human-facing store metadata for an app, sourced from the `StoreBrowse.GetItems`
 /// service method over the Steam CM connection (no HTTPS storefront API). This is
@@ -94,7 +95,7 @@ pub struct StoreLink {
     pub url: String,
 }
 
-/// A store trailer; video URL rarely present.
+/// A store trailer; `url` streams HLS.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct StoreTrailer {
     pub name: String,
@@ -162,6 +163,15 @@ pub struct StoreAppAssets {
     /// Small store capsule (`capsule_231x87`).
     #[serde(default)]
     pub small_capsule: Option<String>,
+    /// Main store capsule (`capsule_616x353`).
+    #[serde(default)]
+    pub main_capsule: Option<String>,
+    /// Portrait store capsule (`hero_capsule`).
+    #[serde(default)]
+    pub hero_capsule: Option<String>,
+    /// `hero_capsule` at 2x. `None`: no hashed 2x.
+    #[serde(default)]
+    pub hero_capsule_2x: Option<String>,
     /// Wide library hero background.
     pub hero: Option<String>,
     /// Store-page background.
@@ -273,7 +283,7 @@ pub(super) fn store_item_to_app_info(item: &StoreItem, country: &str) -> StoreAp
         short_description: basic
             .map(|b| b.short_description().to_string())
             .unwrap_or_default(),
-        full_description: crate::web::store::strip_html(item.full_description()),
+        full_description: crate::web::store::strip_bbcode(item.full_description_bbcode()),
         developers: basic
             .map(|b| creator_names(&b.developers))
             .unwrap_or_default(),
@@ -411,6 +421,16 @@ pub(super) fn screenshot_url(fmt: &str, filename: &str) -> Option<String> {
     asset_url(fmt, filename)
 }
 
+/// Best-supported stream; HLS before DASH.
+fn trailer_stream(streams: &[AdaptiveTrailer]) -> Option<String> {
+    let named = |name: &str| streams.iter().find(|s| s.encoding() == name);
+    let best = named("hls_h264")
+        .or_else(|| named("dash_h264"))
+        .or_else(|| streams.first())?;
+    let path = best.cdn_path();
+    (!path.is_empty()).then(|| format!("https://video.steamstatic.com/store_trailers/{path}"))
+}
+
 pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
     let Some(trailers) = item.trailers.as_ref() else {
         return Vec::new();
@@ -420,14 +440,6 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
         .iter()
         .chain(trailers.other_trailers.iter())
         .map(|t| {
-            // Prefer the mp4 rendition at max quality.
-            let source = t
-                .trailer_max
-                .iter()
-                .chain(t.trailer_480p.iter())
-                .find(|s| s.type_().contains("mp4"))
-                .or_else(|| t.trailer_max.first())
-                .or_else(|| t.trailer_480p.first());
             // Thumbnail path is `<movie id>/<hash>/movie_600x337.jpg`.
             let movie_id = t
                 .screenshot_medium()
@@ -437,7 +449,7 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
             StoreTrailer {
                 name: t.trailer_name().to_string(),
                 movie_id,
-                url: source.and_then(|s| asset_url(t.trailer_url_format(), s.filename())),
+                url: trailer_stream(&t.adaptive_trailers),
                 thumbnail: asset_url(t.trailer_url_format(), t.screenshot_medium()),
             }
         })
@@ -446,8 +458,9 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
 
 /// Resolve a `StoreItem`'s artwork URLs. Each is built from the StoreBrowse
 /// `assets` block (`asset_url_format` with the asset filename substituted for
-/// `${FILENAME}`) when available, otherwise from Steam's conventional per-appid
-/// CDN paths so the caller always gets a usable URL.
+/// `${FILENAME}`) when available. Without that block, Steam's conventional
+/// per-appid CDN paths are used; with it, art it leaves out is `None`, because
+/// those paths return 404 for newer apps on every CDN host.
 pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
     let appid = item.appid();
     let assets = item.assets.as_ref();
@@ -468,7 +481,9 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
     };
     let cdn =
         |file: &str| format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/{file}");
-    let pick = |native: Option<String>, fallback: &str| native.or_else(|| Some(cdn(fallback)));
+    let pick = |native: Option<String>, fallback: &str| {
+        native.or_else(|| fmt.is_empty().then(|| cdn(fallback)))
+    };
 
     StoreAppAssets {
         header: pick(assets.and_then(|a| from_fmt(a.header())), "header.jpg"),
@@ -477,17 +492,29 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
             "capsule_231x87.jpg",
         ),
         capsule: pick(
-            assets.and_then(|a| from_fmt(a.library_capsule_2x())),
+            assets.and_then(|a| {
+                from_fmt(a.library_capsule_2x()).or_else(|| from_fmt(a.library_capsule()))
+            }),
             "library_600x900_2x.jpg",
         ),
+        main_capsule: pick(
+            assets.and_then(|a| from_fmt(a.main_capsule())),
+            "capsule_616x353.jpg",
+        ),
+        hero_capsule: pick(
+            assets.and_then(|a| from_fmt(a.hero_capsule())),
+            "hero_capsule.jpg",
+        ),
+        hero_capsule_2x: assets.and_then(|a| from_fmt(a.hero_capsule_2x())),
         hero: pick(
-            assets.and_then(|a| from_fmt(a.library_hero_2x())),
+            assets
+                .and_then(|a| from_fmt(a.library_hero_2x()).or_else(|| from_fmt(a.library_hero()))),
             "library_hero.jpg",
         ),
-        background: pick(
-            assets.and_then(|a| from_fmt(a.page_background())),
-            "page_bg_generated_v6b.jpg",
-        ),
+        // Often unlisted, yet still served.
+        background: assets
+            .and_then(|a| from_fmt(a.page_background()))
+            .or_else(|| Some(cdn("page_bg_generated_v6b.jpg"))),
         // StoreBrowse has no logo field; use the conventional CDN URL.
         logo: Some(cdn("logo.png")),
     }
@@ -639,3 +666,6 @@ pub(super) fn store_app_type_label(t: EStoreAppType) -> String {
     }
     .to_string()
 }
+
+#[cfg(test)]
+mod tests;

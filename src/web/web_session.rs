@@ -22,6 +22,10 @@ pub struct WebSession {
     http: reqwest::Client,
     steam_id: u64,
     sessionid: String,
+    /// `steamLoginSecure` value, URL-encoded.
+    login_secure: crate::core::secret::Secret,
+    /// Unix expiry; opaque tokens lack it.
+    expires_at: Option<u64>,
     /// `Cookie:` header; gains server cookies.
     cookie: std::sync::Arc<std::sync::Mutex<crate::core::secret::Secret>>,
 }
@@ -54,6 +58,10 @@ impl WebSession {
             http,
             steam_id,
             sessionid,
+            login_secure: login_secure.into(),
+            expires_at: crate::web::web_token::jwt_claims(web_access_token)
+                .ok()
+                .and_then(|c| c.get("exp")?.as_u64()),
             cookie: std::sync::Arc::new(std::sync::Mutex::new(cookie.into())),
         })
     }
@@ -61,6 +69,16 @@ impl WebSession {
     /// SteamID64 this session is authenticated as.
     pub fn steam_id(&self) -> u64 {
         self.steam_id
+    }
+
+    /// `steamLoginSecure` value; grants account access.
+    pub fn login_secure(&self) -> &crate::core::secret::Secret {
+        &self.login_secure
+    }
+
+    /// When Steam stops accepting it.
+    pub fn expires_at(&self) -> Option<u64> {
+        self.expires_at
     }
 
     /// Perform an authenticated GET and return the response body text. Maps Steam's
@@ -120,7 +138,8 @@ impl WebSession {
         let request = self
             .http
             .get(url)
-            .header(reqwest::header::COOKIE, cookie.expose());
+            .header(reqwest::header::COOKIE, cookie.expose())
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip");
         crate::core::net::send_with_retry(&self.http, request).await
     }
 
@@ -306,9 +325,46 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
     if let Some(e) = failed_status(status) {
         return Err(e.into());
     }
-    resp.text()
+    let gzip = resp
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|e| e.as_bytes().eq_ignore_ascii_case(b"gzip"));
+    let charset = charset_of(resp.headers());
+    let bytes = resp
+        .bytes()
         .await
-        .context("failed reading the response body")
+        .context("failed reading the response body")?;
+    body_text(&bytes, gzip, charset)
+}
+
+/// `Content-Type` charset, UTF-8 by default.
+fn charset_of(headers: &reqwest::header::HeaderMap) -> &'static encoding_rs::Encoding {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(';').find_map(|p| {
+                let (key, value) = p.split_once('=')?;
+                key.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then_some(value.trim())
+            })
+        })
+        .and_then(|c| encoding_rs::Encoding::for_label(c.trim_matches('"').as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8)
+}
+
+/// Body as text, gunzipped: reqwest is built without gzip.
+fn body_text(bytes: &[u8], gzip: bool, charset: &'static encoding_rs::Encoding) -> Result<String> {
+    let mut out = Vec::new();
+    let bytes = if gzip {
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes), &mut out)
+            .context("failed decoding the gzip response body")?;
+        &out
+    } else {
+        bytes
+    };
+    Ok(charset.decode(bytes).0.into_owned())
 }
 
 /// Typed error for remaining failure statuses.

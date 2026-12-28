@@ -303,8 +303,12 @@ impl Backend for Fake {
         Ok(())
     }
 
-    async fn friend_rich_presence(&self, steam_id: u64) -> Result<Vec<(String, String)>> {
-        if steam_id == SID + 1 {
+    async fn friend_rich_presence(
+        &self,
+        app_id: u32,
+        steam_id: u64,
+    ) -> Result<Vec<(String, String)>> {
+        if app_id == 480 && steam_id == SID + 1 {
             Ok(vec![("status".into(), "Lobby".into())])
         } else {
             bail!("Steam sent no rich presence for {steam_id}")

@@ -340,6 +340,7 @@ impl SteamClient {
             .ok()
             .and_then(|raw| super::manifests::user_config_language(&raw));
         let explicit_language = chosen_language.is_some();
+        let language_known = explicit_language || manifest_language.is_some();
         let wanted_language = chosen_language.unwrap_or_else(|| {
             crate::core::locale::pick_install_language(
                 manifest_language.as_deref(),
@@ -430,6 +431,26 @@ impl SteamClient {
                     };
                     let resolved_value = steam_vdf_parser::Value::Obj(resolved.rows.clone());
                     let depots_val = Some(&resolved_value);
+                    let wanted_language = if language_known {
+                        wanted_language
+                    } else {
+                        let kept = client_clone
+                            .keep_installed_language(
+                                appid,
+                                dlc_parent,
+                                &resolved.rows,
+                                &recorded,
+                                wanted_language,
+                            )
+                            .await;
+                        match kept {
+                            Ok(language) => language,
+                            Err(error) => {
+                                emit_failed_err(&tx, "installed language", &error).await;
+                                return;
+                            }
+                        }
+                    };
                     recorded_language = super::language::recorded_language(
                         &resolved.rows,
                         appid,

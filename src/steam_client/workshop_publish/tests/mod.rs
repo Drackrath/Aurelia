@@ -1,4 +1,5 @@
 use super::*;
+use protobuf::Message;
 use std::sync::{Arc, Mutex};
 use steam_vent_proto::steammessages_depotbuilder_steamclient::ccontent_builder_get_missing_depot_chunks_response::Chunks;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -75,7 +76,7 @@ impl UploadService for FakeSteam {
     async fn init(&self, _: u32, _: u64) -> Result<CContentBuilder_InitDepotBuild_Response> {
         let mut out = CContentBuilder_InitDepotBuild_Response::new();
         out.set_aes_key(vec![3; 32]);
-        out.set_url_host(self.host.clone());
+        out.set_deprecated_url_host(self.host.clone());
         out.set_baseline_manifestid(77);
         out.set_chunk_size(4);
         Ok(out)
@@ -189,10 +190,10 @@ fn plan_reads_newer_fields() {
     assert!(plan(&init).is_err(), "no key");
     init.set_aes_key(vec![1; 32]);
     assert!(plan(&init).is_err(), "no host");
-    let fields = init.special_fields.mut_unknown_fields();
-    fields.add_varint(init_field::METHOD, 7);
-    fields.add_length_delimited(init_field::CHUNK_HOST, b"chunks".to_vec());
-    fields.add_length_delimited(init_field::MANIFEST_HOST, b"manifests".to_vec());
+    // Raw tags pin the wire numbers.
+    let mut wire = init.write_to_bytes().unwrap();
+    wire.extend_from_slice(b"\x60\x07\x7a\x06chunks\x82\x01\x09manifests");
+    let init = CContentBuilder_InitDepotBuild_Response::parse_from_bytes(&wire).unwrap();
     let got = plan(&init).unwrap();
     assert_eq!(
         (&*got.manifest_host, &*got.chunk_host),
@@ -201,9 +202,8 @@ fn plan_reads_newer_fields() {
     assert_eq!(base_url(&got.chunk_host), "https://chunks");
     let mut other = CContentBuilder_InitDepotBuild_Response::new();
     other.set_aes_key(vec![1; 32]);
-    other.set_url_host("h".into());
-    let fields = other.special_fields.mut_unknown_fields();
-    fields.add_varint(init_field::METHOD, 5);
+    other.set_deprecated_url_host("h".into());
+    other.set_compression_method(5);
     assert!(plan(&other).is_err(), "old chunk format");
 }
 

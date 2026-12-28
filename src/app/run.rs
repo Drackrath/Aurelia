@@ -423,6 +423,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             context,
         } => cmd_inventory(app_id, user, context, json).await,
         Command::Wallet => cmd_wallet(json).await,
+        Command::WebSession => cmd_web_session(json).await,
         Command::Join {
             friend,
             connect,
@@ -728,6 +729,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 mode,
                 path,
                 install,
+                check_update,
                 stats_writes,
                 allow,
                 disallow,
@@ -742,6 +744,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                         mode,
                         path,
                         install,
+                        check_update,
                         steam_install,
                         ticket_check,
                         stats_writes,

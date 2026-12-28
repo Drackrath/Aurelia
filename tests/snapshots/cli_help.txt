@@ -63,6 +63,7 @@ Commands:
   chat            Send and read direct chat messages
   inventory       Your Steam inventory for a game, or another user's
   wallet          Show your Steam Wallet balance
+  web-session     Get a browser login for Steam's websites
   join            Join a friend's game or lobby
   microtxn        Approve in-game purchases without the overlay
   overlay         Show a stand-in game's overlay requests in a launcher
@@ -522,6 +523,9 @@ Options:
 
       --install
           Download the latest aureliaworks release from GitHub and install it into Aurelia's own directory: the 64-bit and 32-bit .so files (Linux only), the 64-bit Wine DLL and its helper. Every file is checked against the release's SHA256SUMS before any is installed. Run it again to update. Does not turn the stand-in on; add `on` or `auto` for that. Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup.
+
+      --check-update
+          Ask GitHub for the latest aureliaworks release and report whether it differs from the installed one. The answer is cached for an hour; the lookup gives up after 10 seconds. Without this flag nothing is looked up, and `latest_release` and `update_available` are null in the JSON output.
 
       --steam-install <host|in-wine|auto>
           Which Steam install stand-in launches pair with. `in-wine`: Aurelia's in-Wine Steam prefix (its steamclient DLLs are shadowed with Proton-ready ones for the launch). `host`: the host Steam's compatdata prefix, with Proton installing Valve's steamclient files from the host Steam. `auto` (default): in-wine if installed, else host.
@@ -1561,7 +1565,7 @@ Options:
   -r, --restart-steam        Stop Steam where the install needs it closed, then restart it. A DLC, a reinstall or an interrupted install downloads with Steam open and closes it only to apply
   -d, --dry-run              Don't install — just report the estimated download and on-disk size and the language choices (from PICS, no files fetched). Pair with `--json` for tooling
   -l, --library <LIBRARY>    Steam library folder (drive/location) to install into. A library root containing a `steamapps` directory, as listed by `aurelia libraries`. Defaults to the configured `steam_library_path`
-      --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the manifest, Steam client or config language, falling back to English
+      --language <LANGUAGE>  Steam language to install, e.g. `german`. Must be one of the `languages` that `--dry-run --json` lists; recorded like a Steam language choice. Defaults to the installed game's language; a new install uses the Steam client or config language, else English
       --steam-deck           Also install the depots Steam installs only on a Steam Deck
       --dlcs <APP_ID>        Only these DLCs (comma-separated app ids)
       --skip-dlcs            Install the base game without DLCs
@@ -2771,6 +2775,25 @@ Options:
   -j, --json        Emit output (and errors) as JSON. Works with every command
   -v, --verbose...  Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
   -h, --help        Print help
+
+===== aurelia web-session =====
+Get a browser login for Steam's websites from Aurelia's own login, so a launcher can open the Steam store already signed in.
+
+With `--json`, prints `steam_id`, `steam_login_secure` and `expires_at` (Unix seconds, null if unknown). Set `steam_login_secure` unchanged as the `steamLoginSecure` cookie, Secure and HttpOnly, for store.steampowered.com, checkout.steampowered.com, steamcommunity.com and help.steampowered.com. It lasts about a day and the browser cannot renew it: run this again before it expires. `aurelia logout` does not clear cookies already set.
+
+The value gives access to the account on Steam's websites. Never log or share it. Without `--json` it is not printed.
+
+Usage: aurelia web-session [OPTIONS]
+
+Options:
+  -j, --json
+          Emit output (and errors) as JSON. Works with every command
+
+  -v, --verbose...
+          Increase log verbosity (repeatable: -v, -vv, -vvv). Without it only warnings and errors are logged. -v adds progress/debug logs and a launched game's own output; -vv/-vvv unmute the Steam networking stack so a stalled command shows where it is stuck. `RUST_LOG` / `AURELIA_LOG` override the logs
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 ===== aurelia wishlist =====
 Your wishlist, or a friend's

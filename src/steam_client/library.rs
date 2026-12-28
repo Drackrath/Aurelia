@@ -3,6 +3,7 @@
 //! Shares the parent's imports via `use super::*`.
 use super::*;
 use crate::core::acf;
+use crate::core::error::{ErrorKind, TypedError};
 
 /// Owned games, free licences included.
 /// Apps per artwork request.
@@ -21,11 +22,32 @@ pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwn
     }
 }
 
+/// Steam omits `game_count` when hidden.
+pub(crate) fn check_library_visible(
+    response: &CPlayer_GetOwnedGames_Response,
+    steam_id: u64,
+    own_id: u64,
+) -> std::result::Result<(), TypedError> {
+    if steam_id == own_id || response.game_count.is_some() || !response.games.is_empty() {
+        return Ok(());
+    }
+    Err(TypedError::new(
+        ErrorKind::PrivacyRestricted,
+        format!("Steam does not expose the games of {steam_id} to you"),
+    ))
+}
+
 impl SteamClient {
     pub async fn fetch_owned_games(&mut self) -> Result<Vec<OwnedGame>> {
-        let connection = self.require_connection()?;
+        let steam_id = u64::from(self.require_connection()?.steam_id());
+        let owned = self.user_owned_games(steam_id).await?;
+        save_library_cache(&owned, self.steam_id()).await.ok();
+        Ok(owned)
+    }
 
-        let steam_id = u64::from(connection.steam_id());
+    /// Any account's games, as their privacy settings allow.
+    pub async fn user_owned_games(&self, steam_id: u64) -> Result<Vec<OwnedGame>> {
+        let connection = self.require_connection()?;
         let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
@@ -37,6 +59,7 @@ impl SteamClient {
             "Player.GetOwnedGames returned {} games",
             response.games.len()
         );
+        check_library_visible(&response, steam_id, u64::from(connection.steam_id()))?;
 
         let mut owned: Vec<OwnedGame> = response
             .games
@@ -80,7 +103,6 @@ impl SteamClient {
             Err(e) => tracing::warn!("appinfo-less GetOwnedGames failed: {e:#}"),
         }
 
-        save_library_cache(&owned, self.steam_id()).await.ok();
         Ok(owned)
     }
 

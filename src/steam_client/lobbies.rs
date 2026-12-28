@@ -1,4 +1,5 @@
 //! Steam lobbies over CM matchmaking messages.
+use super::rich_presence::AppRouted;
 use super::*;
 use steam_vent_proto::steammessages_clientserver_mms::cmsg_client_mmsget_lobby_list::Filter;
 use steam_vent_proto::steammessages_clientserver_mms::{
@@ -7,7 +8,7 @@ use steam_vent_proto::steammessages_clientserver_mms::{
     CMsgClientMMSJoinLobby, CMsgClientMMSJoinLobbyResponse, CMsgClientMMSLeaveLobby,
     CMsgClientMMSLeaveLobbyResponse, CMsgClientMMSLobbyChatMsg, CMsgClientMMSLobbyData,
     CMsgClientMMSLobbyGameServerSet, CMsgClientMMSSendLobbyChatMsg, CMsgClientMMSSetLobbyData,
-    CMsgClientMMSUserJoinedLobby, CMsgClientMMSUserLeftLobby,
+    CMsgClientMMSUserJoinedLobby, CMsgClientMMSUserLeftLobby, MMSKeyValuePair,
 };
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
@@ -63,6 +64,17 @@ pub fn decode_metadata(bytes: &[u8]) -> Metadata {
         }
     }
     out
+}
+
+/// Plain pairs, else the blob.
+fn read_metadata(blob: &[u8], pairs: &[MMSKeyValuePair]) -> Metadata {
+    if pairs.is_empty() {
+        return decode_metadata(blob);
+    }
+    pairs
+        .iter()
+        .map(|p| (p.name().to_owned(), p.value().to_owned()))
+        .collect()
 }
 
 /// One lobby member.
@@ -156,11 +168,11 @@ pub fn game_server_event(m: &CMsgClientMMSLobbyGameServerSet) -> LobbyEvent {
     }
 }
 
-fn members_of<'a>(list: impl Iterator<Item = (u64, &'a str, &'a [u8])>) -> Vec<LobbyMember> {
-    list.map(|(steam_id, name, meta)| LobbyMember {
+fn members_of<'a>(list: impl Iterator<Item = (u64, &'a str, Metadata)>) -> Vec<LobbyMember> {
+    list.map(|(steam_id, name, metadata)| LobbyMember {
         steam_id,
         name: name.to_owned(),
-        metadata: decode_metadata(meta),
+        metadata,
     })
     .collect()
 }
@@ -174,22 +186,26 @@ pub fn lobby_state(msg: &CMsgClientMMSLobbyData) -> LobbyState {
         lobby_type: msg.lobby_type(),
         flags: msg.lobby_flags(),
         num_members: msg.num_members(),
-        metadata: decode_metadata(msg.metadata()),
-        members: members_of(
-            msg.members
-                .iter()
-                .map(|m| (m.steam_id(), m.persona_name(), m.metadata())),
-        ),
+        metadata: read_metadata(msg.metadata_kv(), &msg.metadata),
+        members: members_of(msg.members.iter().map(|m| {
+            (
+                m.steam_id(),
+                m.persona_name(),
+                read_metadata(m.metadata_kv(), &m.metadata),
+            )
+        })),
     }
 }
 
 /// Join reply to our types.
 pub fn joined_lobby(msg: &CMsgClientMMSJoinLobbyResponse) -> JoinedLobby {
-    let members = members_of(
-        msg.members
-            .iter()
-            .map(|m| (m.steam_id(), m.persona_name(), m.metadata())),
-    );
+    let members = members_of(msg.members.iter().map(|m| {
+        (
+            m.steam_id(),
+            m.persona_name(),
+            read_metadata(m.metadata_kv(), &m.metadata),
+        )
+    }));
     JoinedLobby {
         enter_response: msg.chat_room_enter_response(),
         state: LobbyState {
@@ -199,7 +215,7 @@ pub fn joined_lobby(msg: &CMsgClientMMSJoinLobbyResponse) -> JoinedLobby {
             lobby_type: msg.lobby_type(),
             flags: msg.lobby_flags(),
             num_members: i32::try_from(members.len()).unwrap_or(i32::MAX),
-            metadata: decode_metadata(msg.metadata()),
+            metadata: read_metadata(msg.metadata_kv(), &msg.metadata),
             members,
         },
     }
@@ -215,7 +231,7 @@ pub fn listed_lobbies(msg: &CMsgClientMMSGetLobbyListResponse) -> Vec<LobbyState
             lobby_type: l.lobby_type(),
             flags: l.lobby_flags(),
             num_members: l.num_members(),
-            metadata: decode_metadata(l.metadata()),
+            metadata: read_metadata(l.metadata_kv(), &l.metadata),
             ..LobbyState::default()
         })
         .collect()
@@ -232,10 +248,10 @@ impl SteamClient {
         req.set_app_id(app_id);
         req.set_lobby_type(lobby_type);
         req.set_max_members(max);
-        req.set_metadata(encode_metadata(&[]));
+        req.set_metadata_kv(encode_metadata(&[]));
         let res: CMsgClientMMSCreateLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("create"))?;
         Ok((res.eresult(), res.steam_id_lobby()))
@@ -247,7 +263,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         let res: CMsgClientMMSJoinLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("join"))?;
         Ok(joined_lobby(&res))
@@ -260,7 +276,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         let res: CMsgClientMMSLeaveLobbyResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("leave"))?;
         Ok(res.eresult())
@@ -286,7 +302,7 @@ impl SteamClient {
         }
         let res: CMsgClientMMSGetLobbyListResponse = self
             .require_connection()?
-            .job(req)
+            .job(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("list"))?;
         Ok((res.eresult(), listed_lobbies(&res)))
@@ -301,9 +317,9 @@ impl SteamClient {
         req.set_max_members(update.max_members);
         req.set_lobby_type(update.lobby_type);
         req.set_lobby_flags(update.flags);
-        req.set_metadata(encode_metadata(&update.metadata));
+        req.set_metadata_kv(encode_metadata(&update.metadata));
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("data update"))
     }
@@ -314,7 +330,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         req.set_lobby_message(message);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("chat"))
     }
@@ -326,7 +342,7 @@ impl SteamClient {
         req.set_steam_id_lobby(lobby);
         req.set_steam_id_user_invited(friend);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("invite"))
     }
@@ -337,7 +353,7 @@ impl SteamClient {
         req.set_app_id(app_id);
         req.set_steam_id_lobby(lobby);
         self.require_connection()?
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(mms_error("data request"))
     }

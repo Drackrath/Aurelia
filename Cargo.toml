@@ -30,12 +30,12 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "que
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 steam-vdf-parser = "0.1.1" # Needed for raw binary PICS VDF parsing (not supported by keyvalues-serde or steam-vent yet)
-steam-vent = { package = "aurelia-steam-vent", version = "0.8.0" } # Fork with per-session logon IDs
-steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "0.6.1" } # proto is no longer re-exported as steam_vent::proto since 0.5; depend on it directly
+steam-vent = { package = "aurelia-steam-vent", version = "0.9.0" } # Fork with per-session logon IDs
+steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "0.7.0" } # proto is no longer re-exported as steam_vent::proto since 0.5; depend on it directly
 bytes = "1" # Raw message bodies for steam-vent decoders
 steam-vent-core = { package = "aurelia-steam-vent-core", version = "0.2" } # Name EncodableMessage for app-routed sends
 steam-vent-proto-common = { package = "aurelia-steam-vent-proto-common", version = "0.6.1" } # RpcMethod/RpcMessage traits, to hand-wire the CloudConfigStore RPC (library collections) not shipped in steam-vent-proto
-steam-vent-chat = { package = "aurelia-steam-vent-chat", version = "0.9.0" } # Fork on aurelia-steam-vent 0.8
+steam-vent-chat = { package = "aurelia-steam-vent-chat", version = "0.10.0" } # Fork on aurelia-steam-vent 0.9
 steamid-ng = "3" # Construct SteamIDs (from u64 / string) to pass to steam-vent-chat; matches steam-vent's steamid-ng
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "net", "io-util", "sync", "io-std", "process"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] } # Split the game server websocket
@@ -53,13 +53,14 @@ sha1 = { version = "0.11", features = ["oid"] } # oid for RSA PKCS#1 verify
 sha2 = "0.11" # Stand-in library hashes
 rsa = "0.10" # Verify ownership ticket signatures; matches steam-vent
 flate2 = "1"
+encoding_rs = "0.8" # Web body charsets, as reqwest decodes them
 xz2 = "0.1"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 aes = "0.9"
 base64 = "0.22" # Encrypted file names in depot manifests
 tempfile = "3" # Holds built Workshop chunks until they are sent
 zstd = { version = "0.13", default-features = false } # Workshop chunks for upload
-steam-cdn = { package = "aurelia-steam-cdn", version = "5.4.1" } # Fork on aurelia-steam-vent 0.8
+steam-cdn = { package = "aurelia-steam-cdn", version = "6.0.0" } # Fork on aurelia-steam-vent 0.9
 libc = "0.2"
 regex = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] } # Enumerate/kill aurelia processes for `kill`/`daemon`

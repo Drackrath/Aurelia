@@ -32,8 +32,8 @@ pub(crate) struct InstallArgs {
     pub(crate) library: Option<String>,
     /// Steam language to install, e.g. `german`. Must be one of the
     /// `languages` that `--dry-run --json` lists; recorded like a Steam
-    /// language choice. Defaults to the manifest, Steam client or config
-    /// language, falling back to English.
+    /// language choice. Defaults to the installed game's language; a new
+    /// install uses the Steam client or config language, else English.
     #[arg(long, value_name = "LANGUAGE")]
     pub(crate) language: Option<String>,
     /// Also install the depots Steam installs only on a Steam Deck.
