@@ -3,7 +3,7 @@
 /// Codename literal for `concat!`.
 macro_rules! codename {
     () => {
-        "Chaos Witch Quelaag"
+        "Great Grey Wolf Sif"
     };
 }
 
