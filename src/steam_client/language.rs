@@ -137,6 +137,48 @@ pub(crate) fn default_language(
     recorded_language(rows, app_id, platform, wanted, false).unwrap_or_else(|| "english".into())
 }
 
+/// Language of an unrecorded install.
+///
+/// `rows` are the base game's.
+pub(crate) fn unrecorded_language(
+    rows: &Obj<'_>,
+    app_id: u32,
+    installed: &HashMap<u64, u64>,
+    wanted: &str,
+) -> String {
+    if installed.is_empty() {
+        return wanted.to_string();
+    }
+    let tagged = |base: bool| -> Vec<String> {
+        let mut langs: Vec<String> = installed
+            .keys()
+            .filter_map(|depot| rows.get(&depot.to_string()))
+            .filter(|row| depots::required_depot(row, app_id) == base)
+            .filter_map(|row| depots::depot_language(row).map(str::to_ascii_lowercase))
+            .collect();
+        langs.sort();
+        langs
+    };
+    // Several: wanted, then English.
+    let pick = |langs: Vec<String>| {
+        [wanted, "english"]
+            .into_iter()
+            .find(|l| langs.iter().any(|have| have.eq_ignore_ascii_case(l)))
+            .map(str::to_string)
+            .or_else(|| langs.first().cloned())
+    };
+    pick(tagged(true))
+        .or_else(|| {
+            let platform = installed_platform(rows, installed);
+            let has_choice = !depot_languages(rows, app_id, platform).is_empty();
+            // English fallbacks are never recorded.
+            has_choice.then(|| "english".to_string())
+        })
+        // No base choice: ask installed DLC.
+        .or_else(|| pick(tagged(false)))
+        .unwrap_or_else(|| wanted.to_string())
+}
+
 /// Plan the depot swap for `language`.
 pub(crate) fn plan_language_switch(
     rows: &Obj<'_>,
@@ -285,6 +327,30 @@ pub(crate) fn remove_files(
 }
 
 impl SteamClient {
+    /// Installed language, else `wanted`.
+    ///
+    /// DLC follow their base game.
+    pub(crate) async fn keep_installed_language(
+        &self,
+        app_id: u32,
+        parent: Option<u32>,
+        rows: &Obj<'_>,
+        installed: &HashMap<u64, u64>,
+        wanted: String,
+    ) -> Result<String> {
+        if installed.is_empty() {
+            return Ok(wanted);
+        }
+        let Some(parent) = parent else {
+            return Ok(unrecorded_language(rows, app_id, installed, &wanted));
+        };
+        let base = self
+            .resolved_depots(parent)
+            .await
+            .with_context(|| format!("failed reading the language of base game {parent}"))?;
+        Ok(unrecorded_language(&base.rows, parent, installed, &wanted))
+    }
+
     /// Switch an installed game's language.
     ///
     /// Download new, delete old-only files.
