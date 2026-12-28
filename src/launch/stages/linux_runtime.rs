@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
-use crate::launch::linux_runtime::{
-    self, ContainerEnv, Located, Pick, Runtime, RuntimeChoice, libraries_for,
-};
+use crate::launch::linux_runtime::libraries_for;
+use crate::launch::linux_runtime::{self, ContainerEnv, Located, Pick, Runtime, RuntimeChoice};
 use crate::launch::{
     context::PipelineContext,
     error::{LaunchError, LaunchErrorKind},
@@ -191,14 +190,13 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         if skipped(ctx) || ctx.command_spec.is_none() {
             return Ok(());
         }
-        let install_dir = ctx
-            .app
-            .as_ref()
-            .and_then(|a| a.install_path.as_ref().map(PathBuf::from));
         let libraries = crate::library::library_roots_holding(|libraries| {
-            install_dir
+            let dir = ctx
+                .app
                 .as_ref()
-                .is_none_or(|dir| libraries.iter().any(|l| dir.starts_with(l)))
+                .and_then(|a| a.install_path.as_deref())
+                .map(Path::new);
+            dir.is_none_or(|dir| libraries.iter().any(|l| dir.starts_with(l)))
         })
         .await;
         let (located, extra_tools) = match ctx.linux_runtime.clone() {
@@ -221,7 +219,10 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         };
         let env = ContainerEnv {
             app_id: ctx.app_id,
-            install_dir,
+            install_dir: ctx
+                .app
+                .as_ref()
+                .and_then(|a| a.install_path.as_ref().map(PathBuf::from)),
             libraries,
             extra_tools,
             steam_root: steam_root(),

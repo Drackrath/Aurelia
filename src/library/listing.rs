@@ -82,10 +82,7 @@ pub async fn list_games(client: &mut SteamClient, request: ListRequest) -> Resul
     let (mut games, licence_types) = if request.licensed {
         load_licensed_library(client).await?
     } else {
-        (
-            load_library(client, None).await,
-            std::collections::HashMap::new(),
-        )
+        (load_library(client).await, std::collections::HashMap::new())
     };
     // Availability label, licence, then store.
     let app_type = |g: &crate::core::models::LibraryGame,

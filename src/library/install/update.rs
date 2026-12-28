@@ -67,7 +67,7 @@ pub async fn check_updates(client: &mut SteamClient) -> Result<UpdateReport> {
     if client.is_offline() {
         bail!("offline — connect to Steam to check for updates");
     }
-    let mut games = crate::library::account::load_library(client, None).await;
+    let mut games = crate::library::account::load_library(client).await;
     games.retain(|g| g.is_installed);
     if games.is_empty() {
         return Ok(UpdateReport::default());

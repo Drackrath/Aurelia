@@ -1175,9 +1175,7 @@ pub(crate) async fn cmd_config_clear_games(yes: bool, json: bool) -> Result<()> 
 
 /// Which platform payloads are installed: (linux, windows).
 async fn installed_platform_set(app_id: u32) -> Option<(bool, bool)> {
-    let installed = aurelia::library::scan_installed_app_info(Some(app_id))
-        .await
-        .ok()?;
+    let installed = aurelia::library::scan_installed_app(app_id).await.ok()?;
     let info = installed.get(&app_id)?;
     aurelia::library::platform::detect_installed_platform_set(&info.install_path.to_string_lossy())
 }

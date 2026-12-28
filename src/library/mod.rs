@@ -83,24 +83,23 @@ pub struct InstalledAppInfo {
     pub size_on_disk: u64,
 }
 
-/// `app`: the one app the caller needs. Steam's libraries are scanned first, and
-/// the drive probe runs only if they lack it.
-pub async fn scan_installed_app_info(app: Option<u32>) -> Result<HashMap<u32, InstalledAppInfo>> {
+/// [`scan_installed_app_info`] for callers that need one app: Steam's libraries
+/// are scanned first, and the drive probe runs only if they lack it.
+pub async fn scan_installed_app(app_id: u32) -> Result<HashMap<u32, InstalledAppInfo>> {
+    let installed = scan_libraries(&listed_library_roots().await).await;
+    if installed.contains_key(&app_id) {
+        return Ok(installed);
+    }
+    scan_installed_app_info().await
+}
+
+pub async fn scan_installed_app_info() -> Result<HashMap<u32, InstalledAppInfo>> {
     let config = load_launcher_config().await.ok();
 
     // Scan *every* standard Steam data root, not just the first that exists: a
     // machine can carry a leftover native `~/.steam` next to the Flatpak install
     // that actually holds the games, and only one of them lists the libraries.
-    let roots = steam_data_roots().await;
-    if let Some(app_id) = app {
-        let listed =
-            expand_library_roots_with(&roots, false, |p: &Path| std::fs::canonicalize(p)).await;
-        let installed = scan_libraries(&listed).await;
-        if installed.contains_key(&app_id) {
-            return Ok(installed);
-        }
-    }
-    let libraries = expand_library_roots(&roots).await;
+    let libraries = expand_library_roots(&steam_data_roots().await).await;
     tracing::debug!(
         "scanning {} librar(y/ies): {:?}",
         libraries.len(),
