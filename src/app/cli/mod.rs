@@ -555,6 +555,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: UmuCommand,
     },
+    /// Show, open or reset a game's Proton prefix.
+    Prefix {
+        #[command(subcommand)]
+        command: PrefixCommand,
+    },
     /// Manage per-game launch scripts.
     Scripts {
         #[command(subcommand)]

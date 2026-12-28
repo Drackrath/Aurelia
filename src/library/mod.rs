@@ -10,6 +10,7 @@ pub mod install;
 pub mod listing;
 pub mod local_library;
 pub mod platform;
+pub mod prefix;
 pub mod relocate;
 pub mod store;
 pub mod workshop;

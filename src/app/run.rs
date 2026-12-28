@@ -120,6 +120,8 @@ fn must_run_locally(cli: &Cli) -> bool {
             // `capabilities` describes this binary.
             Command::Kill
                 | Command::Capabilities { .. }
+                // `prefix open` needs this session's display.
+                | Command::Prefix { .. }
                 | Command::Daemon {
                     command: Some(DaemonCommand::Stop { .. } | DaemonCommand::List),
                     ..
@@ -912,6 +914,15 @@ async fn run(mut cli: Cli) -> Result<()> {
             UmuCommand::Status => cmd_umu_status(json).await,
             UmuCommand::Path { path, clear } => cmd_umu_path(path, clear, json).await,
             UmuCommand::Uninstall => cmd_umu_uninstall(json).await,
+        },
+        Command::Prefix { command } => match command {
+            PrefixCommand::Path { app_id } => cmd_prefix_path(app_id, json).await,
+            PrefixCommand::Open { app_id } => cmd_prefix_open(app_id, json).await,
+            PrefixCommand::Reset {
+                app_id,
+                backup,
+                yes,
+            } => cmd_prefix_reset(app_id, backup, yes, json).await,
         },
         Command::Scripts { command } => match command {
             ScriptsCommand::Dir => cmd_scripts_dir(json).await,

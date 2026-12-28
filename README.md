@@ -338,6 +338,7 @@ aurelia install <appid>           # download a game (--library <path> picks a dr
 aurelia update <appid>            # update it (verify / uninstall / move work alike)
 aurelia play <appid>              # launch it (--proton <runner>, --steam for DRM)
 aurelia proton install <runner>   # Linux: get a Proton or GE build
+aurelia prefix reset <appid>      # give it a fresh Proton prefix (path / open show it)
 aurelia cloud sync <appid>        # sync Steam Cloud saves
 aurelia config show               # inspect the configuration
 aurelia doctor                    # check servers, login, libraries, proxy (-v for details)
