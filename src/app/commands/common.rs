@@ -181,7 +181,7 @@ pub(crate) async fn web_access_with(
 }
 
 /// Build the merged owned + installed library.
-pub(crate) async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
+pub(crate) async fn load_library(client: &mut SteamClient, app: Option<u32>) -> Vec<LibraryGame> {
     let cached = load_library_cache().await.unwrap_or_default();
     let owned = if client.is_authenticated() {
         tracing::info!("Fetching owned games from Steam ...");
@@ -205,7 +205,7 @@ pub(crate) async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
         // the full library instead of only locally-installed games.
         aurelia::library::local_library::discover_local_owned_games().await
     };
-    let installed = scan_installed_app_info().await.unwrap_or_default();
+    let installed = scan_installed_app_info(app).await.unwrap_or_default();
     build_game_library(owned, installed, client.steam_id()).games
 }
 
@@ -236,7 +236,7 @@ pub(crate) async fn load_licensed_library(
             update_available: false,
         })
         .collect();
-    let installed = scan_installed_app_info().await.unwrap_or_default();
+    let installed = scan_installed_app_info(None).await.unwrap_or_default();
     let mut games = build_game_library(owned, installed, client.steam_id()).games;
     merge_family_shared(
         &mut games,
@@ -419,7 +419,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
 }
 
 pub(crate) async fn find_game(client: &mut SteamClient, app_id: u32) -> Result<LibraryGame> {
-    load_library(client)
+    load_library(client, Some(app_id))
         .await
         .into_iter()
         .find(|g| g.app_id == app_id)

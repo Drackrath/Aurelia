@@ -75,7 +75,7 @@ pub(crate) async fn cmd_check_updates(json: bool) -> Result<()> {
         bail!("offline — connect to Steam to check for updates");
     }
 
-    let mut games = load_library(&mut client).await;
+    let mut games = load_library(&mut client, None).await;
     games.retain(|g| g.is_installed);
     if games.is_empty() {
         if json {

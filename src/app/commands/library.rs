@@ -285,7 +285,7 @@ pub(crate) async fn cmd_list(args: ListArgs, json: bool) -> Result<()> {
         load_licensed_library(&mut client).await?
     } else {
         (
-            load_library(&mut client).await,
+            load_library(&mut client, None).await,
             std::collections::HashMap::new(),
         )
     };

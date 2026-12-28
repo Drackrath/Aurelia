@@ -255,7 +255,7 @@ pub(crate) async fn cmd_proton_anticheat(
         );
     }
     let app_id = kind.runtime_app_id();
-    let installed = aurelia::compat::anticheat::installed_runtimes().await;
+    let installed = aurelia::compat::anticheat::installed_runtimes(&[kind]).await;
     let already = installed.contains_key(&app_id);
     if !already {
         if !json {
@@ -278,7 +278,7 @@ pub(crate) async fn cmd_proton_anticheat(
         drive_progress(rx, json).await?;
         client.steam_restarted()?;
     }
-    let path = aurelia::compat::anticheat::installed_runtimes()
+    let path = aurelia::compat::anticheat::installed_runtimes(&[kind])
         .await
         .remove(&app_id)
         .with_context(|| format!("{} finished but was not found on disk", kind.runtime_name()))?;
