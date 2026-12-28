@@ -962,7 +962,6 @@ pub(crate) async fn cmd_play(
         let cfg = user_config.get_or_insert_with(Default::default);
         cfg.env_variables.insert(env.into(), line);
     }
-    let user_config = user_config.as_ref();
 
     // Report a silently overridden mode.
     let steam_forced = (!steam)
@@ -980,6 +979,12 @@ pub(crate) async fn cmd_play(
         if let Some(reason) = steam_forced {
             cli_println!("⚠ Steam is required for this game ({reason}); starting it anyway.");
         }
+        if user_config
+            .get_or_insert_with(Default::default)
+            .steam_launch_options
+        {
+            cli_println!("Launching with local Steam launch options...")
+        }
     }
     let announce_target: &(dyn Fn(Option<&str>) + Send + Sync) =
         &|proton: Option<&str>| match proton {
@@ -993,7 +998,7 @@ pub(crate) async fn cmd_play(
         .play_game(
             &game,
             proton_path.as_deref(),
-            user_config,
+            user_config.as_ref(),
             target.launch_option.as_deref(),
             (!json).then_some(&announce_target),
             aurelia::steam_client::LaunchFlags {

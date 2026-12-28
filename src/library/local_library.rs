@@ -111,7 +111,7 @@ pub async fn discover_local_launch_options() -> HashMap<u32, GameData> {
 }
 
 /// Discover any local launch options in Steam's config. When Aurelia doesn't
-/// have any launch options, Steam's options will be used as a fallback by default. 
+/// have any launch options, Steam's options will be used as a fallback by default.
 /// Aurelia's options will always take priority when both sources are available.
 ///
 /// This fallback can be controlled through the `steam-launch-options-fallback` config setting.
@@ -126,8 +126,6 @@ pub async fn scan_for_local_launch_options() -> anyhow::Result<UserConfigStore> 
             let ua = user_configs.entry(app_id).or_default();
             if ua.launch_options.is_empty()
                 && let Some(options) = config.local_launch_options
-                && crate::launch::stages::user_launch_options::parse_launch_options(&options)
-                    .is_ok()
             {
                 ua.launch_options = options;
                 ua.steam_launch_options = true;
@@ -242,7 +240,7 @@ pub struct GameData {
 
 /// Parse the `apps` blocks of a text `localconfig.vdf`, returning
 /// `appid -> GameData`. Every app id under an `apps` object is recorded
-/// (when none are listed, playtime becomes `0`, and launch options becomes None).
+/// (when none are listed, playtime defaults to `0` and launch options to None).
 fn parse_localconfig_apps(text: &str) -> HashMap<u32, GameData> {
     let mut result = HashMap::new();
     let mut path: Vec<String> = Vec::new();
@@ -273,7 +271,6 @@ fn parse_localconfig_apps(text: &str) -> HashMap<u32, GameData> {
             [key, value] => {
                 pending_key = None;
                 // Inside an apps/<appid> object, capture Playtime in minutes, plus any launch options.
-                // Any launch options found will be non-empty strings
                 if path.len() >= 2
                     && path[path.len() - 2].eq_ignore_ascii_case("apps")
                     && let Ok(app_id) = path[path.len() - 1].parse::<u32>()
