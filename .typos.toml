@@ -16,6 +16,8 @@ fo = "fo"
 # sic, Valve proto setters
 comparision = "comparision"
 settor = "settor"
+# sic, Valve proto field `rich_presense`
+presense = "presense"
 
 [files]
 extend-exclude = [
