@@ -96,7 +96,7 @@ pub enum PlayEvent {
         required: bool,
     },
     /// Progress of either install.
-    Install(InstallEvent),
+    Install(Box<InstallEvent>),
     /// The game uses Steam. Without `host_steam` none is installed.
     SteamWanted {
         host_steam: bool,
@@ -282,7 +282,7 @@ async fn ensure_pinned_build(
     };
     let mut installer = client.clone().with_steam_restart(true);
     let installed = install(&mut installer, request, &mut |e| {
-        on_event(PlayEvent::Install(e))
+        on_event(PlayEvent::Install(Box::new(e)))
     })
     .await;
     announce(if installed.is_ok() {
@@ -791,7 +791,7 @@ async fn update_before_launch(
             name: game.name.clone(),
             required,
         });
-        drive(rx, &mut |e| on_event(PlayEvent::Install(e)))
+        drive(rx, &mut |e| on_event(PlayEvent::Install(Box::new(e))))
             .await
             .map(drop)
     };

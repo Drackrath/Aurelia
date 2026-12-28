@@ -2,12 +2,16 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::Result;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::activity::InflightGuard;
-use super::proto::{self, SharedWriter};
-use super::{game_tcp, steamworks, transport};
+use super::proto::SharedWriter;
+use super::{game_tcp, steamworks};
+#[cfg(target_os = "linux")]
+use super::{proto, transport};
 
 /// Steamworks backend and push router.
 type Steamworks = (

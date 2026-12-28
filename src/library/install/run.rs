@@ -3,6 +3,7 @@
 use super::*;
 
 /// One install, fresh or resumed.
+#[derive(Clone, Default)]
 pub struct InstallRequest {
     pub app_id: u32,
     pub platform: Option<DepotPlatform>,

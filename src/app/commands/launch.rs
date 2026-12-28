@@ -33,7 +33,7 @@ fn play_reporter(json: bool, app_id: u32) -> OnPlayEvent {
         PlayEvent::Install(event) => printer
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .event(event),
+            .event(*event),
         PlayEvent::Status(message) if json => {
             eprint_json_line(&serde_json::json!({ "event": "message", "message": message }));
         }
