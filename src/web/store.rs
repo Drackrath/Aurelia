@@ -179,6 +179,12 @@ const BBCODE_TAGS: &[&str] = &[
     "dynamiclink",
 ];
 
+/// Tags that become a line break.
+const BBCODE_BREAKS: &[&str] = &[
+    "*", "br", "hr", "/p", "/h1", "/h2", "/h3", "/h4", "/h5", "/list", "/olist", "/quote", "/code",
+    "/table", "/tr",
+];
+
 /// Drop BBCode tags and image paths.
 pub fn strip_bbcode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -208,6 +214,8 @@ pub fn strip_bbcode(input: &str) -> String {
                     in_media = after.to_ascii_lowercase().contains("[/img]");
                 } else if name == "/img" {
                     in_media = false;
+                } else if BBCODE_BREAKS.contains(&name.split(['=', ' ']).next().unwrap_or("")) {
+                    out.push('\n');
                 }
                 rest = after;
             }
@@ -216,7 +224,14 @@ pub fn strip_bbcode(input: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.replace("\r\n", "\n").trim().to_string()
+    let mut text = String::with_capacity(out.len());
+    for line in out.lines().map(str::trim) {
+        if !line.is_empty() || !text.ends_with("\n\n") {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    text.trim().to_string()
 }
 
 #[cfg(test)]
@@ -226,8 +241,14 @@ mod tests {
     #[test]
     fn strips_bbcode_but_keeps_brackets() {
         let text = "[h2]Hi[/h2]\r\n[img]{STEAM_APP_IMAGE}/a.png[/img][url=https://x.y]link[/url] [Beta] \\[b] [*]one";
-        assert_eq!(strip_bbcode(text), "Hi\nlink [Beta] [b] one");
+        assert_eq!(strip_bbcode(text), "Hi\n\nlink [Beta] [b]\none");
         assert_eq!(strip_bbcode("a [ b"), "a [ b");
+    }
+
+    #[test]
+    fn bbcode_becomes_paragraphs() {
+        let raw = "[h2]Title[/h2][p]First.[/p][p][/p][p]Second.[/p][list][*]One[*]Two[/list]";
+        assert_eq!(strip_bbcode(raw), "Title\nFirst.\n\nSecond.\n\nOne\nTwo");
     }
 
     fn raw(json: &str) -> RawRequirements {
