@@ -98,3 +98,19 @@ fn parses_minimal_v29_appinfo() {
     assert_eq!(app.name, "Test Game");
     assert_eq!(app.app_type, "game");
 }
+
+#[tokio::test]
+async fn finds_games_in_the_sharded_cache() {
+    use crate::core::appinfo::tests::shards::{Kv, write_shard};
+    let tmp = tempfile::tempdir().unwrap();
+    for (id, name, kind) in [(730, "Test Game", "Game"), (70, "Test Tool", "Tool")] {
+        std::fs::create_dir_all(tmp.path().join(format!("appcache/librarycache/{id}"))).unwrap();
+        let kv = Kv::default()
+            .text(&["appinfo", "common", "name"], name)
+            .text(&["appinfo", "common", "type"], kind);
+        write_shard(tmp.path(), id, kv);
+    }
+    let games = discover_from_root(tmp.path()).await;
+    let found: Vec<_> = games.iter().map(|g| (g.app_id, g.name.as_str())).collect();
+    assert_eq!(found, [(730, "Test Game")]);
+}

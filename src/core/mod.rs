@@ -1,4 +1,5 @@
 pub mod acf;
+pub mod appinfo;
 pub mod atomic;
 pub mod components;
 pub mod config;
