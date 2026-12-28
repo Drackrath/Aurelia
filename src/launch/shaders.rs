@@ -166,9 +166,12 @@ pub fn find_replayer(steam_roots: &[PathBuf]) -> Option<PathBuf> {
         return Some(PathBuf::from(p));
     }
     for root in steam_roots {
-        let p = root.join("ubuntu12_64").join("fossilize_replay");
-        if p.is_file() {
-            return Some(p);
+        // New client folder, then the old.
+        for dir in ["steamrt64", "ubuntu12_64"] {
+            let p = root.join(dir).join("fossilize_replay");
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     let path = std::env::var_os("PATH")?;

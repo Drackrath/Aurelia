@@ -23,7 +23,7 @@ fn data_only_root_is_not_installed() {
 
 #[test]
 fn root_with_client_files_is_installed() {
-    for rel in ["steam.sh", "ubuntu12_32/steam"] {
+    for rel in ["steam.sh", "steamrt64/steam", "ubuntu12_32/steam"] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("Steam");
         make_exec(&root.join(rel));

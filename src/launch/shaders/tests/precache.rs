@@ -121,6 +121,12 @@ fn replayer_override_wins() {
         find_replayer(&[tmp.path().to_path_buf()]),
         Some(tmp.path().join("ubuntu12_64/fossilize_replay"))
     );
+    // The current client's copy wins.
+    touch(&tmp.path().join("steamrt64/fossilize_replay"), b"");
+    assert_eq!(
+        find_replayer(&[tmp.path().to_path_buf()]),
+        Some(tmp.path().join("steamrt64/fossilize_replay"))
+    );
 }
 
 #[tokio::test]
