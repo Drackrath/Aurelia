@@ -92,3 +92,19 @@ fn install_excludes_path() {
     ));
     assert!(parse(&["--install", "--path", "x"]).is_err());
 }
+
+#[test]
+fn update_check_is_opt_in() {
+    let checks = |extra: &[&str]| {
+        let mut argv = vec!["aurelia", "config", "aureliaworks", "--json"];
+        argv.extend_from_slice(extra);
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Config {
+                command: ConfigCommand::Aureliaworks { check_update, .. },
+            } => check_update,
+            _ => panic!("expected aureliaworks"),
+        }
+    };
+    assert!(!checks(&[]));
+    assert!(checks(&["--check-update"]));
+}

@@ -523,6 +523,9 @@ Options:
       --install
           Download the latest aureliaworks release from GitHub and install it into Aurelia's own directory: the 64-bit and 32-bit .so files (Linux only), the 64-bit Wine DLL and its helper. Every file is checked against the release's SHA256SUMS before any is installed. Run it again to update. Does not turn the stand-in on; add `on` or `auto` for that. Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup.
 
+      --check-update
+          Ask GitHub for the latest aureliaworks release and report whether it differs from the installed one. The answer is cached for an hour; the lookup gives up after 10 seconds. Without this flag nothing is looked up, and `latest_release` and `update_available` are null in the JSON output.
+
       --steam-install <host|in-wine|auto>
           Which Steam install stand-in launches pair with. `in-wine`: Aurelia's in-Wine Steam prefix (its steamclient DLLs are shadowed with Proton-ready ones for the launch). `host`: the host Steam's compatdata prefix, with Proton installing Valve's steamclient files from the host Steam. `auto` (default): in-wine if installed, else host.
 
