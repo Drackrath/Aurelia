@@ -55,3 +55,19 @@ fn owned_games_bare_request_skips_appinfo() {
     assert!(!request.include_appinfo());
     assert!(!request.skip_unvetted_apps());
 }
+
+#[test]
+fn hidden_library_is_not_an_empty_one() {
+    use crate::core::error::ErrorKind;
+    let (own, other) = (76561198000000001, 76561198000000002);
+    let hidden = CPlayer_GetOwnedGames_Response::default();
+    let err = library::check_library_visible(&hidden, other, own).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::PrivacyRestricted);
+    assert!(library::check_library_visible(&hidden, own, own).is_ok());
+
+    let empty = CPlayer_GetOwnedGames_Response {
+        game_count: Some(0),
+        ..Default::default()
+    };
+    assert!(library::check_library_visible(&empty, other, own).is_ok());
+}
