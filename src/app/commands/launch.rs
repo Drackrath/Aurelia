@@ -934,7 +934,11 @@ pub(crate) async fn cmd_play(
         prefers_windows.then(|| launcher_config.proton_version.clone())
     });
 
-    let user_configs = load_user_configs().await?;
+    let user_configs = if launcher_config.steam_launch_options_fallback {
+        aurelia::library::local_library::scan_for_local_launch_options().await?
+    } else {
+        load_user_configs().await?
+    };
     let mut user_config = user_configs.get(&app_id).cloned();
     if let Some(mode) = target.steam_mode {
         apply_steam_mode(user_config.get_or_insert_with(Default::default), mode);

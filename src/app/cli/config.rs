@@ -154,9 +154,13 @@ pub(crate) enum ConfigCommand {
         mode: Option<OnOffArg>,
     },
     /// View or set whether Steam's local launch options for a game get used when Aurelia
-    /// has none set. 'on' (default) enables this; 'off' ignores launch options set in Steam.
+    /// has none set. `on` (default) scans for local launch options, and any that are found
+    /// from Steam's local config will be designated as such. `off` will ignore all launch
+    /// options found in Steam.
+    ///
+    /// When both sources have launch options, Aurelia's source will always take priority.
     SteamLaunchOptionsFallback {
-        /// 'on' or 'off'. Omit to print the current setting.
+        /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
     },
     /// View or set the stand-in steamclient.so.

@@ -379,7 +379,7 @@ pub(crate) async fn cmd_config_hide_uninstalled_launch_options(
     Ok(())
 }
 
-/// 'config steam-launch-options-fallback [on|off]'.
+/// `config steam-launch-options-fallback [on|off]`.
 pub(crate) async fn cmd_config_steam_launch_options_fallback(
     mode: Option<OnOffArg>,
     json: bool,
@@ -1363,7 +1363,12 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
 
     // The Steam-Wine knobs live in a separate per-game store (user_apps.json) from the
     // GameConfig fields above (config.json). Update whichever store each flag targets.
-    let mut user_configs = aurelia::core::config::load_user_configs().await?;
+    let mut cfg = load_launcher_config().await?;
+    let mut user_configs = if cfg.steam_launch_options_fallback {
+        aurelia::library::local_library::scan_for_local_launch_options().await?
+    } else {
+        aurelia::core::config::load_user_configs().await?
+    };
     let user_before = user_configs.get(&app_id).cloned();
     if clear {
         user_configs.remove(&app_id);
@@ -1391,7 +1396,6 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             .context("failed saving per-game config")?;
     }
 
-    let mut cfg = load_launcher_config().await?;
     let before = cfg.game_configs.get(&app_id).cloned();
     if clear {
         cfg.game_configs.remove(&app_id);
