@@ -676,7 +676,7 @@ impl SteamClient {
                 msg.set_steam_id_lobby(lobby);
                 msg.set_steam_id_new_owner(owner);
                 let reply: CMsgClientMMSSetLobbyOwnerResponse = connection
-                    .job(msg)
+                    .job(AppRouted { msg, app_id })
                     .await
                     .context("lobby owner change failed")?;
                 Ok((reply.eresult(), GameReply::Done))
@@ -699,7 +699,7 @@ impl SteamClient {
                     msg.game_server_ip = MessageField::some(address);
                 }
                 connection
-                    .send(msg)
+                    .send(AppRouted { msg, app_id })
                     .await
                     .map_err(|e| anyhow!("lobby game server update failed: {e}"))?;
                 Ok((OK, GameReply::Done))
@@ -710,7 +710,7 @@ impl SteamClient {
                 msg.set_steam_id_lobby(lobby);
                 msg.set_steam_id_lobby2(other);
                 connection
-                    .send(msg)
+                    .send(AppRouted { msg, app_id })
                     .await
                     .map_err(|e| anyhow!("lobby link failed: {e}"))?;
                 Ok((OK, GameReply::Done))

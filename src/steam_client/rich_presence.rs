@@ -3,7 +3,7 @@ use super::*;
 use crate::steam_client::binary_kv;
 use std::io::Write;
 use steam_vent::NetMessageHeader;
-use steam_vent_core::EncodableMessage;
+use steam_vent_core::{DecodableMessage, EncodableMessage, ReceivableMessage};
 use steam_vent_proto::steammessages_clientserver_2::{
     CMsgClientRichPresenceInfo, CMsgClientRichPresenceRequest, CMsgClientRichPresenceUpload,
 };
@@ -58,6 +58,35 @@ impl<M: RpcMessageWithKind + Send> steam_vent::SendableMessage for AppRouted<M> 
     }
 }
 
+/// Presence answer with its routing app.
+#[derive(Debug)]
+struct PresenceAnswer {
+    info: CMsgClientRichPresenceInfo,
+    app_id: Option<u32>,
+}
+
+impl PresenceAnswer {
+    /// False when routed to another app.
+    fn is_for(&self, app_id: u32) -> bool {
+        self.app_id.is_none_or(|id| id == 0 || id == app_id)
+    }
+}
+
+impl DecodableMessage for PresenceAnswer {
+    fn read_body(data: bytes::BytesMut, header: &NetMessageHeader) -> std::io::Result<Self> {
+        Ok(Self {
+            info: DecodableMessage::read_body(data, header)?,
+            app_id: header.source_app_id,
+        })
+    }
+}
+
+impl ReceivableMessage for PresenceAnswer {
+    type KindEnum = <CMsgClientRichPresenceInfo as RpcMessageWithKind>::KindEnum;
+    const KIND: Self::KindEnum = <CMsgClientRichPresenceInfo as RpcMessageWithKind>::KIND;
+    const IS_PROTOBUF: bool = true;
+}
+
 impl SteamClient {
     /// Replace the app's rich presence.
     pub async fn upload_rich_presence(
@@ -75,20 +104,26 @@ impl SteamClient {
     }
 
     /// A user's rich presence, from Steam.
-    pub async fn friend_rich_presence(&self, steam_id: u64) -> Result<Vec<(String, String)>> {
+    pub async fn friend_rich_presence(
+        &self,
+        app_id: u32,
+        steam_id: u64,
+    ) -> Result<Vec<(String, String)>> {
         let connection = self.require_connection()?;
-        let mut answers = connection
-            .on::<CMsgClientRichPresenceInfo>()
-            .filter_map(Result::ok);
+        let mut answers = connection.on::<PresenceAnswer>().filter_map(Result::ok);
         let mut req = CMsgClientRichPresenceRequest::new();
         req.steamid_request.push(steam_id);
         connection
-            .send(req)
+            .send(AppRouted { msg: req, app_id })
             .await
             .map_err(|e| anyhow!("rich presence request failed: {e}"))?;
         let wait = async {
-            while let Some(info) = answers.next().await {
-                let found = info
+            while let Some(answer) = answers.next().await {
+                if !answer.is_for(app_id) {
+                    continue;
+                }
+                let found = answer
+                    .info
                     .rich_presence
                     .iter()
                     .find(|rp| rp.steamid_user() == steam_id);

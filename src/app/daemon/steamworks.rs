@@ -1114,6 +1114,7 @@ pub trait Backend: Send + Sync + 'static {
     /// A user's rich presence.
     fn friend_rich_presence(
         &self,
+        app_id: u32,
         steam_id: u64,
     ) -> impl Future<Output = Result<Vec<(String, String)>>> + Send;
     /// Opens a web page, if possible.
@@ -2135,7 +2136,7 @@ async fn answer<B: Backend>(conn: &Conn<B>, req: &Request) -> (u8, Vec<u8>) {
             let Some(id) = f.u64() else {
                 return (status::MALFORMED, b"no steam id".to_vec());
             };
-            match conn.backend.friend_rich_presence(id).await {
+            match conn.backend.friend_rich_presence(conn.app_id, id).await {
                 Ok(pairs) => (status::OK, pairs_body(&pairs)),
                 Err(e) => failed(&e),
             }
@@ -2983,9 +2984,13 @@ impl Backend for DaemonBackend {
         client.upload_rich_presence(app_id, &pairs).await
     }
 
-    async fn friend_rich_presence(&self, steam_id: u64) -> Result<Vec<(String, String)>> {
+    async fn friend_rich_presence(
+        &self,
+        app_id: u32,
+        steam_id: u64,
+    ) -> Result<Vec<(String, String)>> {
         let client = authed_client().await.ok_or_else(not_logged_in)?;
-        client.friend_rich_presence(steam_id).await
+        client.friend_rich_presence(app_id, steam_id).await
     }
 
     async fn game_invite(&self, app_id: u32, friend: u64, connect: String) -> Result<()> {
