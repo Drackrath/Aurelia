@@ -1,5 +1,7 @@
 //! Vulkan shader pre-caching via `fossilize_replay`.
 
+pub mod replays;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

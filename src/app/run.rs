@@ -559,20 +559,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             skip_shaders,
             launch_timeout,
         } => {
-            let target = PlayTarget {
-                platform,
-                steam_mode,
-                steam_install,
-                no_ticket_check,
-                launch_option,
-                extra_args: Vec::new(),
-                launch_command_line: None,
-            };
-            let wait = PlayWait {
-                skip_shaders,
-                launch_timeout,
-            };
-            let run = crate::app::commands::launch::PlayRun {
+            let request = aurelia::launch::play::PlayRequest {
+                app_id,
+                platform: platform.map(Into::into),
                 proton,
                 windows,
                 native_engine,
@@ -584,8 +573,17 @@ async fn run(mut cli: Cli) -> Result<()> {
                 script,
                 no_script,
                 steam,
+                steam_mode: steam_mode.map(Into::into),
+                steam_install: steam_install.map(Into::into),
+                no_ticket_check,
+                launch_option,
+                extra_args: Vec::new(),
+                launch_command_line: None,
+                skip_shaders,
+                launch_timeout: launch_timeout.map(std::time::Duration::from_secs),
+                no_update,
             };
-            cmd_play(app_id, run, target, wait, no_update, json).await
+            cmd_play(request, json).await
         }
         Command::Shaders {
             app_id, skip: true, ..

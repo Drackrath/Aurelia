@@ -1,5 +1,5 @@
 use super::super::*;
-use aurelia::core::error::classify;
+use crate::core::error::classify;
 
 #[test]
 fn skips_only_that_games_replays() {
@@ -14,7 +14,7 @@ fn skips_only_that_games_replays() {
 #[test]
 fn a_launch_past_its_replay_is_left_alone() {
     let (_guard, cancel) = ReplayGuard::register(9_003);
-    let err = cmd_shaders_skip(9_003, true).unwrap_err();
+    let err = skip_replay(9_003).unwrap_err();
     assert_eq!(classify(&err).kind, ErrorKind::NotFound);
     assert!(!cancel.is_cancelled());
 }

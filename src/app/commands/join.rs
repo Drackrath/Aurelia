@@ -1,7 +1,7 @@
 //! `join`: follow a friend in.
 
 use crate::app::commands::common::*;
-use crate::app::commands::launch::{PlayRun, PlayTarget, PlayWait, cmd_play};
+use crate::app::commands::launch::cmd_play;
 use crate::app::daemon;
 use crate::app::daemon::JoinTarget;
 
@@ -130,30 +130,13 @@ pub(crate) async fn cmd_join(args: JoinArgs, json: bool) -> Result<()> {
             describe(&target)
         );
     }
-    let play = PlayTarget {
-        platform: None,
-        steam_mode: None,
-        steam_install: None,
-        no_ticket_check: false,
-        launch_option: None,
+    let request = aurelia::launch::play::PlayRequest {
+        app_id: app,
         extra_args: launch_args(&target),
         launch_command_line: Some(command_line(&target)),
+        ..Default::default()
     };
-    let wait = PlayWait {
-        skip_shaders: false,
-        launch_timeout: None,
-    };
-    let run = PlayRun {
-        proton: None,
-        windows: false,
-        native_engine: false,
-        umu: false,
-        umu_request: Default::default(),
-        script: None,
-        no_script: false,
-        steam: false,
-    };
-    cmd_play(app, run, play, wait, false, json).await
+    cmd_play(request, json).await
 }
 
 #[cfg(test)]

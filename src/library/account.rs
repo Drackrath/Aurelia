@@ -244,3 +244,11 @@ pub async fn steam_by_default(game: &LibraryGame) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests;
+
+/// What a want-Steam reason means.
+pub fn steam_wanted_text(reason: &str) -> &'static str {
+    match reason {
+        "steamstub" => "SteamStub DRM",
+        _ => "the Steamworks API",
+    }
+}

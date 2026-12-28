@@ -1,13 +1,11 @@
-//! Shader replays `shaders --skip` can reach.
+//! Shader replays another task can skip.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::ShaderCancel;
+use crate::core::error::{ErrorKind, TypedError};
 use anyhow::Result;
-use aurelia::core::error::{ErrorKind, TypedError};
-use aurelia::launch::shaders::ShaderCancel;
-
-use crate::app::commands::common::*;
 
 struct Entry {
     id: u64,
@@ -19,10 +17,10 @@ struct Entry {
 static REPLAYS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 /// Lists a command until dropped.
-pub(crate) struct ReplayGuard(u64);
+pub struct ReplayGuard(u64);
 
 impl ReplayGuard {
-    pub(crate) fn register(app_id: u32) -> (Self, ShaderCancel) {
+    pub fn register(app_id: u32) -> (Self, ShaderCancel) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let cancel = ShaderCancel::default();
@@ -57,21 +55,18 @@ fn skip(app_id: u32, replaying: impl Fn(&ShaderCancel) -> bool) -> bool {
     any
 }
 
-/// `aurelia shaders <app_id> --skip`.
-pub(crate) fn cmd_shaders_skip(app_id: u32, json: bool) -> Result<()> {
-    if !skip(app_id, ShaderCancel::is_replaying) {
-        return Err(TypedError::new(
-            ErrorKind::NotFound,
-            format!("no Vulkan shaders are being processed for app {app_id}"),
-        )
-        .into());
+/// Skip the shaders replaying for `app_id`.
+///
+/// Fails if none are; the game then starts as usual.
+pub fn skip_replay(app_id: u32) -> Result<()> {
+    if skip(app_id, ShaderCancel::is_replaying) {
+        return Ok(());
     }
-    if json {
-        print_result_line(serde_json::json!({ "app_id": app_id, "status": "skipped" }));
-    } else {
-        cli_println!("Skipped processing Vulkan shaders for app {app_id}.");
-    }
-    Ok(())
+    Err(TypedError::new(
+        ErrorKind::NotFound,
+        format!("no Vulkan shaders are being processed for app {app_id}"),
+    )
+    .into())
 }
 
 #[cfg(test)]

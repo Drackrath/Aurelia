@@ -12,7 +12,7 @@ pub(crate) use aurelia::core::fsutil::human_bytes;
 pub(crate) use aurelia::core::locale::{resolve_steam_country, resolve_steam_language};
 pub(crate) use aurelia::library::account::{
     find_game, load_library, load_licensed_library, merge_family_shared, require_licence,
-    steam_by_default, steam_wanted,
+    steam_by_default,
 };
 
 use aurelia::library::install::InstallEvent;
@@ -92,14 +92,6 @@ pub(crate) async fn authed_client() -> Result<SteamClient> {
 /// Web session for the web-surface commands.
 pub(crate) async fn web_access() -> Result<aurelia::web::web_session::WebSession> {
     aurelia::session::web_access(&restored_client().await?).await
-}
-
-/// What a want-Steam reason means.
-pub(crate) fn steam_wanted_text(reason: &str) -> &'static str {
-    match reason {
-        "steamstub" => "SteamStub DRM",
-        _ => "the Steamworks API",
-    }
 }
 
 /// Confirm action; honors `--yes`/`--json`.

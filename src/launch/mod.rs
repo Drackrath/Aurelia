@@ -7,6 +7,7 @@ pub mod game_process;
 pub mod launch_script;
 pub mod linux_runtime;
 pub mod pipeline;
+pub mod play;
 pub mod runners;
 pub mod shaders;
 pub mod stages;
