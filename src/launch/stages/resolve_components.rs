@@ -67,7 +67,7 @@ impl Runner for NativeRunner {
         // 32-bit natives need scout runtime libraries.
         #[cfg(target_os = "linux")]
         if ctx.linux_runtime.is_none() && needs_scout_libs(&program, install_dir) {
-            if let Some(libs) = scout_library_path() {
+            if let Some(libs) = scout_library_path().await {
                 let existing = env
                     .get("LD_LIBRARY_PATH")
                     .cloned()
@@ -82,7 +82,8 @@ impl Runner for NativeRunner {
             } else {
                 tracing::warn!(
                     "32-bit native game but no Steam scout runtime found; \
-                     libraries like libopenal.so.1 may be missing"
+                     libraries like libopenal.so.1 may be missing; \
+                     `aurelia install 1070560` adds it"
                 );
             }
         }
@@ -312,14 +313,37 @@ fn umu_native_command(
     })
 }
 
-/// The scout runtime's library search path, when installed.
+/// The scout runtime's library search path.
 #[cfg(target_os = "linux")]
-fn scout_library_path() -> Option<String> {
-    let runtime = crate::library::steam_root_candidates()
+async fn scout_library_path() -> Option<String> {
+    let client = crate::library::steam_root_candidates()
         .into_iter()
-        .map(|root| root.join("ubuntu12_32/steam-runtime"))
-        .find(|p| p.is_dir())?;
-    let joined = [
+        .find_map(|root| scout_libs_in(&root.join("ubuntu12_32/steam-runtime")));
+    if client.is_some() {
+        return client;
+    }
+    // The 64-bit client leaves a stub.
+    let libraries =
+        crate::library::library_roots_holding(|roots| scout_tool_libs(roots).is_some()).await;
+    scout_tool_libs(&libraries)
+}
+
+/// Libraries of the installed scout tool.
+#[cfg(target_os = "linux")]
+fn scout_tool_libs(libraries: &[PathBuf]) -> Option<String> {
+    use crate::launch::linux_runtime::{Runtime, locate};
+    scout_libs_in(&locate(Runtime::Scout, libraries)?.join("steam-runtime"))
+}
+
+/// Library search path of one runtime.
+///
+/// `None` without 32-bit libraries.
+#[cfg(target_os = "linux")]
+fn scout_libs_in(runtime: &Path) -> Option<String> {
+    if !runtime.join("usr/lib/i386-linux-gnu").is_dir() {
+        return None;
+    }
+    let dirs = [
         "lib/i386-linux-gnu",
         "usr/lib/i386-linux-gnu",
         "lib/x86_64-linux-gnu",
@@ -329,9 +353,8 @@ fn scout_library_path() -> Option<String> {
     .map(|d| runtime.join(d))
     .filter(|p| p.is_dir())
     .map(|p| p.to_string_lossy().into_owned())
-    .collect::<Vec<_>>()
-    .join(":");
-    (!joined.is_empty()).then_some(joined)
+    .collect::<Vec<_>>();
+    Some(dirs.join(":"))
 }
 
 /// Open the session log named by `key`.
