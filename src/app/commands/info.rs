@@ -1,7 +1,7 @@
 //! `info` command handlers.
 
 use crate::app::output::table::Table;
-use crate::app::steam_urls;
+use aurelia::web::steam_urls;
 
 use crate::app::commands::common::*;
 

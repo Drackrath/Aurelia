@@ -1,6 +1,6 @@
 use super::super::*;
-use aurelia::core::config::{ART_CACHE_TTL_SECS, ART_CACHE_VERSION, CachedArt};
-use aurelia::steam_client::StoreAppAssets;
+use crate::core::config::{ART_CACHE_TTL_SECS, ART_CACHE_VERSION, CachedArt};
+use crate::steam_client::StoreAppAssets;
 use std::collections::HashMap;
 
 const HASHED: &str =
@@ -64,8 +64,8 @@ fn only_missing_or_stale_art_is_fetched() {
     assert_eq!(art_to_fetch(&[1, 2, 3, 4], &cache, now), vec![2, 4]);
 }
 
-fn installed_at(path: &str) -> aurelia::core::models::LibraryGame {
-    aurelia::core::models::LibraryGame {
+fn installed_at(path: &str) -> crate::core::models::LibraryGame {
+    crate::core::models::LibraryGame {
         app_id: 2387900,
         name: "Lords of the Fallen Soundtrack".to_string(),
         install_path: Some(path.to_string()),
@@ -111,7 +111,7 @@ fn availability_wins_over_store_type() {
     let game = installed_at("/lib/steamapps/music/OST");
     let mut art = hashed(1);
     art.app_type = Some("Soundtrack".to_string());
-    art.status = Some(aurelia::steam_client::StoreStatus {
+    art.status = Some(crate::steam_client::StoreStatus {
         success: 15,
         ..Default::default()
     });
@@ -119,7 +119,7 @@ fn availability_wins_over_store_type() {
         library_app_type(&game, Some(&art)).as_deref(),
         Some("Removed")
     );
-    art.status = Some(aurelia::steam_client::StoreStatus {
+    art.status = Some(crate::steam_client::StoreStatus {
         success: 15,
         appid: 2387900,
         name: "OST".to_string(),
@@ -129,7 +129,7 @@ fn availability_wins_over_store_type() {
         library_app_type(&game, Some(&art)).as_deref(),
         Some("Delisted")
     );
-    art.status = Some(aurelia::steam_client::StoreStatus {
+    art.status = Some(crate::steam_client::StoreStatus {
         visible: true,
         ..Default::default()
     });

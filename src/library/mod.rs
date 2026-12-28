@@ -1,8 +1,11 @@
+pub mod account;
+pub mod art;
 pub mod backlog;
 pub mod cloud_sync;
 pub mod collections;
 pub mod depot_browser;
 pub mod local_library;
+pub mod platform;
 pub mod relocate;
 
 use crate::core::acf::extract_quoted_values;

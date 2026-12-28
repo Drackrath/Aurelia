@@ -1254,9 +1254,7 @@ pub(crate) async fn cmd_config_clear_games(yes: bool, json: bool) -> Result<()> 
 async fn installed_platform_set(app_id: u32) -> Option<(bool, bool)> {
     let installed = aurelia::library::scan_installed_app_info().await.ok()?;
     let info = installed.get(&app_id)?;
-    crate::app::commands::library::detect_installed_platform_set(
-        &info.install_path.to_string_lossy(),
-    )
+    aurelia::library::platform::detect_installed_platform_set(&info.install_path.to_string_lossy())
 }
 
 /// Absolute, tidied form of a `--prefix` dir.

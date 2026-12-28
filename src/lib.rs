@@ -5,6 +5,7 @@ pub mod core;
 pub mod launch;
 pub mod library;
 pub mod logging;
+pub mod session;
 pub mod steam_client;
 pub mod web;
 

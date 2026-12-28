@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aurelia::core::config::{experimental_enabled, load_session, save_session};
 use aurelia::core::error::{ErrorKind, Reported, TypedError, classify};
 use aurelia::core::models::QrEvent;
+use aurelia::session::Revocation;
 use aurelia::steam_client::SteamClient;
 
 /// Refuse an experimental command unless experimental features are enabled.
@@ -717,39 +718,8 @@ pub(crate) fn report_login_success(account: &str, json: bool) {
     }
 }
 
-/// Bound on the Steam revoke call.
-const REVOKE_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Token revocation result.
-enum Revocation {
-    Revoked,
-    NoToken,
-    Failed(String),
-}
-
-/// Revoke `token` at Steam, bounded.
-async fn revoke(token: &str) -> Revocation {
-    let attempt = async {
-        let mut client = restored_client().await?;
-        client.revoke_refresh_token(token).await
-    };
-    match tokio::time::timeout(REVOKE_TIMEOUT, attempt).await {
-        Ok(Ok(())) => Revocation::Revoked,
-        Ok(Err(e)) => Revocation::Failed(format!("{e:#}")),
-        Err(_) => Revocation::Failed("timed out".to_string()),
-    }
-}
-
 pub(crate) async fn cmd_logout(json: bool) -> Result<()> {
-    // Unreadable sessions still get deleted.
-    let revocation = match load_session().await {
-        Ok(session) => match session.refresh_token {
-            Some(token) => revoke(token.expose()).await,
-            None => Revocation::NoToken,
-        },
-        Err(e) => Revocation::Failed(format!("{e:#}")),
-    };
-    aurelia::core::config::delete_session().await?;
+    let revocation = aurelia::session::logout(restored_client()).await?;
     let token = match &revocation {
         Revocation::Revoked => "revoked",
         Revocation::NoToken => "none",

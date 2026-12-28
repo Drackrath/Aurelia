@@ -680,7 +680,7 @@ pub(crate) async fn cmd_play(
     #[cfg(target_os = "macos")]
     if target.platform.is_none() {
         let install_path = game.install_path.as_deref().unwrap_or_default();
-        if crate::app::commands::library::detect_installed_platform(install_path).as_deref()
+        if aurelia::library::platform::detect_installed_platform(install_path).as_deref()
             == Some(DepotPlatform::Windows.as_str())
         {
             target.steam_mode = Some(mac_steam_mode(target.steam_mode, proton.is_some())?);
