@@ -144,9 +144,91 @@ pub fn strip_html(input: &str) -> String {
         .to_string()
 }
 
+/// Formatting tags Steam descriptions use.
+const BBCODE_TAGS: &[&str] = &[
+    "*",
+    "b",
+    "i",
+    "u",
+    "p",
+    "c",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "hr",
+    "br",
+    "url",
+    "img",
+    "list",
+    "olist",
+    "quote",
+    "code",
+    "noparse",
+    "spoiler",
+    "strike",
+    "table",
+    "tr",
+    "th",
+    "td",
+    "video",
+    "previewyoutube",
+    "expand",
+    "carousel",
+    "dynamiclink",
+];
+
+/// Drop BBCode tags and image paths.
+pub fn strip_bbcode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let mut in_media = false;
+    while let Some(at) = rest.find('[') {
+        let (text, tail) = rest.split_at(at);
+        if !in_media {
+            out.push_str(text);
+        }
+        rest = &tail[1..];
+        // Backslash marks a literal bracket.
+        if !in_media && out.ends_with('\\') {
+            out.pop();
+            out.push('[');
+            continue;
+        }
+        let tag = tail[1..].split_once(']').filter(|(body, _)| {
+            let name = body.trim_start_matches('/');
+            let name = name.split(['=', ' ']).next().unwrap_or_default();
+            BBCODE_TAGS.contains(&name.to_ascii_lowercase().as_str())
+        });
+        match tag {
+            Some((body, after)) => {
+                let name = body.to_ascii_lowercase();
+                if name.starts_with("img") {
+                    in_media = after.to_ascii_lowercase().contains("[/img]");
+                } else if name == "/img" {
+                    in_media = false;
+                }
+                rest = after;
+            }
+            None if !in_media => out.push('['),
+            None => {}
+        }
+    }
+    out.push_str(rest);
+    out.replace("\r\n", "\n").trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_bbcode_but_keeps_brackets() {
+        let text = "[h2]Hi[/h2]\r\n[img]{STEAM_APP_IMAGE}/a.png[/img][url=https://x.y]link[/url] [Beta] \\[b] [*]one";
+        assert_eq!(strip_bbcode(text), "Hi\nlink [Beta] [b] one");
+        assert_eq!(strip_bbcode("a [ b"), "a [ b");
+    }
 
     fn raw(json: &str) -> RawRequirements {
         serde_json::from_str(json).unwrap()

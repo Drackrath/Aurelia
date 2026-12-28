@@ -69,3 +69,13 @@ fn lock_status_is_recorded_per_session() {
     );
     assert_eq!(account_id(LENDER), (LENDER & 0xFFFF_FFFF) as u32);
 }
+
+#[test]
+fn lock_push_decodes_with_its_kind() {
+    let mut msg = CMsgClientSharedLibraryLockStatus::new();
+    msg.set_own_library_locked_by(7);
+    let bytes = msg.write_to_bytes().unwrap();
+    let got = LockStatus::read_body(bytes[..].into(), &NetMessageHeader::default()).unwrap();
+    assert_eq!(got.0, msg);
+    assert_eq!(LockStatus::KIND.enum_value(), 9405);
+}

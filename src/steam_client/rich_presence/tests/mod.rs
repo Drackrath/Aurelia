@@ -95,3 +95,20 @@ fn presence_for_another_app_is_ignored() {
     assert!(routed(None).is_for(480));
     assert!(routed(Some(0)).is_for(480));
 }
+
+#[test]
+fn presence_reads_pairs_and_old_blob() {
+    use steam_vent_proto::steammessages_clientserver_2::cmsg_client_rich_presence_info::KV;
+    let old = pairs(&[("status", "old")]);
+    let mut rp = RichPresence::new();
+    assert_eq!(presence_pairs(&rp), Some(Vec::new()));
+    rp.mut_special_fields()
+        .mut_unknown_fields()
+        .add_length_delimited(RP_KV_FIELD, encode_kv(&old));
+    assert_eq!(presence_pairs(&rp), Some(old));
+    let mut kv = KV::new();
+    kv.set_key("status".into());
+    kv.set_value("new".into());
+    rp.rich_presense.push(kv);
+    assert_eq!(presence_pairs(&rp), Some(pairs(&[("status", "new")])));
+}

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::core::time::unix_to_ymd;
+use steam_vent_proto::steammessages_storebrowse_steamclient::store_item::trailers::AdaptiveTrailer;
 
 /// Human-facing store metadata for an app, sourced from the `StoreBrowse.GetItems`
 /// service method over the Steam CM connection (no HTTPS storefront API). This is
@@ -94,7 +95,7 @@ pub struct StoreLink {
     pub url: String,
 }
 
-/// A store trailer; video URL rarely present.
+/// A store trailer; `url` streams HLS.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct StoreTrailer {
     pub name: String,
@@ -282,7 +283,7 @@ pub(super) fn store_item_to_app_info(item: &StoreItem, country: &str) -> StoreAp
         short_description: basic
             .map(|b| b.short_description().to_string())
             .unwrap_or_default(),
-        full_description: crate::web::store::strip_html(item.full_description()),
+        full_description: crate::web::store::strip_bbcode(item.full_description_bbcode()),
         developers: basic
             .map(|b| creator_names(&b.developers))
             .unwrap_or_default(),
@@ -420,6 +421,16 @@ pub(super) fn screenshot_url(fmt: &str, filename: &str) -> Option<String> {
     asset_url(fmt, filename)
 }
 
+/// Best-supported stream; HLS before DASH.
+fn trailer_stream(streams: &[AdaptiveTrailer]) -> Option<String> {
+    let named = |name: &str| streams.iter().find(|s| s.encoding() == name);
+    let best = named("hls_h264")
+        .or_else(|| named("dash_h264"))
+        .or_else(|| streams.first())?;
+    let path = best.cdn_path();
+    (!path.is_empty()).then(|| format!("https://video.steamstatic.com/store_trailers/{path}"))
+}
+
 pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
     let Some(trailers) = item.trailers.as_ref() else {
         return Vec::new();
@@ -429,14 +440,6 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
         .iter()
         .chain(trailers.other_trailers.iter())
         .map(|t| {
-            // Prefer the mp4 rendition at max quality.
-            let source = t
-                .trailer_max
-                .iter()
-                .chain(t.trailer_480p.iter())
-                .find(|s| s.type_().contains("mp4"))
-                .or_else(|| t.trailer_max.first())
-                .or_else(|| t.trailer_480p.first());
             // Thumbnail path is `<movie id>/<hash>/movie_600x337.jpg`.
             let movie_id = t
                 .screenshot_medium()
@@ -446,7 +449,7 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
             StoreTrailer {
                 name: t.trailer_name().to_string(),
                 movie_id,
-                url: source.and_then(|s| asset_url(t.trailer_url_format(), s.filename())),
+                url: trailer_stream(&t.adaptive_trailers),
                 thumbnail: asset_url(t.trailer_url_format(), t.screenshot_medium()),
             }
         })
@@ -663,3 +666,6 @@ pub(super) fn store_app_type_label(t: EStoreAppType) -> String {
     }
     .to_string()
 }
+
+#[cfg(test)]
+mod tests;

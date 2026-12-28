@@ -36,11 +36,11 @@ fn join_reply_maps_members() {
     res.set_steam_id_owner(7);
     res.set_chat_room_enter_response(1);
     res.set_max_members(4);
-    res.set_metadata(encode_metadata(&pairs(&[("map", "dm1")])));
+    res.set_metadata_kv(encode_metadata(&pairs(&[("map", "dm1")])));
     let mut m = Member::new();
     m.set_steam_id(7);
     m.set_persona_name("Owner".into());
-    m.set_metadata(encode_metadata(&pairs(&[("ready", "1")])));
+    m.set_metadata_kv(encode_metadata(&pairs(&[("ready", "1")])));
     res.members.push(m);
     let joined = joined_lobby(&res);
     assert_eq!(joined.enter_response, 1);
@@ -48,6 +48,16 @@ fn join_reply_maps_members() {
     assert_eq!(joined.state.num_members, 1);
     assert_eq!(joined.state.metadata, pairs(&[("map", "dm1")]));
     assert_eq!(joined.state.members[0].metadata, pairs(&[("ready", "1")]));
+}
+
+#[test]
+fn plain_pairs_win_over_blob() {
+    let mut pair = MMSKeyValuePair::new();
+    pair.set_name("map".into());
+    pair.set_value("dm2".into());
+    let blob = encode_metadata(&pairs(&[("map", "dm1")]));
+    assert_eq!(read_metadata(&blob, &[pair]), pairs(&[("map", "dm2")]));
+    assert_eq!(read_metadata(&blob, &[]), pairs(&[("map", "dm1")]));
 }
 
 #[test]
