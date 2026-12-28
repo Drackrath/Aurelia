@@ -22,6 +22,7 @@ mod active;
 mod control;
 mod platform;
 mod run;
+mod sweep;
 mod update;
 mod versions;
 mod windows_build;
@@ -30,6 +31,7 @@ pub use active::*;
 pub use control::*;
 pub use platform::*;
 pub use run::*;
+pub use sweep::*;
 pub use update::*;
 pub use versions::*;
 

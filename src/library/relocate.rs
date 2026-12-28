@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
+pub mod game;
 pub mod plan;
 
 /// How a copy treats symlinks.

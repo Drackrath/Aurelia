@@ -1,4 +1,4 @@
-use super::super::*;
+use super::super::edit::settle_entry;
 
 use std::collections::HashMap;
 
@@ -27,8 +27,8 @@ fn real_changes_are_reported() {
 
 #[test]
 fn unknown_only_entries_are_kept() {
-    use aurelia::core::config::GameConfig;
-    use aurelia::core::models::UserAppConfig;
+    use crate::core::config::GameConfig;
+    use crate::core::models::UserAppConfig;
 
     let mut game = GameConfig::default();
     game.extra

@@ -1226,12 +1226,7 @@ pub fn peer_check(launched: Option<u32>, hello_app: u32) -> PeerCheck {
     }
 }
 
-/// Where a join goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JoinTarget {
-    Lobby(u64),
-    Connect(String),
-}
+pub use aurelia::launch::join::JoinTarget;
 
 /// Join request push payload.
 pub fn join_payload(friend: u64, target: &JoinTarget) -> Vec<u8> {

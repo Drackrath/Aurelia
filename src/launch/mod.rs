@@ -4,6 +4,7 @@ pub mod dll_provider_resolver;
 pub mod error;
 pub mod fixups;
 pub mod game_process;
+pub mod join;
 pub mod launch_script;
 pub mod linux_runtime;
 pub mod pipeline;
@@ -18,6 +19,7 @@ pub mod stand_in_guard;
 pub mod stand_in_install;
 pub mod stand_in_lib;
 pub mod stand_in_pe;
+pub mod stand_in_setup;
 #[cfg(target_os = "linux")]
 pub mod steamworks_overlay;
 

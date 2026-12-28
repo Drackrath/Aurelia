@@ -1,6 +1,7 @@
 //! Move, relink and import installs.
 
 use super::*;
+use aurelia::library::relocate::plan::Unify;
 
 pub(crate) async fn cmd_move(
     app_id: u32,
@@ -9,57 +10,21 @@ pub(crate) async fn cmd_move(
     unify: Option<UnifyArg>,
     json: bool,
 ) -> Result<()> {
-    use aurelia::library::relocate::plan::PrefixDirChange;
+    use aurelia::library::relocate::game::{MoveRequest, move_game};
 
     let client = authed_client().await?.with_steam_restart(restart_steam);
-
-    // Every check runs before Steam stops.
-    let plan = client
-        .plan_move(app_id, library.clone(), unify.map(Into::into))
-        .await
-        .with_context(|| format!("cannot move app {app_id}"))?;
-    let warnings = plan.warnings.clone();
-    let prefix_path = plan.prefix_path.clone();
-    let prefix_dir = plan.prefix_dir.clone();
-    let (links_copied, links_skipped) = (plan.links_copied, plan.links_skipped);
-    let kept_destination = plan.discard_source.is_some();
-    let unified = if kept_destination {
-        Some("destination")
-    } else if !plan.set_aside.is_empty() {
-        Some("source")
-    } else {
-        None
+    let request = MoveRequest {
+        app_id,
+        library: library.clone(),
+        unify: unify.map(Into::into),
     };
-    if !json {
-        for warning in &warnings {
-            cli_eprintln!("Warning: {warning}");
-        }
-    }
-
-    let rx = client
-        .move_install(plan)
-        .await
-        .with_context(|| format!("failed to start moving app {app_id}"))?;
-    drive_progress(rx, json)
-        .await
-        .with_context(|| format!("failed to move app {app_id}"))?;
-
-    // Launch must find the prefix.
-    if prefix_dir != PrefixDirChange::Keep {
-        let mut cfg = load_launcher_config().await?;
-        let entry = cfg.game_configs.entry(app_id).or_default();
-        entry.prefix_dir = match prefix_dir {
-            PrefixDirChange::Set(dir) => Some(dir),
-            _ => None,
-        };
-        if *entry == Default::default() {
-            cfg.game_configs.remove(&app_id);
-        }
-        cfg.save()
-            .await
-            .context("moved, but failed saving the prefix location")?;
-    }
-    let steam_restarted = client.steam_restarted()?;
+    let mut printer = ProgressPrinter::new(json);
+    let moved = move_game(&client, request, &mut |e| printer.event(e)).await?;
+    let kept_destination = moved.unified == Some(Unify::Destination);
+    let unified = moved.unified.map(|kept| match kept {
+        Unify::Destination => "destination",
+        Unify::Source => "source",
+    });
 
     if json {
         print_json(&serde_json::json!({
@@ -67,11 +32,11 @@ pub(crate) async fn cmd_move(
             "status": "moved",
             "unified": unified,
             "library": library.to_string_lossy(),
-            "steam_restarted": steam_restarted,
-            "prefix_path": prefix_path.map(|p| p.to_string_lossy().into_owned()),
-            "links_copied": links_copied,
-            "links_skipped": links_skipped,
-            "warnings": warnings,
+            "steam_restarted": moved.steam_restarted,
+            "prefix_path": moved.prefix_path.map(|p| p.to_string_lossy().into_owned()),
+            "links_copied": moved.links_copied,
+            "links_skipped": moved.links_skipped,
+            "warnings": moved.warnings,
         }));
     } else {
         if kept_destination {

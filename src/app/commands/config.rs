@@ -7,6 +7,7 @@ use crate::app::output::table::Table;
 use anyhow::{Context, Result};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::save_launcher_config;
+use aurelia::launch::stand_in_setup::{self, StandInMode};
 
 pub(crate) async fn cmd_config_show(_json: bool) -> Result<()> {
     // The launcher configuration is structured data; it always renders as JSON.
@@ -20,12 +21,11 @@ async fn view_or_set<T>(
     value: Option<T>,
     mutate: impl FnOnce(&mut aurelia::core::config::LauncherConfig, T),
 ) -> Result<(aurelia::core::config::LauncherConfig, bool)> {
-    let mut config = load_launcher_config().await?;
     let changed = value.is_some();
-    if let Some(v) = value {
-        mutate(&mut config, v);
-        save_launcher_config(&config).await?;
-    }
+    let config = match value {
+        Some(v) => aurelia::core::config::update_launcher_config(|c| mutate(c, v)).await?,
+        None => load_launcher_config().await?,
+    };
     Ok((config, changed))
 }
 
@@ -158,11 +158,7 @@ pub(crate) async fn cmd_config_country(country: Option<String>, json: bool) -> R
 pub(crate) async fn cmd_config_experimental(enabled: Option<bool>, json: bool) -> Result<()> {
     let (config, changed) = view_or_set(enabled, |c, value| c.experimental = value).await?;
     // The env var forces experimental on for a single run regardless of the file.
-    let env_override = std::env::var_os("AURELIA_EXPERIMENTAL").is_some_and(|v| {
-        let v = v.to_string_lossy();
-        let v = v.trim();
-        !v.is_empty() && !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false")
-    });
+    let env_override = aurelia::core::config::experimental_env_override();
     let effective = config.experimental || env_override;
 
     if json {
@@ -519,6 +515,16 @@ pub(crate) async fn cmd_config_linux_runtime_auto_install(
     Ok(())
 }
 
+impl From<StandInModeArg> for StandInMode {
+    fn from(arg: StandInModeArg) -> Self {
+        match arg {
+            StandInModeArg::On => Self::On,
+            StandInModeArg::Off => Self::Off,
+            StandInModeArg::Auto => Self::Auto,
+        }
+    }
+}
+
 /// `config aureliaworks` arguments.
 pub(crate) struct AureliaworksArgs {
     pub mode: Option<StandInModeArg>,
@@ -538,7 +544,7 @@ pub(crate) struct AureliaworksArgs {
 /// `config aureliaworks [on|off] [--path|--install]`.
 pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) -> Result<()> {
     // Move an old install folder first.
-    let _ = steamworks_default_dir();
+    let default_dir = stand_in_setup::default_dir();
     if let Some(app_id) = args.allow {
         let prompt = aurelia::launch::stand_in_guard::allow_prompt(app_id);
         confirm_write("allow an anti-cheat game", &prompt, args.yes, json)?;
@@ -578,7 +584,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
     };
     let reset_path = path.as_deref().is_some_and(|p| p.trim().is_empty());
     if matches!(mode, Some(StandInModeArg::On | StandInModeArg::Auto)) {
-        ensure_stand_in_installed(installed.is_some() || reset_path).await?;
+        stand_in_setup::require_installed(installed.is_some() || reset_path).await?;
     }
     let path_change = installed.is_some() || reset_path;
     let change = any.then_some((
@@ -600,8 +606,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
                 c.aureliaworks_steam_install = install.into();
             }
             if let Some(mode) = mode {
-                c.aureliaworks = matches!(mode, StandInModeArg::On);
-                c.aureliaworks_auto = matches!(mode, StandInModeArg::Auto);
+                StandInMode::from(mode).apply(c);
             }
             if let Some(writes) = writes {
                 c.aureliaworks_stats_writes = matches!(writes, OnOffArg::On);
@@ -610,13 +615,11 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
             if path {
                 c.aureliaworks_path = None;
             }
-            let allowed = &mut c.aureliaworks_allowed_protected;
-            if let Some(id) = allow.filter(|id| !allowed.contains(id)) {
-                allowed.push(id);
-                allowed.sort_unstable();
+            if let Some(id) = allow {
+                stand_in_setup::allow_protected(c, id, true);
             }
             if let Some(id) = disallow {
-                allowed.retain(|a| *a != id);
+                stand_in_setup::allow_protected(c, id, false);
             }
             if let Some(cloud_write) = cloud_write {
                 c.aureliaworks_cloud_write = matches!(cloud_write, OnOffArg::On);
@@ -627,17 +630,14 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         },
     )
     .await?;
-    let default_dir = steamworks_default_dir();
-    let effective_path = config
-        .aureliaworks_path
-        .clone()
-        .or_else(|| default_dir.clone());
+    let mode = StandInMode::of(&config);
+    let effective_path = config.aureliaworks_path.clone().or_else(|| {
+        default_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+    });
     let warning = aurelia::launch::stand_in_guard::switched_off_warning(&config);
-    // Only Aurelia's own folder has releases.
-    let installed_release = default_dir
-        .as_deref()
-        .filter(|_| config.aureliaworks_path.is_none())
-        .and_then(|d| aurelia::launch::stand_in_download::installed_release(d.as_ref()));
+    let installed_release = stand_in_setup::installed_release(&config);
     let update = release_update(
         check_update,
         default_dir.as_deref(),
@@ -647,7 +647,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
     if json {
         print_json(&serde_json::json!({
             "aureliaworks": config.aureliaworks,
-            "aureliaworks_mode": stand_in_mode_name(&config),
+            "aureliaworks_mode": mode.as_str(),
             "aureliaworks_path": config.aureliaworks_path,
             "effective_path": effective_path,
             "installed": installed.as_ref().map(|i| serde_json::json!({
@@ -672,10 +672,10 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         }));
         return Ok(());
     }
-    let label = match stand_in_mode_name(&config) {
-        "on" => "on (`play` loads the stand-in steamclient.so in a private namespace)",
-        "auto" => "auto (stand-in only while Valve's Steam client is not running)",
-        _ => "off",
+    let label = match mode {
+        StandInMode::On => "on (`play` loads the stand-in steamclient.so in a private namespace)",
+        StandInMode::Auto => "auto (stand-in only while Valve's Steam client is not running)",
+        StandInMode::Off => "off",
     };
     cli_println!("Stand-in steamclient.so: {label}");
     cli_println!(
@@ -718,7 +718,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
             "Checked: ELF/PE architecture and {} export OK",
             aurelia::launch::stand_in_lib::ENTRY_SYMBOL
         );
-        if stand_in_mode_name(&config) == "off" {
+        if mode == StandInMode::Off {
             cli_println!("Turn it on with `aurelia config aureliaworks on` (or `auto`).");
         }
     }
@@ -763,13 +763,11 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
 /// Skips the network unless asked.
 async fn release_update(
     check: bool,
-    dir: Option<&str>,
+    dir: Option<&std::path::Path>,
     installed: Option<&str>,
 ) -> aurelia::launch::stand_in_download::UpdateCheck {
     match dir.filter(|_| check) {
-        Some(dir) => {
-            aurelia::launch::stand_in_download::check_update(dir.as_ref(), installed).await
-        }
+        Some(dir) => aurelia::launch::stand_in_download::check_update(dir, installed).await,
         None => Default::default(),
     }
 }
@@ -784,95 +782,25 @@ pub(crate) fn steam_install_label(v: aurelia::core::models::StandInSteamInstall)
     }
 }
 
-/// `on`, `off` or `auto`.
-pub(crate) fn stand_in_mode_name(config: &aurelia::core::config::LauncherConfig) -> &'static str {
-    if config.aureliaworks {
-        "on"
-    } else if config.aureliaworks_auto {
-        "auto"
-    } else {
-        "off"
-    }
-}
-
-/// Resolves, checks, copies `input`.
+/// Installs a build; paths follow the client.
 fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolved> {
-    use aurelia::launch::stand_in_lib;
-    let dir = steamworks_default_dir().ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
     // Client cwd, not the daemon's.
     let cwd = crate::app::output::user_path(std::path::Path::new("."));
-    let home = aurelia::core::config::home_dir()?;
-    let mut found = stand_in_lib::resolve(input, &cwd, &home)?;
-    if !cfg!(target_os = "linux") {
-        // macOS runs only Wine games.
-        found.sdk64 = None;
-        found.sdk32 = None;
-        if found.win64.is_none() && found.win32.is_none() {
-            anyhow::bail!(
-                "no Windows steamclient DLL in {input}; on this OS the stand-in is the DLL \
-                 (build aureliaworks for x86_64-pc-windows-gnu)"
-            );
-        }
-    }
-    let installed = stand_in_lib::install(&found, std::path::Path::new(&dir))?;
-    aurelia::launch::stand_in_download::forget_release(std::path::Path::new(&dir))?;
-    Ok(installed)
+    stand_in_setup::install_build(input, &cwd)
 }
 
 /// Installs the latest aureliaworks release.
 async fn download_stand_in(json: bool) -> Result<aurelia::launch::stand_in_download::Installed> {
-    let dir = steamworks_default_dir().ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
     if !json {
         cli_println!("Downloading aureliaworks ...");
     }
     let mut on_progress = byte_progress_printer(json);
-    let done = aurelia::launch::stand_in_download::install_latest(
-        std::path::Path::new(&dir),
-        &mut on_progress,
-    )
-    .await;
+    let done = stand_in_setup::install_release(&mut on_progress).await;
     if !json {
         // Ends the progress line.
         cli_println!();
     }
     done
-}
-
-/// Error off Linux and macOS.
-const STAND_IN_UNSUPPORTED: &str =
-    "the aureliaworks stand-in runs on Linux, and on macOS for Wine games";
-
-/// `on` needs an installed library.
-async fn ensure_stand_in_installed(default_dir: bool) -> Result<()> {
-    let config = load_launcher_config().await?;
-    let dir = match default_dir {
-        false => aurelia::launch::stand_in_lib::configured_client_dir(&config)
-            .map(|d| d.to_string_lossy().into_owned()),
-        true => steamworks_default_dir(),
-    }
-    .ok_or_else(|| anyhow::anyhow!(STAND_IN_UNSUPPORTED))?;
-    let dir_path = std::path::Path::new(&dir);
-    let dll = aurelia::launch::stand_in_dll::resolve_wine_libs(dir_path).is_ok();
-    #[cfg(target_os = "linux")]
-    let so = aurelia::launch::steamworks_overlay::resolve_client_libs(dir_path).is_ok();
-    #[cfg(not(target_os = "linux"))]
-    let so = false;
-    if !so && !dll {
-        anyhow::bail!(
-            "no stand-in is installed in {dir}; add `--install` to download the latest release, \
-             or pass your own build with `--path <libsteamclient.so, steamclient.dll or \
-             checkout>`"
-        );
-    }
-    Ok(())
-}
-
-/// Default stand-in directory, Linux and macOS.
-fn steamworks_default_dir() -> Option<String> {
-    if !aurelia::launch::stand_in_guard::os_supported() {
-        return None;
-    }
-    aurelia::launch::stand_in_lib::default_client_dir().map(|d| d.to_string_lossy().into_owned())
 }
 
 /// Human form of a kbit/s limit.
@@ -1211,8 +1139,8 @@ pub(crate) async fn cmd_config_protons(json: bool) -> Result<()> {
 
 /// `config clear-games`: reset every game's per-game settings (both stores).
 pub(crate) async fn cmd_config_clear_games(yes: bool, json: bool) -> Result<()> {
-    let mut cfg = load_launcher_config().await?;
-    let mut user_configs = aurelia::core::config::load_user_configs().await?;
+    let cfg = load_launcher_config().await?;
+    let user_configs = aurelia::core::config::load_user_configs().await?;
     let ids: std::collections::BTreeSet<u32> = cfg
         .game_configs
         .keys()
@@ -1236,12 +1164,7 @@ pub(crate) async fn cmd_config_clear_games(yes: bool, json: bool) -> Result<()> 
         yes,
         json,
     )?;
-    cfg.game_configs.clear();
-    user_configs.clear();
-    cfg.save().await.context("failed saving game config")?;
-    aurelia::core::config::save_user_configs(&user_configs)
-        .await
-        .context("failed saving per-game config")?;
+    aurelia::core::config::clear_game_settings().await?;
     if json {
         print_json(&serde_json::json!({ "cleared": ids.len() }));
     } else {
@@ -1279,18 +1202,6 @@ fn absolute_prefix_dir(dir: std::path::PathBuf) -> Result<std::path::PathBuf> {
         anyhow::bail!("--prefix needs an absolute directory");
     }
     Ok(out)
-}
-
-/// Drop all-default entries; report real changes.
-fn settle_entry<T: Default + PartialEq>(
-    store: &mut std::collections::HashMap<u32, T>,
-    app_id: u32,
-    before: Option<T>,
-) -> bool {
-    if store.get(&app_id).is_some_and(|e| *e == T::default()) {
-        store.remove(&app_id);
-    }
-    store.get(&app_id) != before.as_ref()
 }
 
 /// `config game`: view or set a game's per-game launch settings.
@@ -1357,12 +1268,12 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
 
     // The Steam-Wine knobs live in a separate per-game store (user_apps.json) from the
     // GameConfig fields above (config.json). Update whichever store each flag targets.
-    let mut user_configs = aurelia::core::config::load_user_configs().await?;
-    let user_before = user_configs.get(&app_id).cloned();
-    if clear {
-        user_configs.remove(&app_id);
-    } else {
-        let ua = user_configs.entry(app_id).or_default();
+    use aurelia::core::config::{update_game_config, update_user_config};
+    let ua = update_user_config(app_id, |ua| {
+        if clear {
+            *ua = Default::default();
+            return;
+        }
         if let Some(sr) = steam_wine {
             ua.steam_wine_policy = sr.into();
         }
@@ -1377,20 +1288,14 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         } else if let Some(line) = launch_options {
             ua.launch_options = line.trim().to_string();
         }
-    }
-    let user_changed = settle_entry(&mut user_configs, app_id, user_before);
-    if user_changed {
-        aurelia::core::config::save_user_configs(&user_configs)
-            .await
-            .context("failed saving per-game config")?;
-    }
+    })
+    .await?;
 
-    let mut cfg = load_launcher_config().await?;
-    let before = cfg.game_configs.get(&app_id).cloned();
-    if clear {
-        cfg.game_configs.remove(&app_id);
-    } else {
-        let entry = cfg.game_configs.entry(app_id).or_default();
+    let entry = update_game_config(app_id, |entry| {
+        if clear {
+            *entry = Default::default();
+            return;
+        }
         if clear_proton {
             entry.forced_proton_version = None;
         } else if let Some(p) = proton {
@@ -1432,11 +1337,9 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         if let Some(choice) = linux_runtime {
             entry.linux_runtime = choice.into();
         }
-    }
-    let changed = settle_entry(&mut cfg.game_configs, app_id, before);
-    if changed {
-        cfg.save().await.context("failed saving game config")?;
-    }
+    })
+    .await?;
+    let cfg = load_launcher_config().await?;
     // `platform-switch-install switch`: fetch it now.
     let install_now = platform.is_some()
         && cfg.platform_switch_install == aurelia::core::config::PlatformSwitchInstall::Switch;
@@ -1448,8 +1351,6 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         false
     };
 
-    let entry = cfg.game_configs.get(&app_id).cloned().unwrap_or_default();
-    let ua = user_configs.get(&app_id).cloned().unwrap_or_default();
     let platforms = installed_platform_set(app_id).await;
     let platform_resolved = match platforms {
         Some((true, true)) => "linux + windows installed",

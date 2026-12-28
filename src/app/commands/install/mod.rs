@@ -4,7 +4,6 @@ use crate::app::cli::*;
 use crate::app::commands::common::*;
 
 use anyhow::{Context, Result, bail};
-use aurelia::core::config::load_launcher_config;
 use aurelia::core::error::{ErrorKind, TypedError, classify};
 use aurelia::core::models::DepotPlatform;
 use aurelia::library::backlog;

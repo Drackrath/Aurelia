@@ -2,6 +2,7 @@
 
 pub mod compat;
 pub mod core;
+pub mod doctor;
 pub mod launch;
 pub mod library;
 pub mod logging;

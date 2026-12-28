@@ -1,6 +1,6 @@
 use super::*;
-use aurelia::core::models::UserAppConfig;
-use aurelia::launch::stages::user_launch_options::{LaunchOptions, options_for};
+use crate::core::models::UserAppConfig;
+use crate::launch::stages::user_launch_options::{LaunchOptions, options_for};
 
 fn friend(app: Option<u32>, lobby: Option<u64>) -> Friend {
     Friend {
@@ -15,13 +15,12 @@ fn friend(app: Option<u32>, lobby: Option<u64>) -> Friend {
     }
 }
 
-fn args() -> JoinArgs {
-    JoinArgs {
+fn args() -> JoinRequest {
+    JoinRequest {
         friend: "Alice".into(),
         connect: None,
         lobby: None,
         app: None,
-        no_launch: false,
     }
 }
 
