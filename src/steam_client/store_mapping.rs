@@ -455,8 +455,9 @@ pub(super) fn store_trailers(item: &StoreItem) -> Vec<StoreTrailer> {
 
 /// Resolve a `StoreItem`'s artwork URLs. Each is built from the StoreBrowse
 /// `assets` block (`asset_url_format` with the asset filename substituted for
-/// `${FILENAME}`) when available, otherwise from Steam's conventional per-appid
-/// CDN paths so the caller always gets a usable URL.
+/// `${FILENAME}`) when available. Without that block, Steam's conventional
+/// per-appid CDN paths are used; with it, art it leaves out is `None`, because
+/// those paths return 404 for newer apps on every CDN host.
 pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
     let appid = item.appid();
     let assets = item.assets.as_ref();
@@ -477,7 +478,9 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
     };
     let cdn =
         |file: &str| format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/{file}");
-    let pick = |native: Option<String>, fallback: &str| native.or_else(|| Some(cdn(fallback)));
+    let pick = |native: Option<String>, fallback: &str| {
+        native.or_else(|| fmt.is_empty().then(|| cdn(fallback)))
+    };
 
     StoreAppAssets {
         header: pick(assets.and_then(|a| from_fmt(a.header())), "header.jpg"),
@@ -486,7 +489,9 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
             "capsule_231x87.jpg",
         ),
         capsule: pick(
-            assets.and_then(|a| from_fmt(a.library_capsule_2x())),
+            assets.and_then(|a| {
+                from_fmt(a.library_capsule_2x()).or_else(|| from_fmt(a.library_capsule()))
+            }),
             "library_600x900_2x.jpg",
         ),
         main_capsule: pick(
@@ -499,13 +504,14 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
         ),
         hero_capsule_2x: assets.and_then(|a| from_fmt(a.hero_capsule_2x())),
         hero: pick(
-            assets.and_then(|a| from_fmt(a.library_hero_2x())),
+            assets
+                .and_then(|a| from_fmt(a.library_hero_2x()).or_else(|| from_fmt(a.library_hero()))),
             "library_hero.jpg",
         ),
-        background: pick(
-            assets.and_then(|a| from_fmt(a.page_background())),
-            "page_bg_generated_v6b.jpg",
-        ),
+        // Often unlisted, yet still served.
+        background: assets
+            .and_then(|a| from_fmt(a.page_background()))
+            .or_else(|| Some(cdn("page_bg_generated_v6b.jpg"))),
         // StoreBrowse has no logo field; use the conventional CDN URL.
         logo: Some(cdn("logo.png")),
     }

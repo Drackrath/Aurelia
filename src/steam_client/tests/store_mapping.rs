@@ -86,6 +86,53 @@ fn missing_assets_fall_back_to_flat_cdn() {
         assets.small_capsule.as_deref(),
         Some("https://cdn.cloudflare.steamstatic.com/steam/apps/10/capsule_231x87.jpg")
     );
+    assert_eq!(
+        assets.main_capsule.as_deref(),
+        Some("https://cdn.cloudflare.steamstatic.com/steam/apps/10/capsule_616x353.jpg")
+    );
+    assert_eq!(
+        assets.hero_capsule.as_deref(),
+        Some("https://cdn.cloudflare.steamstatic.com/steam/apps/10/hero_capsule.jpg")
+    );
+    assert_eq!(assets.hero_capsule_2x, None);
+}
+
+#[test]
+fn art_the_assets_block_omits_is_none() {
+    let item = item_with_assets("steam/apps/3655690/${FILENAME}", "a1/header.jpg", "");
+    let assets = store_assets(&item);
+    assert!(assets.header.is_some());
+    assert_eq!(assets.small_capsule, None);
+    assert_eq!(assets.capsule, None);
+    assert_eq!(assets.main_capsule, None);
+    assert_eq!(assets.hero_capsule, None);
+    assert_eq!(assets.hero, None);
+    assert_eq!(
+        assets.background.as_deref(),
+        Some("https://cdn.cloudflare.steamstatic.com/steam/apps/3655690/page_bg_generated_v6b.jpg")
+    );
+}
+
+#[test]
+fn library_art_falls_back_to_1x() {
+    let mut item = item_with_assets("steam/apps/440/${FILENAME}", "", "");
+    let block = item.assets.as_mut().unwrap();
+    block.set_library_capsule("portrait.png".to_string());
+    block.set_library_hero("library_hero.jpg".to_string());
+    let base = "https://shared.steamstatic.com/store_item_assets/steam/apps/440";
+    let assets = store_assets(&item);
+    assert_eq!(assets.capsule, Some(format!("{base}/portrait.png")));
+    assert_eq!(assets.hero, Some(format!("{base}/library_hero.jpg")));
+
+    let block = item.assets.as_mut().unwrap();
+    block.set_library_capsule_2x("c/library_capsule_2x.jpg".to_string());
+    block.set_library_hero_2x("h/library_hero_2x.jpg".to_string());
+    let assets = store_assets(&item);
+    assert_eq!(
+        assets.capsule,
+        Some(format!("{base}/c/library_capsule_2x.jpg"))
+    );
+    assert_eq!(assets.hero, Some(format!("{base}/h/library_hero_2x.jpg")));
 }
 
 #[test]
