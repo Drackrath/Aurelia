@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
+use crate::launch::linux_runtime::libraries_for;
 use crate::launch::linux_runtime::{self, ContainerEnv, Located, Pick, Runtime, RuntimeChoice};
 use crate::launch::{
     context::PipelineContext,
@@ -101,7 +102,7 @@ impl PipelineStage for ResolveLinuxRuntimeStage {
         let Pick::Container(runtime) = pick else {
             return Ok(());
         };
-        let libraries = crate::library::all_library_roots().await;
+        let libraries = libraries_for(runtime).await;
         ctx.linux_runtime = find(runtime, choice != RuntimeChoice::Auto, &libraries)?;
         if ctx.linux_runtime.is_none() {
             report_host(ctx, "not-installed");
@@ -189,11 +190,19 @@ impl PipelineStage for ApplyLinuxRuntimeStage {
         if skipped(ctx) || ctx.command_spec.is_none() {
             return Ok(());
         }
-        let libraries = crate::library::all_library_roots().await;
+        let libraries = crate::library::library_roots_holding(|libraries| {
+            let dir = ctx
+                .app
+                .as_ref()
+                .and_then(|a| a.install_path.as_deref())
+                .map(Path::new);
+            dir.is_none_or(|dir| libraries.iter().any(|l| dir.starts_with(l)))
+        })
+        .await;
         let (located, extra_tools) = match ctx.linux_runtime.clone() {
             Some(located) => (located, Vec::new()),
             None => match tool_runtime(ctx).await {
-                Ok((runtime, root)) => match find(runtime, false, &libraries)? {
+                Ok((runtime, root)) => match find(runtime, false, &libraries_for(runtime).await)? {
                     Some(located) => (located, vec![root]),
                     None => {
                         report_host(ctx, "not-installed");

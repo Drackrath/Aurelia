@@ -122,11 +122,17 @@ pub fn runtime_env(
         .collect()
 }
 
-/// Installed runtimes in Linux Steam libraries.
-pub async fn installed_runtimes() -> HashMap<u32, PathBuf> {
-    let Ok(apps) = crate::library::scan_installed_app_info().await else {
-        return HashMap::new();
-    };
+/// Installed runtimes in Linux Steam libraries. The drive probe runs only if
+/// Steam's libraries lack one of `needed`.
+pub async fn installed_runtimes(needed: &[AntiCheat]) -> HashMap<u32, PathBuf> {
+    let libraries = crate::library::library_roots_holding(|libraries| {
+        needed.iter().all(|kind| {
+            let manifest = format!("steamapps/appmanifest_{}.acf", kind.runtime_app_id());
+            libraries.iter().any(|l| l.join(&manifest).exists())
+        })
+    })
+    .await;
+    let apps = crate::library::scan_libraries(&libraries).await;
     AntiCheat::ALL
         .into_iter()
         .filter_map(|kind| {

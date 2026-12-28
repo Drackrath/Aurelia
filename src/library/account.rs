@@ -3,7 +3,7 @@
 use crate::core::config::{load_library_cache, load_library_cache_for};
 use crate::core::error::{ErrorKind, TypedError};
 use crate::core::models::{LibraryGame, OwnedGame};
-use crate::library::{build_game_library, scan_installed_app_info};
+use crate::library::{build_game_library, scan_installed_app, scan_installed_app_info};
 use crate::session::account_steam_id;
 use crate::steam_client::{SharedApp, SteamClient};
 use anyhow::{Context, Result, bail};
@@ -11,6 +11,11 @@ use std::collections::HashMap;
 
 /// Build the merged owned + installed library.
 pub async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
+    load_library_for(client, None).await
+}
+
+/// [`load_library`]; with `app`, the install scan only needs that app.
+async fn load_library_for(client: &mut SteamClient, app: Option<u32>) -> Vec<LibraryGame> {
     let cached = load_library_cache().await.unwrap_or_default();
     let owned = if client.is_authenticated() {
         tracing::info!("Fetching owned games from Steam ...");
@@ -34,7 +39,11 @@ pub async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
         // the full library instead of only locally-installed games.
         crate::library::local_library::discover_local_owned_games().await
     };
-    let installed = scan_installed_app_info().await.unwrap_or_default();
+    let installed = match app {
+        Some(app_id) => scan_installed_app(app_id).await,
+        None => scan_installed_app_info().await,
+    }
+    .unwrap_or_default();
     build_game_library(owned, installed, client.steam_id()).games
 }
 
@@ -124,7 +133,7 @@ pub fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<SharedApp>)
 }
 
 pub async fn find_game(client: &mut SteamClient, app_id: u32) -> Result<LibraryGame> {
-    load_library(client)
+    load_library_for(client, Some(app_id))
         .await
         .into_iter()
         .find(|g| g.app_id == app_id)

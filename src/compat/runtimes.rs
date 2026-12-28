@@ -100,7 +100,9 @@ pub async fn anticheat_path(kind: AntiCheat) -> Result<Option<PathBuf>> {
             runner::linux_only_msg("Proton anti-cheat runtimes")
         );
     }
-    Ok(installed_runtimes().await.remove(&kind.runtime_app_id()))
+    Ok(installed_runtimes(&[kind])
+        .await
+        .remove(&kind.runtime_app_id()))
 }
 
 /// Install an anti-cheat runtime; returns its folder.

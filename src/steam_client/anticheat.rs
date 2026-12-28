@@ -17,7 +17,7 @@ impl SteamClient {
         if kinds.is_empty() {
             return;
         }
-        let installed = anticheat::installed_runtimes().await;
+        let installed = anticheat::installed_runtimes(&kinds).await;
         for kind in kinds {
             if installed.contains_key(&kind.runtime_app_id()) {
                 continue;

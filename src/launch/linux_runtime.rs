@@ -350,6 +350,12 @@ pub struct Located {
     pub tool_dirs: Vec<PathBuf>,
 }
 
+/// The libraries to find `runtime` in: Steam's, or all with the drive probe
+/// when Steam's lack it.
+pub async fn libraries_for(runtime: Runtime) -> Vec<PathBuf> {
+    crate::library::library_roots_holding(|libraries| locate_all(runtime, libraries).is_ok()).await
+}
+
 /// Find `runtime` and what it chains to.
 pub fn locate_all(runtime: Runtime, libraries: &[PathBuf]) -> Result<Located, Runtime> {
     let mut dirs = Vec::new();
