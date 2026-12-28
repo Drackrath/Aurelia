@@ -12,7 +12,7 @@ use steam_vent_core::{RawSteamId, ReceivableMessage};
 use steam_vent_proto::enums_clientserver::EMsg;
 use steam_vent_proto::steammessages_clientserver_login::CMsgClientLogon;
 use tokio::sync::oneshot;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 /// Public universe, `GameServer` account type.
 pub const GAME_SERVER: u64 = (1 << 56) | (3 << 52);
@@ -77,29 +77,37 @@ pub async fn connect(
 ) -> Result<(Connection, oneshot::Receiver<()>), ConnectionError> {
     let (socket, _) = tokio_tungstenite::connect_async(servers.pick_ws())
         .await
-        .map_err(NetworkError::from)?;
+        .map_err(network_error)?;
     let (write, read) = socket.split();
     let (lost_tx, lost_rx) = oneshot::channel();
     let connection = over(sink(write), messages(until_lost(read, lost_tx)), logon).await?;
     Ok((connection, lost_rx))
 }
 
+/// steam-vent wraps an older tungstenite.
+pub fn network_error(error: WsError) -> NetworkError {
+    match error {
+        WsError::Io(e) => NetworkError::IO(e),
+        e => NetworkError::IO(std::io::Error::other(e)),
+    }
+}
+
 fn sink<S>(write: S) -> impl Sink<BytesMut, Error = NetworkError>
 where
-    S: Sink<Message, Error = tokio_tungstenite::tungstenite::Error>,
+    S: Sink<Message, Error = WsError>,
 {
     write
         .with(|bytes: BytesMut| ready(Ok(Message::binary(bytes))))
-        .sink_map_err(|e: tokio_tungstenite::tungstenite::Error| NetworkError::from(e))
+        .sink_map_err(network_error)
 }
 
 fn messages<S>(read: S) -> impl Stream<Item = Result<BytesMut, NetworkError>>
 where
-    S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    S: Stream<Item = Result<Message, WsError>>,
 {
     read.map(|item| {
         item.map(|message| BytesMut::from(message.into_data()))
-            .map_err(NetworkError::from)
+            .map_err(network_error)
     })
 }
 
