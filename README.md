@@ -80,7 +80,8 @@ aurelia play 1245620
   protocols.
 - **Open source.** GPL-3.0-or-later licensed, with no dependency on opaque 32-bit legacy Steam binaries.
 
-### How it compares
+<details>
+<summary><h3>How it compares</h3></summary>
 
 | Feature | Official Steam | OpenSteamClient | SteamCMD | **Aurelia** |
 |---|---|---|---|---|
@@ -103,17 +104,25 @@ Proton or Wine), syncs Steam Cloud saves, manages DLC and Workshop subscriptions
 achievements, and does friends & chat, with every command scriptable via `--json`. SteamCMD is
 proprietary and ships only as a prebuilt binary. Aurelia is open source (GPL-3.0-or-later).
 
+</details>
+
 ---
 
 ## Install
 
-### Arch Linux (AUR)
+Pick your platform or package manager:
+
+<details>
+<summary><h3>Arch Linux (AUR)</h3></summary>
 
 ```bash
 yay -S aurelia          # or: paru -S aurelia
 ```
 
-### Nix and NixOS (flake)
+</details>
+
+<details>
+<summary><h3>Nix and NixOS (flake)</h3></summary>
 
 The nixpkgs package `aurelia` can lag behind releases; the flake builds the latest
 commit:
@@ -150,7 +159,10 @@ In Home Manager, use `home.packages` instead of `environment.systemPackages`.
 
 There is no binary cache, so Nix builds Aurelia from source on first install.
 
-### crates.io (Cargo)
+</details>
+
+<details>
+<summary><h3>crates.io (Cargo)</h3></summary>
 
 Needs the [build prerequisites](#prerequisites). The crate is called `aurelia-steam`, and the
 command it installs is `aurelia`:
@@ -159,7 +171,10 @@ command it installs is `aurelia`:
 cargo install aurelia-steam
 ```
 
-### Debian and Ubuntu (.deb)
+</details>
+
+<details>
+<summary><h3>Debian and Ubuntu (.deb)</h3></summary>
 
 Grab the `.deb` for your architecture from the
 [latest release](https://github.com/Drackrath/Aurelia/releases/latest):
@@ -168,7 +183,10 @@ Grab the `.deb` for your architecture from the
 sudo apt install ./aurelia_*_amd64.deb
 ```
 
-### Fedora and derivatives (Terra)
+</details>
+
+<details>
+<summary><h3>Fedora and derivatives (Terra)</h3></summary>
 
 Packaged by [Terra](https://terra.fyralabs.com/); report packaging problems
 [there](https://github.com/terrapkg/packages/issues). First add the Terra repository
@@ -184,7 +202,10 @@ Then install Aurelia:
 sudo dnf install aurelia
 ```
 
-### Prebuilt binaries (Linux, Windows, macOS)
+</details>
+
+<details>
+<summary><h3>Prebuilt binaries (Linux, Windows, macOS)</h3></summary>
 
 Every release ships static-ish binaries for `linux_x86_64`, `linux_arm64`,
 `windows_x86_64`, `windows_arm64`, `macos_arm64` and `macos_x86_64`.
@@ -211,11 +232,14 @@ cosign verify-blob SHA256SUMS \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+</details>
+
 ---
 
 ## Build from source
 
-### Prerequisites
+<details>
+<summary><h3>Prerequisites</h3></summary>
 
 You'll need a [Rust toolchain](https://rustup.rs/) (edition 2024).
 
@@ -231,7 +255,10 @@ sudo apt-get install build-essential pkg-config libssl-dev libx11-dev libxi-dev 
 
 Windows and macOS need only the Rust toolchain.
 
-### Build
+</details>
+
+<details>
+<summary><h3>Build</h3></summary>
 
 ```bash
 git clone https://github.com/Drackrath/Aurelia.git
@@ -241,7 +268,10 @@ cargo build --release
 
 The binary is produced at `target/release/aurelia` (`aurelia.exe` on Windows).
 
-### With Nix
+</details>
+
+<details>
+<summary><h3>With Nix</h3></summary>
 
 The flake pins the same Rust toolchain as `rust-toolchain.toml` and brings every system
 dependency, so nothing above needs installing:
@@ -255,6 +285,8 @@ nix flake check    # build, clippy, tests, docs, fmt, typos and cargo-deny
 
 A single check runs with `nix build .#checks.x86_64-linux.clippy` (or `nextest`, `doc`,
 `deny`, …); replace `x86_64-linux` with your system.
+
+</details>
 
 ---
 
@@ -274,6 +306,9 @@ Aurelia and the Steam crates it builds on are published on crates.io:
 `aurelia-steam`, `aurelia-steam-cdn`, `aurelia-steam-vent-chat`, `aurelia-steam-vent` and
 `aurelia-steam-vent-core` are licensed under GPL-3.0-or-later. `aurelia-steam-vent-crypto` and
 the `aurelia-steam-vent-proto*` crates keep their upstream MIT licence.
+
+<details>
+<summary><b>Use Aurelia as a Rust library</b></summary>
 
 To use Aurelia as a library, add `aurelia-steam` to your project and import it as `aurelia`:
 
@@ -324,6 +359,8 @@ play(&mut client, request, std::sync::Arc::new(|event| println!("{event:?}"))).a
 
 The library is pre-1.0, so its API may change between releases.
 
+</details>
+
 ---
 
 ## Usage
@@ -364,6 +401,9 @@ switch, run `aurelia daemon stop` and move the folder. Set **`AURELIA_CONFIG_DIR
 That is useful for an embedding driver (e.g. Heroic) that needs Aurelia's state isolated from
 a standalone install. Each config directory gets its own session daemon.
 
+<details>
+<summary><b>Settings and stored files</b></summary>
+
 - **Library path.** Aurelia auto-detects your existing Steam installation. Inspect the
   resolved configuration with `aurelia config show`.
 - **Session.** Refresh tokens are persisted in `session.json` so subsequent invocations
@@ -387,6 +427,8 @@ a standalone install. Each config directory gets its own session daemon.
   [installation page](https://github.com/Drackrath/Aurelia/wiki/Usage-Installation-and-Maintenance#install-backlog)
   on the wiki.
 
+</details>
+
 ---
 
 ## Documentation
@@ -408,19 +450,28 @@ a standalone install. Each config directory gets its own session daemon.
 
 ## FAQ
 
-### Is there a Steam client that works without a GUI?
+Click a question to see its answer.
+
+<details>
+<summary><h3>Is there a Steam client that works without a GUI?</h3></summary>
 
 Yes. That is exactly what Aurelia is. It is a pure CLI Steam client: no Electron, no CEF, no
 embedded browser, no desktop session required. You can log in, install games, update them,
 sync Cloud saves and launch titles from a terminal or a shell script.
 
-### Can I install and play Steam games over SSH or on a headless server?
+</details>
+
+<details>
+<summary><h3>Can I install and play Steam games over SSH or on a headless server?</h3></summary>
 
 Yes. Library management, downloads, updates, verification, Cloud sync and Workshop all work
 headlessly over SSH. Launching a game still needs somewhere for it to render (a display,
 a virtual X server, or a remote-play setup), but everything up to the launch does not.
 
-### How is Aurelia different from SteamCMD?
+</details>
+
+<details>
+<summary><h3>How is Aurelia different from SteamCMD?</h3></summary>
 
 [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) is Valve's official CLI tool,
 but it is content-only: it downloads and updates app and Workshop files and little else.
@@ -429,13 +480,19 @@ games natively or through Proton and Wine, syncs Steam Cloud saves, manages DLC 
 subscriptions, reads achievements, and does friends & chat. SteamCMD is proprietary and ships
 as a prebuilt binary. Aurelia is open source under GPL-3.0-or-later.
 
-### Is Aurelia an OpenSteamClient alternative?
+</details>
+
+<details>
+<summary><h3>Is Aurelia an OpenSteamClient alternative?</h3></summary>
 
 It is its spiritual successor. OpenSteamClient is a C++ and Qt desktop GUI. Aurelia rebuilds
 the same idea in Rust as a scriptable CLI, without the 32-bit legacy Steam binaries, at a
 fraction of the memory footprint.
 
-### Does it run Windows games on Linux?
+</details>
+
+<details>
+<summary><h3>Does it run Windows games on Linux?</h3></summary>
 
 Yes, through Proton and Wine. Aurelia discovers installed runtimes, downloads new ones
 (official Valve Proton, GE-Proton, and Proton-CachyOS with AVX2 or `x86_64_v3` selection),
@@ -443,7 +500,10 @@ pins a Proton version per game, and can route launches through
 [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) or native engines via
 [luxtorpeda](https://codeberg.org/luxtorpeda/luxtorpeda).
 
-### Does it launch games on macOS?
+</details>
+
+<details>
+<summary><h3>Does it launch games on macOS?</h3></summary>
 
 Yes. Native Mac builds run directly, including games whose launch entry is an `.app` bundle.
 Windows builds run through the [Steam-Wine](https://github.com/Drackrath/Aurelia/wiki/Steam-Wine)
@@ -452,33 +512,50 @@ client (`aurelia steam-wine install`), or standalone with `--steam-mode none` or
 launches. Steam Cloud saves sync and running games are tracked
 on macOS just as on Linux. Proton, umu-launcher and luxtorpeda are Linux-only.
 
-### Do I need the official Steam client installed?
+</details>
+
+<details>
+<summary><h3>Do I need the official Steam client installed?</h3></summary>
 
 No. Aurelia talks to Steam's real network protocols directly. For titles that insist on a
 Steamworks or DRM handshake, it can either bridge to a host Steam client if you have one, or
 install a Steam-Wine client inside its own Wine prefix
 (`aurelia steam-wine install`).
 
-### How much RAM does it use?
+</details>
+
+<details>
+<summary><h3>How much RAM does it use?</h3></summary>
 
 Under ~50 MB idle, against roughly 400 to 800 MB for the official Steam desktop app.
 
-### Which platforms are supported?
+</details>
+
+<details>
+<summary><h3>Which platforms are supported?</h3></summary>
 
 Linux is the primary target (x86_64 and arm64). macOS (Apple Silicon and Intel) and Windows
 are supported too, as full launchers: install, update and play. See [Install](#install).
 
-### Can I use it to script my Steam library?
+</details>
+
+<details>
+<summary><h3>Can I use it to script my Steam library?</h3></summary>
 
 Yes. Every command accepts `--json` for machine-readable output, including errors, so
 Aurelia works as a backend for other launchers and for automation. `AURELIA_CONFIG_DIR`
 relocates its state so an embedding driver can keep it isolated.
 
-### Is it safe to use? Can I get VAC banned?
+</details>
+
+<details>
+<summary><h3>Is it safe to use? Can I get VAC banned?</h3></summary>
 
 Aurelia is unofficial and unaffiliated with Valve, it modifies Steam's files directly, and
 third-party tools that interact with Steam carry a risk of action against your account.
 Read the disclaimer at the top of this README before using it. Use at your own risk.
+
+</details>
 
 ---
 
@@ -510,7 +587,8 @@ protocol work let Aurelia speak Steam's real network protocols, and on a modifie
 [`steam-cdn`](https://github.com/OccamyLab/steam-cdn) (plus the `zip` crate) for the content
 pipeline.
 
-### Credits
+<details>
+<summary><h3>Credits</h3></summary>
 
 - [SteamFlow](https://github.com/weter11/SteamFlow): the project Aurelia is derived from. Its groundwork is the base everything here is built on. Thank you!
 - [steam-vent](https://codeberg.org/steam-vent/steam-vent): Steam network protocol implementation (forked & modified as [aurelia-steam-vent](https://github.com/Drackrath/aurelia-steam-vent))
@@ -520,9 +598,14 @@ pipeline.
 - [SteamKit2](https://github.com/SteamRE/SteamKit): Steam .NET research code
 - [SteamHelper-rs](https://github.com/saskenuba/SteamHelper-rs): SteamKit Rust port
 
+</details>
+
 ---
 
 ## Star History
+
+<details>
+<summary><b>Show the chart</b></summary>
 
 <a href="https://www.star-history.com/?repos=Drackrath%2FAurelia&type=date&legend=top-left">
  <picture>
@@ -532,9 +615,14 @@ pipeline.
  </picture>
 </a>
 
+</details>
+
 ---
 
 ## Related projects
+
+<details>
+<summary><b>Show the list</b></summary>
 
 - [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD): Valve's official,
   content-only command-line tool
@@ -549,6 +637,8 @@ pipeline.
   that runs Proton outside Steam
 - [luxtorpeda](https://codeberg.org/luxtorpeda/luxtorpeda): optional launch plugin for
   native Linux engines
+
+</details>
 
 *Topics: steam client cli, headless steam, steam launcher linux, steam launcher macos,
 steamcmd alternative,
