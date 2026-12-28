@@ -72,6 +72,36 @@ pub(crate) async fn cmd_wallet(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// `aurelia web-session`: browser login for Steam.
+pub(crate) async fn cmd_web_session(json: bool) -> Result<()> {
+    // Pasted web tokens may not fit.
+    let web = authed_client().await?.web_session().await?;
+    if json {
+        print_json(&web_session_json(&web));
+        return Ok(());
+    }
+    cli_println!("SteamID: {}", web.steam_id());
+    match web.expires_at() {
+        Some(at) => {
+            let left = at.saturating_sub(aurelia::core::time::now_unix()) / 60;
+            cli_println!("Expires: in {} h {} min", left / 60, left % 60);
+        }
+        None => cli_println!("Expires: unknown"),
+    }
+    cli_println!("Use `--json` to print the login cookie. It gives access to your account.");
+    Ok(())
+}
+
+/// The only place exposing the cookie.
+fn web_session_json(web: &aurelia::web::web_session::WebSession) -> serde_json::Value {
+    serde_json::json!({
+        // JavaScript numbers would lose digits.
+        "steam_id": web.steam_id().to_string(),
+        "steam_login_secure": web.login_secure().expose(),
+        "expires_at": web.expires_at(),
+    })
+}
+
 /// `aurelia market price <appid> <name>`: look up an item's price (no login needed).
 pub(crate) async fn cmd_market_price(
     app_id: u32,
@@ -166,3 +196,6 @@ pub(crate) async fn cmd_market_listings(json: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

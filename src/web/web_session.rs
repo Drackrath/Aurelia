@@ -22,6 +22,10 @@ pub struct WebSession {
     http: reqwest::Client,
     steam_id: u64,
     sessionid: String,
+    /// `steamLoginSecure` value, URL-encoded.
+    login_secure: crate::core::secret::Secret,
+    /// Unix expiry; opaque tokens lack it.
+    expires_at: Option<u64>,
     /// `Cookie:` header; gains server cookies.
     cookie: std::sync::Arc<std::sync::Mutex<crate::core::secret::Secret>>,
 }
@@ -54,6 +58,10 @@ impl WebSession {
             http,
             steam_id,
             sessionid,
+            login_secure: login_secure.into(),
+            expires_at: crate::web::web_token::jwt_claims(web_access_token)
+                .ok()
+                .and_then(|c| c.get("exp")?.as_u64()),
             cookie: std::sync::Arc::new(std::sync::Mutex::new(cookie.into())),
         })
     }
@@ -61,6 +69,16 @@ impl WebSession {
     /// SteamID64 this session is authenticated as.
     pub fn steam_id(&self) -> u64 {
         self.steam_id
+    }
+
+    /// `steamLoginSecure` value; grants account access.
+    pub fn login_secure(&self) -> &crate::core::secret::Secret {
+        &self.login_secure
+    }
+
+    /// When Steam stops accepting it.
+    pub fn expires_at(&self) -> Option<u64> {
+        self.expires_at
     }
 
     /// Perform an authenticated GET and return the response body text. Maps Steam's
