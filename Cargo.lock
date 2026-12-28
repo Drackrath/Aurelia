@@ -320,6 +320,7 @@ dependencies = [
  "core-foundation-sys",
  "crc32fast",
  "directories",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "hex",
