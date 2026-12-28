@@ -1,6 +1,6 @@
 //! Inventory calls, wire side.
 
-use aurelia::steam_client::inventory::{
+use crate::steam_client::inventory::{
     InventoryCall, InventoryReply, Properties, PropertyChange, PropertyValue,
 };
 

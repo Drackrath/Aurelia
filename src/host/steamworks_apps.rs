@@ -1,6 +1,6 @@
 //! ISteamApps extras, wire side.
 
-use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch};
+use crate::steam_client::steamworks_info::{AppInstallInfo, BetaBranch};
 
 use super::steamworks::{Fields, put_blob};
 

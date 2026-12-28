@@ -1,11 +1,11 @@
 use super::*;
 use calls::cmd as call;
 
-use aurelia::steam_client::clans::ClanCounts;
-use aurelia::steam_client::coplay::Coplay;
-use aurelia::steam_client::game_calls::{CloudItem, GameReply};
-use aurelia::steam_client::server_browser::GameServer;
-use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
+use crate::steam_client::clans::ClanCounts;
+use crate::steam_client::coplay::Coplay;
+use crate::steam_client::game_calls::{CloudItem, GameReply};
+use crate::steam_client::server_browser::GameServer;
+use crate::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 
 /// Canned answers per call.
 pub(super) fn scripted(call: &GameCall) -> Result<Outcome> {

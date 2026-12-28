@@ -2,8 +2,8 @@
 
 use super::auth_sessions::{PEER, begun, valid};
 use super::*;
-use crate::app::daemon::steamworks_servers::{cmd::GAME_SERVER, news, op, parse_state};
-use aurelia::steam_client::game_server::ServerState;
+use crate::host::steamworks_servers::{cmd::GAME_SERVER, news, op, parse_state};
+use crate::steam_client::game_server::ServerState;
 
 const SERVER: u64 = 90_071_992_547_409_921;
 /// Player handle the fake gives.
@@ -177,7 +177,7 @@ async fn a_server_lives_with_its_game() {
         .await;
     let begin = request(
         op::BEGIN_AUTH,
-        &crate::app::daemon::steamworks_sessions::begin_request(PEER, &valid(480)),
+        &crate::host::steamworks_sessions::begin_request(PEER, &valid(480)),
     );
     let (_, reply) = game.ask(5, GAME_SERVER, &begin).await;
     assert_eq!(begun(&reply), (0, PLAYER, 1, vec![1001]));

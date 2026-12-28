@@ -1,45 +1,17 @@
 //! Daemon server: accept forwarded commands and run them against the shared session.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use super::transport::{self, Listener};
-use super::{Header, proto, steamworks};
+use super::Header;
 use crate::app::output::{OutChunk, OutputCtx, Stream};
-
-/// Number of forwarded commands currently running, so the upgrade watcher only
-/// restarts the daemon while it is idle (never mid-request).
-static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
-
-/// Unix seconds of last request activity.
-static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
-
-fn touch_activity() {
-    LAST_ACTIVITY.store(aurelia::core::time::now_unix(), Ordering::SeqCst);
-}
-
-/// Increments [`INFLIGHT`] for its lifetime; decrements on drop (covers `?` early
-/// returns in [`handle`]).
-struct InflightGuard;
-
-impl InflightGuard {
-    fn new() -> Self {
-        INFLIGHT.fetch_add(1, Ordering::SeqCst);
-        touch_activity();
-        Self
-    }
-}
-
-impl Drop for InflightGuard {
-    fn drop(&mut self) {
-        INFLIGHT.fetch_sub(1, Ordering::SeqCst);
-        touch_activity();
-    }
-}
+use aurelia::host::activity::{InflightGuard, inflight, last_activity, touch_activity};
+use aurelia::host::transport::{self, Listener};
+use aurelia::host::{game_tcp, proto, steamworks};
 
 /// `(mtime, len)` of the running executable, used to detect an on-disk upgrade.
 ///
@@ -66,7 +38,7 @@ async fn watch_for_upgrade(startup: Option<(SystemTime, u64)>) {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let changed = exe_signature().is_some_and(|current| current != startup);
         // Detached moves outlive their request.
-        if changed && INFLIGHT.load(Ordering::SeqCst) == 0 && unsafe_to_stop() == 0 {
+        if changed && inflight() == 0 && unsafe_to_stop() == 0 {
             tracing::info!(
                 "daemon: binary changed on disk; exiting so the next command starts a \
                  fresh daemon"
@@ -107,9 +79,7 @@ fn idle_expired(last: u64, now: u64, timeout: Duration, busy: bool) -> bool {
 
 /// Requests, installs or games still active.
 fn busy() -> bool {
-    INFLIGHT.load(Ordering::SeqCst) > 0
-        || unsafe_to_stop() > 0
-        || !aurelia::compat::running::list().is_empty()
+    inflight() > 0 || unsafe_to_stop() > 0 || !aurelia::compat::running::list().is_empty()
 }
 
 /// Installs plus moves and swaps running.
@@ -192,7 +162,7 @@ async fn watch_for_idle() {
             touch_activity();
         }
         if idle_expired(
-            LAST_ACTIVITY.load(Ordering::SeqCst),
+            last_activity(),
             aurelia::core::time::now_unix(),
             timeout,
             busy,
@@ -248,13 +218,13 @@ pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
         }
     };
     tracing::info!("aurelia daemon listening on {}", transport::endpoint());
-    super::publish_socket_path();
+    aurelia::host::publish_socket_path();
     // Windows DLLs connect here.
-    match super::game_tcp::start().await {
+    match game_tcp::start().await {
         Ok(addr) => tracing::info!("stand-in DLL listener on {addr}"),
         Err(e) => tracing::warn!("daemon: no stand-in DLL listener: {e:#}"),
     }
-    aurelia::launch::stand_in_dll::set_token_issuer(super::game_tcp::issue_game_token);
+    aurelia::launch::stand_in_dll::set_token_issuer(game_tcp::issue_game_token);
 
     // Record our version + pid so a differently-versioned thin client can detect the
     // mismatch and restart us instead of forwarding a command our CLI can't parse.
@@ -270,13 +240,12 @@ pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
             transport::endpoint()
         ));
     }
-    let state = super::init_state();
-    tokio::spawn(async move {
-        state.ensure_session().await;
+    aurelia::host::hold_session();
+    tokio::spawn(async {
+        aurelia::host::shared_restored_client().await;
         auto_resume_installs().await;
-        super::stage_sweep::sweep_loop().await;
+        aurelia::host::sweep_loop().await;
     });
-    tokio::spawn(async move { state.liveness_loop().await });
 
     // Self-restart on binary upgrade so the daemon never serves stale code.
     tokio::spawn(watch_for_upgrade(exe_signature()));
@@ -346,54 +315,6 @@ fn parse_header(channel: u8, payload: &[u8]) -> Result<Header> {
     anyhow::ensure!(channel == proto::C_HEADER, "expected a header frame first");
     let header: Header = serde_json::from_slice(payload).context("malformed request header")?;
     Ok(header)
-}
-
-/// Steamworks backend and push router.
-type Steamworks = (
-    std::sync::Arc<steamworks::DaemonBackend>,
-    std::sync::Arc<steamworks::Router>,
-);
-
-/// Shared backend; starts the event pump.
-fn steamworks_backend() -> &'static Steamworks {
-    static SW: std::sync::OnceLock<Steamworks> = std::sync::OnceLock::new();
-    SW.get_or_init(|| {
-        let backend = std::sync::Arc::new(steamworks::DaemonBackend);
-        let router = std::sync::Arc::new(steamworks::Router::default());
-        tokio::spawn(steamworks::pump_events(backend.clone(), router.clone()));
-        tokio::spawn(super::steamworks_link::pump_queues(backend.clone()));
-        (backend, router)
-    })
-}
-
-/// Serve one admitted game.
-pub(super) async fn serve_game<R, W>(
-    reader: R,
-    writer: SharedWriter<W>,
-    hello: &[u8],
-    admit: steamworks::Admit,
-) -> Result<()>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    // Game stays busy while connected.
-    let _inflight = InflightGuard::new();
-    let (backend, router) = steamworks_backend();
-    steamworks::serve(
-        reader,
-        writer,
-        hello,
-        admit,
-        backend.clone(),
-        router.clone(),
-    )
-    .await
-}
-
-/// Router of connected games.
-pub(crate) fn steamworks_router() -> std::sync::Arc<steamworks::Router> {
-    steamworks_backend().1.clone()
 }
 
 /// New work is refused once draining.
@@ -545,11 +466,11 @@ where
         .context("client closed before sending a request header")?;
     if channel == proto::C_SW_HELLO {
         let admit = steamworks::Admit::Peer(peer_pid);
-        return serve_game(reader, writer, &payload, admit).await;
+        return aurelia::host::serve_game(reader, writer, &payload, admit).await;
     }
     if channel == proto::C_SW_LEASE {
         // Busy until the launch ends.
-        return super::game_tcp::serve_lease(reader, writer, &payload).await;
+        return game_tcp::serve_lease(reader, writer, &payload).await;
     }
     let header = parse_header(channel, &payload)?;
     let argv = header.argv;

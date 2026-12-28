@@ -1,6 +1,6 @@
 use super::*;
+use crate::steam_client::workshop_ugc::UgcPreview;
 use anyhow::bail;
-use aurelia::steam_client::workshop_ugc::UgcPreview;
 use tokio::io::DuplexStream;
 
 mod auth_sessions;
@@ -572,7 +572,7 @@ impl Backend for Fake {
     }
 
     async fn global_stats(&self, app_id: u32, days: u32) -> Result<GlobalStats> {
-        use aurelia::steam_client::global_stats::GlobalDay;
+        use crate::steam_client::global_stats::GlobalDay;
         if app_id != 480 {
             bail!("no global stats for {app_id}");
         }
@@ -638,7 +638,7 @@ impl Backend for Fake {
         _app_id: u32,
         request: EntriesRequest,
     ) -> Result<LeaderboardEntries> {
-        use aurelia::steam_client::global_stats::LeaderboardEntry;
+        use crate::steam_client::global_stats::LeaderboardEntry;
         if request.leaderboard != 77 {
             bail!("no board");
         }
@@ -744,7 +744,7 @@ impl Backend for Fake {
 
 /// Stats keyed to the asked account.
 fn sample_stats(steam_id: u64) -> UserStats {
-    use aurelia::steam_client::user_stats::{Achievement, Stat};
+    use crate::steam_client::user_stats::{Achievement, Stat};
     UserStats {
         eresult: 1,
         crc: 0xC0,
@@ -1412,7 +1412,7 @@ fn sample_lobby() -> LobbyState {
         flags: 0,
         num_members: 1,
         metadata: vec![("mode".into(), "ctf".into())],
-        members: vec![aurelia::steam_client::lobbies::LobbyMember {
+        members: vec![crate::steam_client::lobbies::LobbyMember {
             steam_id: SID,
             name: "Owner".into(),
             metadata: Vec::new(),
@@ -1772,7 +1772,7 @@ async fn stats_need_a_session() {
 /// Same bytes the .so tests use.
 #[test]
 fn stats_golden_bytes() {
-    use aurelia::steam_client::user_stats::{Achievement, Stat};
+    use crate::steam_client::user_stats::{Achievement, Stat};
     let stats = UserStats {
         eresult: 1,
         crc: 2,

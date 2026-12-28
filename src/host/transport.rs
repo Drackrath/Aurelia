@@ -12,15 +12,15 @@ pub fn endpoint() -> String {
 
 /// Endpoint suffix for non-default config.
 fn config_dir_tag() -> Option<String> {
-    let dir = aurelia::core::config::config_dir().ok()?;
-    let default = aurelia::core::config::home_config_dir()
+    let dir = crate::core::config::config_dir().ok()?;
+    let default = crate::core::config::home_config_dir()
         .ok()
         .map(|d| canonical(&d));
     config_tag_for(&canonical(&dir), default.as_deref())
 }
 
 /// Canonical path, else the input.
-pub(crate) fn canonical(p: &std::path::Path) -> std::path::PathBuf {
+pub fn canonical(p: &std::path::Path) -> std::path::PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
@@ -35,7 +35,7 @@ pub(super) fn config_tag_for(
     let key = dir.to_string_lossy();
     Some(format!(
         "{:08x}",
-        aurelia::steam_client::connection::stable_logon_id(&key)
+        crate::steam_client::connection::stable_logon_id(&key)
     ))
 }
 
@@ -156,6 +156,12 @@ mod imp {
         }
     }
 
+    /// Socket of a host without a daemon.
+    pub fn host_socket() -> PathBuf {
+        let name = format!("aurelia-{}-host-{}.sock", uid(), std::process::id());
+        base_dir().join(name)
+    }
+
     pub struct Listener(UnixListener);
 
     impl Listener {
@@ -166,18 +172,30 @@ mod imp {
             {
                 ensure_private_dir(parent)?;
             }
+            Self::listen(&path)
+        }
+
+        /// Bind another path in a private directory.
+        pub fn bind_at(path: &Path) -> std::io::Result<Self> {
+            if let Some(parent) = path.parent() {
+                ensure_private_dir(parent)?;
+            }
+            Self::listen(path)
+        }
+
+        fn listen(path: &Path) -> std::io::Result<Self> {
             // Only clear our own stale socket.
-            if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
                 if !meta.file_type().is_socket() || meta.uid() != uid() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::AlreadyExists,
                         format!("{} exists and is not our socket", path.display()),
                     ));
                 }
-                std::fs::remove_file(&path)?;
+                std::fs::remove_file(path)?;
             }
-            let listener = UnixListener::bind(&path)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            let listener = UnixListener::bind(path)?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
             Ok(Self(listener))
         }
 
@@ -298,6 +316,8 @@ mod imp {
     }
 }
 
+#[cfg(unix)]
+pub use imp::host_socket;
 pub use imp::{Listener, connect, peer_pid};
 
 #[cfg(test)]

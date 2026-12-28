@@ -183,7 +183,7 @@ async fn async_main() {
     }
 
     // Local and daemon launches alike.
-    aurelia::launch::stand_in_dll::set_token_issuer(daemon::issue_game_token);
+    aurelia::launch::stand_in_dll::set_token_issuer(aurelia::host::game_tcp::issue_game_token);
     let local_only = must_run_locally(&cli);
 
     // Thin client: forward this command to a running daemon (auto-spawning one if

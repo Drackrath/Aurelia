@@ -3,6 +3,7 @@
 pub mod compat;
 pub mod core;
 pub mod doctor;
+pub mod host;
 pub mod launch;
 pub mod library;
 pub mod logging;

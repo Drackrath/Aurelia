@@ -1,6 +1,6 @@
 //! Lobby commands and pushes, wire side.
 
-use aurelia::steam_client::lobbies::{
+use crate::steam_client::lobbies::{
     LobbyEvent, LobbyFilter, LobbyMember, LobbyState, LobbyUpdate, Metadata,
 };
 

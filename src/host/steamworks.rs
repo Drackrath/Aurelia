@@ -12,28 +12,28 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use aurelia::core::models::DownloadState;
-use aurelia::steam_client::auth_ticket::{
+use crate::core::models::DownloadState;
+use crate::steam_client::auth_ticket::{
     AuthSessionTicket, PeerSession, TicketAuthEvent, TicketKind,
 };
-use aurelia::steam_client::avatars::{Avatar, AvatarSize, download_jpeg, fetch_avatar};
-use aurelia::steam_client::game_server::{GameServer, ServerEvent, ServerLogon};
-use aurelia::steam_client::gc_relay::GcMessage;
-use aurelia::steam_client::microtxn::{self, MicroTxnRequest};
-use aurelia::steam_client::networking_cert::{CertCache, CertGrant, KeyFormat};
-use aurelia::steam_client::p2p_signaling::SignalEvent;
-use aurelia::steam_client::peer_ticket::{self, begin_result};
-use aurelia::steam_client::persona_events::{PersonaEvent, change};
-use aurelia::steam_client::playing::{self, GAMES, Launch};
-use aurelia::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
-use aurelia::steam_client::screenshots::Shot;
-use aurelia::steam_client::stats_store::StatsStore;
-use aurelia::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
-use aurelia::steam_client::ticket_cache::{now_rtime, steam_system_key};
-use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
-use aurelia::steam_client::workshop_publish::{ItemChanges, Progress, Published};
-use aurelia::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage};
-use aurelia::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
+use crate::steam_client::avatars::{Avatar, AvatarSize, download_jpeg, fetch_avatar};
+use crate::steam_client::game_server::{GameServer, ServerEvent, ServerLogon};
+use crate::steam_client::gc_relay::GcMessage;
+use crate::steam_client::microtxn::{self, MicroTxnRequest};
+use crate::steam_client::networking_cert::{CertCache, CertGrant, KeyFormat};
+use crate::steam_client::p2p_signaling::SignalEvent;
+use crate::steam_client::peer_ticket::{self, begin_result};
+use crate::steam_client::persona_events::{PersonaEvent, change};
+use crate::steam_client::playing::{self, GAMES, Launch};
+use crate::steam_client::remote_storage::{RemoteStorageInfo, remote_storage_info};
+use crate::steam_client::screenshots::Shot;
+use crate::steam_client::stats_store::StatsStore;
+use crate::steam_client::steamworks_info::{AppInstallInfo, BetaBranch, DlcInfo};
+use crate::steam_client::ticket_cache::{now_rtime, steam_system_key};
+use crate::steam_client::user_stats::{StoreOutcome, UserStats};
+use crate::steam_client::workshop_publish::{ItemChanges, Progress, Published};
+use crate::steam_client::workshop_ugc::{UgcDetails, UgcInstall, UgcPage};
+use crate::steam_client::{CloudQuota, EncryptedTicketOutcome, Friend, SteamClient};
 
 use super::proto::{self, SharedWriter};
 use super::steamworks_apps as apps;
@@ -50,14 +50,12 @@ use super::steamworks_servers::{self as servers, ServerSession};
 use super::steamworks_sessions as sessions;
 use super::steamworks_stats as global;
 use super::steamworks_workshop as workshop;
-use aurelia::steam_client::game_calls::{GameCall, GameReply, Gate, Outcome};
-use aurelia::steam_client::global_stats::{
+use crate::steam_client::game_calls::{GameCall, GameReply, Gate, Outcome};
+use crate::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
 };
-use aurelia::steam_client::inventory::InventoryReply;
-use aurelia::steam_client::lobbies::{
-    JoinedLobby, LobbyEvent, LobbyFilter, LobbyState, LobbyUpdate,
-};
+use crate::steam_client::inventory::InventoryReply;
+use crate::steam_client::lobbies::{JoinedLobby, LobbyEvent, LobbyFilter, LobbyState, LobbyUpdate};
 
 /// Bumped on incompatible changes.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -1226,7 +1224,7 @@ pub fn peer_check(launched: Option<u32>, hello_app: u32) -> PeerCheck {
     }
 }
 
-pub use aurelia::launch::join::JoinTarget;
+pub use crate::launch::join::JoinTarget;
 
 /// Join request push payload.
 pub fn join_payload(friend: u64, target: &JoinTarget) -> Vec<u8> {
@@ -1387,7 +1385,7 @@ async fn approve_item_order(request: MicroTxnRequest) {
     let known = microtxn::pending().contains(&request);
     if request.order_id != 0 && !known {
         microtxn::record(request.clone());
-        microtxn_arrived(&super::server::steamworks_router(), &request);
+        microtxn_arrived(&super::games::steamworks_router(), &request);
     }
 }
 
@@ -2655,13 +2653,13 @@ impl Backend for DaemonBackend {
             None => SteamClient::new(),
         };
         let client =
-            client.map_err(|_| aurelia::steam_client::game_server::eresult::NO_CONNECTION)?;
+            client.map_err(|_| crate::steam_client::game_server::eresult::NO_CONNECTION)?;
         servers::log_on(client, logon, events).await
     }
 
     async fn check_peer(&self, pid: Option<u32>, app_id: u32) -> PeerCheck {
         peer_check(
-            pid.and_then(aurelia::compat::running::stand_in_launch_of),
+            pid.and_then(crate::compat::running::stand_in_launch_of),
             app_id,
         )
     }
@@ -2674,7 +2672,7 @@ impl Backend for DaemonBackend {
     async fn reconnect(&self) {
         // A refused login stays refused.
         let last = super::last_restore_error().await;
-        if !last.is_some_and(|(kind, ..)| kind == aurelia::core::error::ErrorKind::AuthRequired) {
+        if !last.is_some_and(|(kind, ..)| kind == crate::core::error::ErrorKind::AuthRequired) {
             let _ = authed_client().await;
         }
     }
@@ -2689,9 +2687,9 @@ impl Backend for DaemonBackend {
     }
 
     async fn save_screenshot(&self, account: u64, app_id: u32, shot: Shot) -> Result<()> {
-        use aurelia::steam_client::screenshots;
+        use crate::steam_client::screenshots;
         // Steam rewrites its list on exit.
-        let list = !aurelia::core::steam_host::is_steam_running();
+        let list = !crate::core::steam_host::is_steam_running();
         let path = tokio::task::spawn_blocking(move || {
             screenshots::save(&screenshots::store_dir(account)?, app_id, shot, list)
         })
@@ -2714,7 +2712,7 @@ impl Backend for DaemonBackend {
             Some(client) => match client.lender_for(app_id).await {
                 Ok(owner) => owner,
                 // Fail closed: lender's library busy.
-                Err(e) if e.is::<aurelia::steam_client::family_lock::LibraryInUse>() => {
+                Err(e) if e.is::<crate::steam_client::family_lock::LibraryInUse>() => {
                     return Err(e);
                 }
                 Err(e) => {
@@ -2751,11 +2749,11 @@ impl Backend for DaemonBackend {
         if authed_client().await.is_some() {
             return None;
         }
-        aurelia::core::config::load_session().await.ok()?.steam_id
+        crate::core::config::load_session().await.ok()?.steam_id
     }
 
     async fn cached_ownership_ticket(&self, steam_id: u64, app_id: u32) -> Result<Vec<u8>> {
-        use aurelia::steam_client::ticket_cache::{TicketCache, TicketSource, now_rtime};
+        use crate::steam_client::ticket_cache::{TicketCache, TicketSource, now_rtime};
         let source = TicketSource::Offline {
             steam_id: Some(steam_id),
         };
@@ -2859,7 +2857,7 @@ impl Backend for DaemonBackend {
     }
 
     async fn offline_dlcs(&self, app_id: u32) -> Result<Option<Vec<DlcInfo>>> {
-        let dir = aurelia::steam_client::steamworks_info::dlc_catalog_dir()?;
+        let dir = crate::steam_client::steamworks_info::dlc_catalog_dir()?;
         SteamClient::new()?
             .offline_steamworks_dlcs(app_id, &dir)
             .await
@@ -2919,8 +2917,8 @@ impl Backend for DaemonBackend {
     }
 
     async fn languages(&self, app_id: u32, online: bool) -> Result<(String, String)> {
-        use aurelia::steam_client::steamworks_info::languages_list;
-        let ui = crate::app::commands::common::resolve_steam_language(None).await;
+        use crate::steam_client::steamworks_info::languages_list;
+        let ui = crate::core::locale::resolve_steam_language(None).await;
         let local = SteamClient::new()?;
         let current = local_app_info(&local, app_id)
             .await
@@ -2938,7 +2936,7 @@ impl Backend for DaemonBackend {
     }
 
     async fn network_config(&self, app_id: u32) -> Result<NetworkConfig> {
-        use aurelia::steam_client::sdr_config;
+        use crate::steam_client::sdr_config;
         let client = authed_client().await.ok_or_else(not_logged_in)?;
         let config = sdr_config::sdr_config(app_id).await?;
         let country = client.ip_country().unwrap_or_default();
@@ -2959,7 +2957,7 @@ impl Backend for DaemonBackend {
         let me = client.steam_id().ok_or_else(not_logged_in)?;
         let roster = super::shared_full_roster().await;
         let own = roster.iter().find(|f| f.steam_id == me);
-        let configured = aurelia::core::config::load_launcher_config()
+        let configured = crate::core::config::load_launcher_config()
             .await
             .map(|c| c.chat_presence.persona_state())
             .unwrap_or(1);
@@ -3033,8 +3031,8 @@ impl Backend for DaemonBackend {
             Err(e) => {
                 // Not connected: local clock.
                 tracing::debug!("steamworks: {e:#}; using local time");
-                aurelia::steam_client::server_time::apply(
-                    aurelia::steam_client::server_time::local_ms(),
+                crate::steam_client::server_time::apply(
+                    crate::steam_client::server_time::local_ms(),
                     0,
                 )
             }
@@ -3043,7 +3041,7 @@ impl Backend for DaemonBackend {
     }
 
     async fn cloud_info(&self, steam_id: u64, app_id: u32) -> Result<RemoteStorageInfo> {
-        let config = aurelia::core::config::LauncherConfig::load().await?;
+        let config = crate::core::config::LauncherConfig::load().await?;
         remote_storage_info(&config, steam_id, app_id)
     }
 
@@ -3064,7 +3062,7 @@ impl Backend for DaemonBackend {
                 excluded,
             } => {
                 let per_page = UGC_PAGE_SIZE as u32;
-                let request = aurelia::steam_client::workshop_ugc::UgcPageQuery {
+                let request = crate::steam_client::workshop_ugc::UgcPageQuery {
                     query_type,
                     page,
                     cursor: cursor.as_deref(),
@@ -3082,14 +3080,14 @@ impl Backend for DaemonBackend {
                 tags,
                 excluded,
             } => {
-                let kind = aurelia::steam_client::workshop_ugc::user_list_type(list)
+                let kind = crate::steam_client::workshop_ugc::user_list_type(list)
                     .ok_or_else(|| anyhow!("user list {list} is not supported"))?;
                 let per_page = UGC_PAGE_SIZE as u32;
                 client
                     .ugc_user_list(
                         app_id,
                         account,
-                        aurelia::steam_client::workshop_ugc::UgcUserListQuery {
+                        crate::steam_client::workshop_ugc::UgcUserListQuery {
                             kind,
                             page,
                             tags: &tags,
@@ -3140,7 +3138,7 @@ impl Backend for DaemonBackend {
     }
 
     async fn workshop_publishing(&self) -> bool {
-        aurelia::core::config::load_launcher_config()
+        crate::core::config::load_launcher_config()
             .await
             .is_ok_and(|c| c.aureliaworks_workshop_publish)
     }
@@ -3208,7 +3206,7 @@ impl Backend for DaemonBackend {
     }
 
     async fn stats_writes(&self) -> bool {
-        aurelia::core::config::load_launcher_config()
+        crate::core::config::load_launcher_config()
             .await
             .is_ok_and(|c| c.aureliaworks_stats_writes)
     }
@@ -3381,7 +3379,7 @@ fn spawn_browser(url: &str) -> bool {
 async fn local_app_info(client: &SteamClient, app_id: u32) -> Result<AppInstallInfo> {
     let mut info = client.app_install_info(app_id).await?;
     if info.language.is_none() {
-        info.language = Some(crate::app::commands::common::resolve_steam_language(None).await);
+        info.language = Some(crate::core::locale::resolve_steam_language(None).await);
     }
     Ok(info)
 }
@@ -3393,7 +3391,7 @@ async fn game_language(client: &SteamClient, app_id: u32) -> String {
             language: Some(lang),
             ..
         }) => lang,
-        _ => crate::app::commands::common::resolve_steam_language(None).await,
+        _ => crate::core::locale::resolve_steam_language(None).await,
     }
 }
 

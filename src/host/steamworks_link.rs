@@ -9,9 +9,9 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use tokio::sync::Mutex as AsyncMutex;
 
-use aurelia::steam_client::stats_store;
-use aurelia::steam_client::ticket_cache::now_rtime;
-use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
+use crate::steam_client::stats_store;
+use crate::steam_client::ticket_cache::now_rtime;
+use crate::steam_client::user_stats::{StoreOutcome, UserStats};
 
 use super::steamworks::{Backend, Conn, OnlineParts};
 

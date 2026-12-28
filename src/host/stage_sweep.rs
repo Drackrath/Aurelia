@@ -1,8 +1,8 @@
 //! Drop stages no update still needs.
 use std::time::{Duration, Instant};
 
-use crate::app::commands::authed_client;
-use aurelia::library::install::sweep_stages;
+use crate::host::shared_authed_client;
+use crate::library::install::sweep_stages;
 
 /// Time between sweeps.
 const SWEEP_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -11,9 +11,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const STEAM_POLL: Duration = Duration::from_secs(60);
 
 /// Sweep now, then on each Steam exit, when it flushes game records, and periodically.
-pub(super) async fn sweep_loop() {
+pub async fn sweep_loop() {
     let mut was_running = steam_running().await;
-    sweep_stages(authed_client()).await;
+    sweep_stages(shared_authed_client()).await;
     let mut swept = Instant::now();
     loop {
         tokio::time::sleep(STEAM_POLL).await;
@@ -21,7 +21,7 @@ pub(super) async fn sweep_loop() {
         let exited = was_running && !running;
         was_running = running;
         if exited || swept.elapsed() >= SWEEP_EVERY {
-            sweep_stages(authed_client()).await;
+            sweep_stages(shared_authed_client()).await;
             swept = Instant::now();
         }
     }
@@ -29,7 +29,7 @@ pub(super) async fn sweep_loop() {
 
 /// Failed checks count as running.
 async fn steam_running() -> bool {
-    tokio::task::spawn_blocking(aurelia::steam_client::SteamClient::steam_is_running)
+    tokio::task::spawn_blocking(crate::steam_client::SteamClient::steam_is_running)
         .await
         .unwrap_or(true)
 }

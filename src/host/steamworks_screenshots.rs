@@ -1,6 +1,6 @@
 //! Screenshot calls of stand-in games.
 
-use aurelia::steam_client::screenshots::Shot;
+use crate::steam_client::screenshots::Shot;
 
 use super::steamworks::Fields;
 

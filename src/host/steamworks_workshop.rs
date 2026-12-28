@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use aurelia::steam_client::workshop_publish::{
-    ItemChanges, PreviewChange, PreviewSource, Published,
-};
+use crate::steam_client::workshop_publish::{ItemChanges, PreviewChange, PreviewSource, Published};
 
 use super::steamworks::Fields;
 

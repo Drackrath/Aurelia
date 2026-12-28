@@ -1,6 +1,6 @@
 //! Game Coordinator relay, wire side.
 
-use aurelia::steam_client::gc_relay::{GcMessage, MAX_PAYLOAD};
+use crate::steam_client::gc_relay::{GcMessage, MAX_PAYLOAD};
 
 use super::steamworks::{Fields, put_blob};
 

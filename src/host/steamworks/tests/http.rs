@@ -1,7 +1,7 @@
 //! Game HTTP through a local server.
 
 use super::*;
-use crate::app::daemon::steamworks_http::{self as h, outcome};
+use crate::host::steamworks_http::{self as h, outcome};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 

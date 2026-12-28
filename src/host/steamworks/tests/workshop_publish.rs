@@ -1,8 +1,8 @@
 //! Item uploads over IPC.
 
 use super::*;
-use crate::app::daemon::steamworks_workshop::{Pace, cmd::UGC_PUBLISH, parse};
-use aurelia::steam_client::workshop_publish::{PreviewChange, PreviewSource};
+use crate::host::steamworks_workshop::{Pace, cmd::UGC_PUBLISH, parse};
+use crate::steam_client::workshop_publish::{PreviewChange, PreviewSource};
 use std::time::{Duration, Instant};
 
 /// This system's absolute path.

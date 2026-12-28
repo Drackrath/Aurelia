@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
+use crate::steam_client::SteamClient;
+use crate::steam_client::auth_ticket::{AuthSessionTicket, PeerSession, TicketKind};
+use crate::steam_client::game_server::{GameServer, ServerEvent, ServerLogon, ServerState};
+use crate::steam_client::peer_ticket::{self, begin_result};
+use crate::steam_client::ticket_cache::now_rtime;
+use crate::steam_client::user_stats::{StoreOutcome, UserStats};
 use anyhow::Result;
-use aurelia::steam_client::SteamClient;
-use aurelia::steam_client::auth_ticket::{AuthSessionTicket, PeerSession, TicketKind};
-use aurelia::steam_client::game_server::{GameServer, ServerEvent, ServerLogon, ServerState};
-use aurelia::steam_client::peer_ticket::{self, begin_result};
-use aurelia::steam_client::ticket_cache::now_rtime;
-use aurelia::steam_client::user_stats::{StoreOutcome, UserStats};
 use tokio::sync::mpsc;
 
 use super::steamworks::{
@@ -158,7 +158,7 @@ pub async fn log_on(
     logon: ServerLogon,
     events: mpsc::UnboundedSender<ServerEvent>,
 ) -> Result<GameServer, i32> {
-    use aurelia::steam_client::game_server::eresult::NO_CONNECTION;
+    use crate::steam_client::game_server::eresult::NO_CONNECTION;
     let servers = client.cm_servers().await.map_err(|e| {
         tracing::warn!("no CM servers for the game server: {e:#}");
         NO_CONNECTION

@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 
 use super::proto;
-use aurelia::launch::stand_in_dll::{Lease, LeaseFuture};
+use crate::launch::stand_in_dll::{Lease, LeaseFuture};
 
 /// Token length in bytes.
 pub const TOKEN_LEN: usize = 32;
@@ -154,7 +154,7 @@ async fn issue_remote(app_id: u32) -> Result<Lease> {
     Ok(Lease::new(addr, hex::encode(token), Box::new(stream)))
 }
 
-/// Issuer for `aurelia::launch::stand_in_dll`.
+/// Issuer for `crate::launch::stand_in_dll`.
 pub fn issue_game_token(app_id: u32) -> LeaseFuture {
     Box::pin(async move {
         if TCP_ADDR.get().is_some() {
@@ -268,7 +268,7 @@ async fn serve_connection(stream: tokio::net::TcpStream) {
         return;
     };
     let admit = super::steamworks::Admit::Token(app_id);
-    if let Err(e) = super::server::serve_game(reader, writer, &hello, admit).await {
+    if let Err(e) = super::games::serve_game(reader, writer, &hello, admit).await {
         tracing::warn!("daemon: stand-in TCP game failed: {e:#}");
     }
 }

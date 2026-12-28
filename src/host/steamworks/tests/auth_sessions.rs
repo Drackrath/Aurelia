@@ -1,7 +1,7 @@
 //! Peer auth sessions over IPC.
 
 use super::*;
-use aurelia::steam_client::auth_ticket::{
+use crate::steam_client::auth_ticket::{
     SessionHeader, TICKET_TYPE_SESSION, build_auth_part, build_session_ticket,
 };
 use rsa::pkcs1::DecodeRsaPrivateKey;
@@ -9,7 +9,7 @@ use rsa::{Pkcs1v15Sign, PrivateKey as RsaPrivateKey};
 use sha1::{Digest, Sha1};
 use std::net::Ipv4Addr;
 
-use crate::app::daemon::steamworks_sessions::{begin_request, cmd as session_cmd};
+use crate::host::steamworks_sessions::{begin_request, cmd as session_cmd};
 
 /// Test-only key, not Steam's.
 const TEST_KEY: &str = "-----BEGIN RSA PRIVATE KEY-----

@@ -1,6 +1,6 @@
 //! Global stats and leaderboards, wire side.
 
-use aurelia::steam_client::global_stats::{
+use crate::steam_client::global_stats::{
     AchievementInfo, EntriesRequest, GlobalStats, Leaderboard, LeaderboardEntries, ScoreUpload,
 };
 

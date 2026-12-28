@@ -1,10 +1,8 @@
 use super::*;
 use inventory_wire::op;
 
-use aurelia::steam_client::game_calls::{GameReply, Gate};
-use aurelia::steam_client::inventory::{
-    InventoryCall, InventoryItem, InventoryReply, PropertyValue,
-};
+use crate::steam_client::game_calls::{GameReply, Gate};
+use crate::steam_client::inventory::{InventoryCall, InventoryItem, InventoryReply, PropertyValue};
 
 const INVENTORY: u8 = inventory_wire::cmd::INVENTORY;
 

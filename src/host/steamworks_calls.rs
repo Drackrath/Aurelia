@@ -2,8 +2,8 @@
 //!
 //! Answers are `EResult`, then the body.
 
-use aurelia::steam_client::game_calls::{CloudItem, GameCall, GameReply, MAX_PLAYTIME_ITEMS};
-use aurelia::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
+use crate::steam_client::game_calls::{CloudItem, GameCall, GameReply, MAX_PLAYTIME_ITEMS};
+use crate::steam_client::server_favorites::{FavoriteEdit, FavoriteServer};
 
 use super::steamworks::{Fields, put_blob};
 use super::steamworks_inventory as inventory;
