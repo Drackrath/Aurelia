@@ -115,10 +115,40 @@ yay -S aurelia          # or: paru -S aurelia
 
 ### Nix and NixOS (flake)
 
+The nixpkgs package `aurelia` can lag behind releases; the flake builds the latest
+commit:
+
 ```bash
 nix run github:Drackrath/Aurelia          # run it once
 nix profile install github:Drackrath/Aurelia   # install it
 ```
+
+To add it to a NixOS or Home Manager configuration, add the flake as an input:
+
+```nix
+{
+  inputs.aurelia = {
+    url = "github:Drackrath/Aurelia";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+}
+```
+
+Then add the package in a module. This assumes `inputs` is passed to your modules
+(`specialArgs = { inherit inputs; };`, or `extraSpecialArgs` for Home Manager):
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  environment.systemPackages = [
+    inputs.aurelia.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+In Home Manager, use `home.packages` instead of `environment.systemPackages`.
+
+There is no binary cache, so Nix builds Aurelia from source on first install.
 
 ### crates.io (Cargo)
 
@@ -210,6 +240,21 @@ cargo build --release
 ```
 
 The binary is produced at `target/release/aurelia` (`aurelia.exe` on Windows).
+
+### With Nix
+
+The flake pins the same Rust toolchain as `rust-toolchain.toml` and brings every system
+dependency, so nothing above needs installing:
+
+```bash
+nix build          # build the package; the binary lands in result/bin/aurelia
+nix develop        # toolchain, cargo-nextest, cargo-deny, cargo-deb (Linux) and typos
+nix fmt            # format Rust and Nix files
+nix flake check    # build, clippy, tests, docs, fmt, typos and cargo-deny
+```
+
+A single check runs with `nix build .#checks.x86_64-linux.clippy` (or `nextest`, `doc`,
+`deny`, …); replace `x86_64-linux` with your system.
 
 ---
 
