@@ -63,3 +63,35 @@ fn prefix_reports_document_length() {
     assert_eq!(used, doc.len());
     assert_eq!(first, pairs(&[("a", "b")]));
 }
+
+#[test]
+fn app_routed_sets_the_routing_app() {
+    let mut header = NetMessageHeader::default();
+    let msg = CMsgClientRichPresenceRequest::new();
+    AppRouted { msg, app_id: 480 }.process_header(&mut header);
+    assert_eq!(header.source_app_id, Some(480));
+}
+
+#[test]
+fn presence_for_another_app_is_ignored() {
+    use steam_vent_proto::steammessages_clientserver_2::cmsg_client_rich_presence_info::RichPresence;
+    let mut rp = RichPresence::new();
+    rp.set_steamid_user(76561198000000001);
+    let mut info = CMsgClientRichPresenceInfo::new();
+    info.rich_presence.push(rp);
+    let mut body = Vec::new();
+    info.write_body(&mut body).unwrap();
+    let routed = |source_app_id| {
+        let header = NetMessageHeader {
+            source_app_id,
+            ..Default::default()
+        };
+        PresenceAnswer::read_body(body.as_slice().into(), &header).unwrap()
+    };
+    assert_eq!(routed(Some(480)).info, info);
+    assert!(routed(Some(480)).is_for(480));
+    assert!(!routed(Some(620)).is_for(480));
+    // Unrouted answers still count.
+    assert!(routed(None).is_for(480));
+    assert!(routed(Some(0)).is_for(480));
+}
