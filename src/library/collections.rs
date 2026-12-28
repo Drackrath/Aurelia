@@ -79,6 +79,12 @@ impl Collection {
         BUILTIN_IDS.contains(&self.id.as_str())
     }
 
+    /// Explicitly added, not removed games.
+    pub fn members(&self) -> Vec<u32> {
+        let kept = |a: &u32| !self.removed.contains(a);
+        self.added.iter().copied().filter(kept).collect()
+    }
+
     /// Static membership test: a member iff explicitly added and not removed.
     pub fn contains(&self, app_id: u32) -> bool {
         self.added.contains(&app_id) && !self.removed.contains(&app_id)

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::output::table::Table;
-use aurelia::steam_client::PlatformOverride;
+use aurelia::library::install;
 
 pub(crate) async fn cmd_available(app_id: u32, json: bool) -> Result<()> {
     // `is_game_available` only reads the local appmanifest and checks the files on
@@ -184,123 +184,26 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
         .await?
         .with_steam_restart(args.restart_steam);
 
-    // Pinned depots ignore the platform.
-    let (available, cached_vdf) = client
-        .get_available_platforms(args.app_id)
-        .await
-        .context("failed to detect available platforms")?;
-    let pinned_depots: Vec<u32> = overrides.keys().copied().collect();
-    let installed = client.installed_platform(args.app_id, &cached_vdf).await;
-    let platform = downgrade_platform(
-        args.platform.map(Into::into),
-        installed,
-        &available,
-        &SteamClient::depot_platforms(&cached_vdf, &pinned_depots),
-        DepotPlatform::host(),
-    )?;
-
-    let library = match args.library.clone() {
-        Some(library) => library,
-        None => client
-            .install_library_root(args.app_id)
-            .await?
-            .to_string_lossy()
-            .into_owned(),
-    };
-
-    // Same build: Steam may stay open.
-    let same_build = installed == Some(platform) && appmanifest(&library, args.app_id).exists();
-    let (platform_override, mapping) = if same_build {
-        (PlatformOverride::Keep, None)
-    } else {
-        let is_dlc = client.resolve_dlc_parent(args.app_id).await.is_some();
-        windows_build::plan_build(&client, args.app_id, platform, &available, is_dlc)?
-    };
-
-    if !json {
-        cli_println!(
-            "Downgrading app {} — pinning {} depot(s):",
-            args.app_id,
-            overrides.len()
-        );
-        let mut pairs: Vec<(&u32, &u64)> = overrides.iter().collect();
-        pairs.sort();
-        for (d, m) in pairs {
-            cli_println!("  depot {d} -> manifest {m}");
-        }
-        if let Some(installed) = installed.filter(|&p| p != platform) {
-            cli_println!(
-                "Switching it from the {} build to the {} build.",
-                installed.as_str(),
-                platform.as_str()
-            );
-        }
-    }
-
-    let state = Arc::new(RwLock::new(DownloadState::default()));
-    let _install_guard = InstallGuard::register(args.app_id, Arc::clone(&state))?;
-    // Steam swaps builds until recorded.
-    let mapping_lease = match &mapping {
-        Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
-        None => None,
-    };
-    let applied = mapping
-        .as_ref()
-        .map(|pending| windows_build::apply_mapping(pending, args.app_id, json))
-        .unwrap_or_default();
-    let rx = client
-        .install_game(
-            args.app_id,
-            platform,
-            InstallOptions {
-                cached_vdf: Some(cached_vdf),
-                library_override: Some(library),
-                manifest_overrides: Some(overrides.clone()),
-                branch: args.branch.clone(),
-                platform_override,
-                ..Default::default()
-            },
-            Arc::clone(&state),
-        )
-        .await
-        .with_context(|| format!("failed to start downgrade for app {}", args.app_id))?;
-    drive_progress(rx, json).await?;
-
-    // Optional integrity pass. `verify_game` checks against the just-written
-    // (downgraded) manifest ids in the appmanifest, not the current build.
-    if args.verify {
-        if !json {
-            cli_println!("Verifying ...");
-        }
-        let vstate = Arc::new(RwLock::new(DownloadState::default()));
-        let vrx = client
-            .verify_game(args.app_id, vstate)
-            .await
-            .with_context(|| format!("failed to verify app {}", args.app_id))?;
-        drive_progress(vrx, json).await?;
-    }
-
     let pinned = !args.no_pin;
-    if pinned {
-        aurelia::core::config::set_game_pin(args.app_id, overrides.clone())
-            .await
-            .with_context(|| {
-                format!(
-                    "downgrade succeeded but failed to record the pin for app {}",
-                    args.app_id
-                )
-            })?;
-    }
-    drop(mapping_lease);
-    client.steam_restarted()?;
+    let request = install::DowngradeRequest {
+        app_id: args.app_id,
+        manifests: overrides.clone(),
+        platform: args.platform.map(Into::into),
+        branch: args.branch,
+        library: args.library,
+        verify: args.verify,
+        pin: pinned,
+    };
+    let mut printer = ProgressPrinter::new(json);
+    let applied = install::downgrade(&mut client, request, &mut |e| printer.event(e)).await?;
 
     if json {
         print_json(&serde_json::json!({
             "app_id": args.app_id,
             "status": "downgraded",
-            "platform": platform.as_str(),
-            "compat_tool": applied.added,
-            "compat_tool_removed": applied.removed,
+            "platform": applied.platform.as_str(),
+            "compat_tool": applied.compat_tool,
+            "compat_tool_removed": applied.compat_tool_removed,
             "pinned": pinned,
             "manifests": manifests_json(&overrides),
         }));
@@ -326,16 +229,7 @@ pub(crate) async fn cmd_downgrade(args: DowngradeArgs, json: bool) -> Result<()>
 /// `aurelia pin <app_id>`: lock Aurelia's update commands for a game, recording
 /// its currently-installed manifests.
 pub(crate) async fn cmd_pin(app_id: u32, json: bool) -> Result<()> {
-    // Reading the local appmanifest needs no Steam session.
-    let client = SteamClient::new()?;
-    let manifests = client
-        .installed_depot_manifests(app_id)
-        .await
-        .with_context(|| format!("failed reading installed manifests for app {app_id}"))?;
-    if manifests.is_empty() {
-        bail!("app {app_id} has no installed depots to pin (is it installed?)");
-    }
-    aurelia::core::config::set_game_pin(app_id, manifests.clone()).await?;
+    let manifests = install::pin_installed(app_id).await?;
 
     if json {
         print_json(&serde_json::json!({

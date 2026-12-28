@@ -33,6 +33,28 @@ pub enum SyncDirection {
     Both,
 }
 
+/// How complete a sync was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStatus {
+    Ok,
+    /// Some files had no known place.
+    Incomplete,
+    Conflicts,
+    /// Some transfers failed.
+    Failed,
+}
+
+impl SyncStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Incomplete => "incomplete",
+            Self::Conflicts => "conflicts",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// A file that exists on both sides with different contents, where each side has
 /// changed since the last recorded in-sync state — so neither can be picked
 /// automatically without risking data loss. Surfaced for a Take-Cloud/Take-Local
@@ -86,6 +108,19 @@ pub struct SyncOutcome {
 }
 
 impl SyncOutcome {
+    /// Worst problem of the run.
+    pub fn status(&self) -> SyncStatus {
+        if self.has_failures() {
+            SyncStatus::Failed
+        } else if self.has_conflicts() {
+            SyncStatus::Conflicts
+        } else if self.has_skips() {
+            SyncStatus::Incomplete
+        } else {
+            SyncStatus::Ok
+        }
+    }
+
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
     }

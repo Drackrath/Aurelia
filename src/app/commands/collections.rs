@@ -27,7 +27,7 @@ pub(crate) async fn cmd_collections_list(json: bool) -> Result<()> {
         let items: Vec<serde_json::Value> = visible
             .iter()
             .map(|c| {
-                let members = c.added.iter().filter(|a| !c.removed.contains(a)).count();
+                let members = c.members().len();
                 serde_json::json!({
                     "id": c.id,
                     "name": c.name,
@@ -56,7 +56,7 @@ pub(crate) async fn cmd_collections_list(json: bool) -> Result<()> {
         .right("Games")
         .left("Name");
     for c in &visible {
-        let members = c.added.iter().filter(|a| !c.removed.contains(a)).count();
+        let members = c.members().len();
         let count = if c.is_dynamic() {
             "-".to_string()
         } else {
@@ -78,14 +78,10 @@ pub(crate) async fn cmd_collections_list(json: bool) -> Result<()> {
 pub(crate) async fn cmd_collections_show(name: String, json: bool) -> Result<()> {
     let store = CollectionsStore::load()?;
     let c = store.resolve(&name)?;
-    let members: Vec<u32> = if c.is_dynamic() {
+    let members = if c.is_dynamic() {
         Vec::new()
     } else {
-        c.added
-            .iter()
-            .copied()
-            .filter(|a| !c.removed.contains(a))
-            .collect()
+        c.members()
     };
 
     if json {

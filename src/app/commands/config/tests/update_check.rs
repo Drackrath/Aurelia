@@ -5,7 +5,7 @@ use super::super::release_update;
 async fn update_check_runs_only_when_asked() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("latest-release"), "v9.0.0").unwrap();
-    let dir = tmp.path().to_str();
+    let dir = Some(tmp.path());
 
     let skipped = release_update(false, dir, Some("v0.1.1")).await;
     assert_eq!(skipped.latest, None);

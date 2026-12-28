@@ -6,6 +6,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
+mod edit;
+pub use edit::*;
+
 /// Serialize `value` as pretty JSON and write it to `path`, creating the parent
 /// directory first. Shared by the `save_*` helpers so the create-dir / serialize /
 /// write / error-context sequence lives in one place.
@@ -424,20 +427,24 @@ impl Default for LauncherConfig {
 /// (anything other than empty, `0`, or `false`). The env var lets a driver or a
 /// one-off invocation opt in without persisting the setting.
 pub async fn experimental_enabled() -> bool {
-    if let Some(value) = std::env::var_os("AURELIA_EXPERIMENTAL") {
-        let value = value.to_string_lossy();
-        let value = value.trim();
-        if !value.is_empty()
-            && !value.eq_ignore_ascii_case("0")
-            && !value.eq_ignore_ascii_case("false")
-        {
-            return true;
-        }
+    if experimental_env_override() {
+        return true;
     }
     load_launcher_config()
         .await
         .map(|config| config.experimental)
         .unwrap_or(false)
+}
+
+/// Whether `AURELIA_EXPERIMENTAL` turns them on.
+pub fn experimental_env_override() -> bool {
+    std::env::var_os("AURELIA_EXPERIMENTAL").is_some_and(|value| {
+        let value = value.to_string_lossy();
+        let value = value.trim();
+        !value.is_empty()
+            && !value.eq_ignore_ascii_case("0")
+            && !value.eq_ignore_ascii_case("false")
+    })
 }
 
 pub fn detect_steam_path() -> Option<PathBuf> {

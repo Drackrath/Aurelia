@@ -1,10 +1,14 @@
 //! Vulkan shader pre-caching via `fossilize_replay`.
 
+pub mod replays;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::library::account::find_game;
+use crate::steam_client::SteamClient;
 use anyhow::{Context, Result, bail};
 
 /// Steam's per-game pipeline folder.
@@ -437,6 +441,60 @@ pub async fn precache(
     };
     emit(done.clone());
     Ok(done)
+}
+
+/// Result of [`precache_game`].
+#[derive(Debug, Clone)]
+pub struct Precached {
+    pub name: String,
+    pub cache: PathBuf,
+    /// `Finished` or `Skipped`.
+    pub outcome: ShaderEvent,
+    /// Stopped by [`replays::skip_replay`].
+    pub cancelled: bool,
+}
+
+/// Fail where shaders need no replay.
+pub fn supported() -> Result<()> {
+    if !cfg!(target_os = "linux") {
+        bail!("Vulkan shader pre-caching is only needed on Linux");
+    }
+    Ok(())
+}
+
+/// Replay an installed game's Steam shader cache now.
+pub async fn precache_game(
+    client: &mut SteamClient,
+    app_id: u32,
+    force: bool,
+    on_event: &ShaderProgressFn,
+) -> Result<Precached> {
+    supported()?;
+    let game = find_game(client, app_id).await?;
+    let Some(install) = game.install_path.as_deref().filter(|_| game.is_installed) else {
+        bail!(
+            "{} is not installed — install it with `aurelia install {app_id}`",
+            game.name
+        );
+    };
+    let Some(dir) = shader_cache_dir(std::path::Path::new(install), app_id) else {
+        bail!(
+            "{} isn't in a Steam library, so it has no shader cache",
+            game.name
+        );
+    };
+    let env = cache_env(&dir)
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), std::env::var(k).unwrap_or(v)))
+        .collect();
+    let (_replay, cancel) = replays::ReplayGuard::register(app_id);
+    let outcome = precache(&dir, &env, force, Some(on_event), &cancel).await?;
+    Ok(Precached {
+        name: game.name,
+        cancelled: cancel.is_cancelled(),
+        cache: dir,
+        outcome,
+    })
 }
 
 #[cfg(test)]

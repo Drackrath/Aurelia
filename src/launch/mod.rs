@@ -4,9 +4,11 @@ pub mod dll_provider_resolver;
 pub mod error;
 pub mod fixups;
 pub mod game_process;
+pub mod join;
 pub mod launch_script;
 pub mod linux_runtime;
 pub mod pipeline;
+pub mod play;
 pub mod runners;
 pub mod shaders;
 pub mod stages;
@@ -17,6 +19,7 @@ pub mod stand_in_guard;
 pub mod stand_in_install;
 pub mod stand_in_lib;
 pub mod stand_in_pe;
+pub mod stand_in_setup;
 #[cfg(target_os = "linux")]
 pub mod steamworks_overlay;
 
@@ -27,6 +30,7 @@ pub const DAEMON_TCP_ENV: &str = "AURELIAWORKS_DAEMON_TCP";
 /// Hex token the DLL sends first.
 pub const TOKEN_ENV: &str = "AURELIAWORKS_TOKEN";
 pub mod summary;
+pub mod targets;
 pub mod validators;
 
 use crate::core::config::{LauncherConfig, config_dir};

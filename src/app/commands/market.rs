@@ -13,7 +13,7 @@ pub(crate) async fn cmd_inventory(
     json: bool,
 ) -> Result<()> {
     let client = restored_client().await?;
-    let web = web_access_with(&client).await?;
+    let web = aurelia::session::web_access(&client).await?;
     let steam_id = match user.as_deref() {
         // Web-token sessions know themselves too.
         None => web.steam_id(),

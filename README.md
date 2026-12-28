@@ -236,11 +236,46 @@ To use Aurelia as a library, add `aurelia-steam` to your project and import it a
 cargo add aurelia-steam
 ```
 
-```rust
-use aurelia::core::paths::is_safe_dir_name;
+Every feature of the command is a Rust function there. Requests and results are typed, and
+progress goes to a callback:
 
-assert!(!is_safe_dir_name("../x"));
+```rust
+use aurelia::launch::play::{PlayRequest, play};
+use aurelia::library::install::{InstallEvent, InstallRequest, install};
+use aurelia::library::listing::{ListRequest, list_games};
+
+// Shares one Steam login; keep while games run.
+let _host = aurelia::host::start().await?;
+// Needs a session stored by `aurelia login` or `aurelia::session`.
+let mut client = aurelia::host::shared_authed_client().await?;
+
+let request = ListRequest { installed: true, ..Default::default() };
+for listed in list_games(&mut client, request).await? {
+    println!("{} {}", listed.game.app_id, listed.game.name);
+}
+
+let request = InstallRequest { app_id: 480, ..Default::default() };
+install(&mut client, request, &mut |event| {
+    if let InstallEvent::Message(text) = event {
+        println!("{text}");
+    }
+})
+.await?;
+
+let request = PlayRequest { app_id: 480, ..Default::default() };
+play(&mut client, request, std::sync::Arc::new(|event| println!("{event:?}"))).await?;
 ```
+
+| Module | What it covers |
+| --- | --- |
+| `session` | Log in, restore and check the login |
+| `library` | List, install, update and move games, Cloud saves, Workshop, collections, store data |
+| `launch` | Play games, join friends, shaders, launch scripts |
+| `compat` | Proton, Steam in Wine, luxtorpeda, umu |
+| `host` | One shared Steam login and stand-in games, without running `aurelia daemon` |
+| `steam_client` | Friends, chat, market, inventory and other Steam calls |
+| `core::config` | Settings |
+| `doctor` | Health checks |
 
 The library is pre-1.0, so its API may change between releases.
 
