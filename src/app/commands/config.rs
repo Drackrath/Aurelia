@@ -631,7 +631,22 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         .clone()
         .or_else(|| default_dir.clone());
     let warning = aurelia::launch::stand_in_guard::switched_off_warning(&config);
+    // Only Aurelia's own folder has releases.
+    let installed_release = default_dir
+        .as_deref()
+        .filter(|_| config.aureliaworks_path.is_none())
+        .and_then(|d| aurelia::launch::stand_in_download::installed_release(d.as_ref()));
     if json {
+        let update = match default_dir.as_deref() {
+            Some(dir) => {
+                aurelia::launch::stand_in_download::check_update(
+                    dir.as_ref(),
+                    installed_release.as_deref(),
+                )
+                .await
+            }
+            None => Default::default(),
+        };
         print_json(&serde_json::json!({
             "aureliaworks": config.aureliaworks,
             "aureliaworks_mode": stand_in_mode_name(&config),
@@ -645,6 +660,10 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
                 "host": i.host,
             })),
             "release": release,
+            "installed_release": installed_release,
+            "latest_release": update.latest,
+            "update_available": update.available,
+            "update_check_error": update.error,
             "aureliaworks_allowed_protected": config.aureliaworks_allowed_protected,
             "aureliaworks_cloud_write": config.aureliaworks_cloud_write,
             "aureliaworks_stats_writes": config.aureliaworks_stats_writes,
@@ -671,7 +690,7 @@ pub(crate) async fn cmd_config_aureliaworks(args: AureliaworksArgs, json: bool) 
         "off"
     };
     cli_println!("Ticket check: {check}");
-    if let Some(tag) = &release {
+    if let Some(tag) = &installed_release {
         cli_println!("Installed release: {tag}");
     }
     if let Some(i) = &installed {
@@ -772,7 +791,9 @@ fn install_stand_in(input: &str) -> Result<aurelia::launch::stand_in_lib::Resolv
             );
         }
     }
-    stand_in_lib::install(&found, std::path::Path::new(&dir))
+    let installed = stand_in_lib::install(&found, std::path::Path::new(&dir))?;
+    aurelia::launch::stand_in_download::forget_release(std::path::Path::new(&dir))?;
+    Ok(installed)
 }
 
 /// Installs the latest aureliaworks release.

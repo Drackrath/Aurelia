@@ -41,6 +41,13 @@ fn ineligible_error_is_typed_access_denied() {
 }
 
 #[test]
+fn login_redirect_error_is_typed_auth_required() {
+    let err = login_redirect_error();
+    let typed = err.downcast_ref::<TypedError>().unwrap();
+    assert_eq!(typed.kind, ErrorKind::AuthRequired);
+}
+
+#[test]
 fn eligibility_redirect_stays_on_steam_https() {
     let base = reqwest::Url::parse("https://steamcommunity.com/market/").unwrap();
     let ok = eligibility_target(&base, "/market/eligibilitycheck/?goto=x")

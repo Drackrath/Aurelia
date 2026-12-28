@@ -111,6 +111,8 @@ pub struct SteamClient {
     restore_error: Option<Arc<anyhow::Error>>,
     /// Whether this client may stop Steam for its changes, and whether it did.
     steam_files: steam_files::SteamFileAccess,
+    /// Name Steam shows for sign-ins.
+    device_name: String,
 }
 
 // SteamClient methods are implemented across these submodules.
@@ -149,6 +151,8 @@ pub mod workshop_ugc;
 mod chat;
 
 mod client;
+mod device_name;
+pub use device_name::{FALLBACK_DEVICE_NAME, default_device_name, sanitize_device_name};
 
 pub use client::{CodeReader, ConfirmationHook};
 
@@ -254,7 +258,7 @@ pub use friends::{AddedFriend, Friend, Roster, WatcherEnd, host_steam_owns_prese
 
 pub use market::{
     InventoryItem, MarketPrice, MarketSearchResult, MyMarketState, WalletBalance, inventory_via,
-    market_price, market_search, my_listings_via, wallet_via,
+    market_price, market_search, my_listings_via, user_inventory_via, wallet_via,
 };
 
 /// Terminate the process with `pid` and any children it spawned.

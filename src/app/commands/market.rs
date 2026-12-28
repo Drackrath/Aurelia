@@ -5,16 +5,33 @@ use crate::app::output::table::Table;
 
 use anyhow::Result;
 
-/// `aurelia inventory <appid>`: list the logged-in account's inventory for a game.
-pub(crate) async fn cmd_inventory(app_id: u32, context: u32, json: bool) -> Result<()> {
-    let web = web_access().await?;
-    let items = aurelia::steam_client::inventory_via(&web, app_id, context).await?;
+/// `aurelia inventory <appid> [user]`: list an account's inventory.
+pub(crate) async fn cmd_inventory(
+    app_id: u32,
+    user: Option<String>,
+    context: u32,
+    json: bool,
+) -> Result<()> {
+    let client = restored_client().await?;
+    let web = web_access_with(&client).await?;
+    let steam_id = match user.as_deref() {
+        // Web-token sessions know themselves too.
+        None => web.steam_id(),
+        Some(u) if u.trim().eq_ignore_ascii_case("me") => web.steam_id(),
+        Some(u) => resolve_user_ident(&client, u).await?,
+    };
+    let items = aurelia::steam_client::user_inventory_via(&web, steam_id, app_id, context).await?;
     if json {
         print_json(&items);
         return Ok(());
     }
     if items.is_empty() {
-        cli_println!("No items in your inventory for app {app_id} (context {context}).");
+        let whose = if steam_id == web.steam_id() {
+            "your inventory".to_string()
+        } else {
+            format!("the inventory of {steam_id}")
+        };
+        cli_println!("No items in {whose} for app {app_id} (context {context}).");
         return Ok(());
     }
     let mut table = Table::new()

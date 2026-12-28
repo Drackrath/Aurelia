@@ -163,3 +163,5 @@ fn hash_lines_match_whole_names() {
     assert_eq!(expected_hash(&sums, "lib.so").unwrap(), "b".repeat(64));
     assert!(expected_hash(&sums, "so").is_err());
 }
+
+mod update_check;

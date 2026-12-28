@@ -575,9 +575,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ChatCommand,
     },
-    /// View your Steam inventory for a game.
+    /// Your Steam inventory for a game, or another user's.
     Inventory {
         app_id: u32,
+        /// SteamID64, /profiles/ URL or friend name.
+        user: Option<String>,
         /// Inventory context id (default 2; Steam community items use 6).
         #[arg(short = 'c', long, default_value_t = 2)]
         context: u32,
@@ -719,4 +721,9 @@ pub(crate) struct LoginArgs {
     /// Re-establish the daemon session (daemon required).
     #[arg(short = 'r', long, conflicts_with_all = ["username", "password", "guard", "qr", "code", "openid", "web_token", "health"])]
     pub(crate) reconnect: bool,
+    /// Name Steam shows for this sign-in, on the
+    /// approval prompt and in the device list
+    /// (default "Aurelia on <hostname>").
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["openid", "web_token", "health", "reconnect"])]
+    pub(crate) device_name: Option<String>,
 }

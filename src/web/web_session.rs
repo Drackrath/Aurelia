@@ -109,7 +109,7 @@ impl WebSession {
             .await
             .context("Steam community request failed")?;
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
-            bail!("the Steam web session was rejected");
+            return Err(login_redirect_error());
         }
         Ok(resp.status().is_success())
     }
@@ -136,10 +136,7 @@ impl WebSession {
         tracing::debug!("following Steam market eligibility check");
         let resp = self.send_get(check_url).await?;
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
-            bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
-            );
+            return Err(login_redirect_error());
         }
         let set: Vec<(String, String)> = resp
             .headers()
@@ -218,6 +215,16 @@ fn ineligible_error() -> anyhow::Error {
     .into()
 }
 
+/// Typed "session rejected" error.
+fn login_redirect_error() -> anyhow::Error {
+    TypedError::new(
+        ErrorKind::AuthRequired,
+        "the Steam web session was rejected (redirected to login). Run \
+         `aurelia login --reconnect`.",
+    )
+    .into()
+}
+
 /// `Set-Cookie` header's name and value.
 fn parse_set_cookie(header: &str) -> Option<(String, String)> {
     let pair = header.split(';').next()?.trim();
@@ -290,15 +297,15 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
             return Err(ineligible_error());
         }
         if location.contains("/login") {
-            bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
-            );
+            return Err(login_redirect_error());
         }
         bail!(
             "the request was redirected unexpectedly (HTTP {} → {location}).",
             status.as_u16()
         );
+    }
+    if let Some(e) = failed_status(status) {
+        return Err(e.into());
     }
     let gzip = resp
         .headers()
@@ -340,6 +347,22 @@ fn body_text(bytes: &[u8], gzip: bool, charset: &'static encoding_rs::Encoding) 
         bytes
     };
     Ok(charset.decode(bytes).0.into_owned())
+}
+
+/// Typed error for remaining failure statuses.
+fn failed_status(status: reqwest::StatusCode) -> Option<TypedError> {
+    if status.is_success() {
+        return None;
+    }
+    let kind = match status.as_u16() {
+        404 => ErrorKind::NotFound,
+        408 | 500..=599 => ErrorKind::NetworkTimeout,
+        _ => ErrorKind::Unknown,
+    };
+    Some(TypedError::new(
+        kind,
+        format!("Steam answered with HTTP {}", status.as_u16()),
+    ))
 }
 
 /// A random 24-hex-character `sessionid` token.

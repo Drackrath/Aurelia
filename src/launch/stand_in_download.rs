@@ -1,6 +1,7 @@
 //! Installs aureliaworks from its releases.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::StatusCode;
@@ -13,6 +14,14 @@ pub const RELEASE_API: &str =
     "https://api.github.com/repos/Aurelia-Steam/aureliaworks/releases/latest";
 /// Checksum list in every release.
 const SUMS: &str = "SHA256SUMS";
+/// Installed release tag, beside the files.
+pub const RELEASE_FILE: &str = "release";
+/// Last looked-up latest tag.
+const LATEST_FILE: &str = "latest-release";
+/// Cached lookups spare GitHub's rate limit.
+const LATEST_TTL: Duration = Duration::from_secs(60 * 60);
+/// Update checks never hang a command.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Linux assets and install paths.
 const LINUX_FILES: &[(&str, &str)] = &[
@@ -60,10 +69,89 @@ async fn install_from(
     let staged = download(&release, &wanted(linux), stage.path(), on_progress)
         .await
         .with_context(|| format!("cannot install aureliaworks {}", release.tag_name))?;
+    let files = stand_in_lib::install(&staged, dir)?;
+    std::fs::write(dir.join(RELEASE_FILE), &release.tag_name)
+        .with_context(|| format!("cannot record the release in {}", dir.display()))?;
+    let _ = std::fs::write(dir.join(LATEST_FILE), &release.tag_name);
     Ok(Installed {
-        files: stand_in_lib::install(&staged, dir)?,
+        files,
         tag: release.tag_name,
     })
+}
+
+/// Tag of the release installed in `dir`.
+pub fn installed_release(dir: &Path) -> Option<String> {
+    let tag = std::fs::read_to_string(dir.join(RELEASE_FILE)).ok()?;
+    let tag = tag.trim();
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
+/// Custom builds are no release.
+pub fn forget_release(dir: &Path) -> Result<()> {
+    match std::fs::remove_file(dir.join(RELEASE_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("cannot clear the release in {}", dir.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Latest release against the installed one.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UpdateCheck {
+    pub latest: Option<String>,
+    /// `None` without a release install.
+    pub available: Option<bool>,
+    /// Why the lookup failed.
+    pub error: Option<String>,
+}
+
+/// Looks up the latest release; reads only.
+pub async fn check_update(dir: &Path, installed: Option<&str>) -> UpdateCheck {
+    check_from(RELEASE_API, dir, installed).await
+}
+
+async fn check_from(api: &str, dir: &Path, installed: Option<&str>) -> UpdateCheck {
+    let latest = match cached_latest(dir) {
+        Some(tag) => Ok(tag),
+        None => match tokio::time::timeout(CHECK_TIMEOUT, latest_release(api)).await {
+            Ok(Ok(release)) => {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = std::fs::write(dir.join(LATEST_FILE), &release.tag_name);
+                Ok(release.tag_name)
+            }
+            Ok(Err(e)) => Err(format!("{e:#}")),
+            Err(_) => Err("GitHub did not answer the aureliaworks release lookup".to_string()),
+        },
+    };
+    match latest {
+        Ok(tag) => UpdateCheck {
+            available: installed.map(|i| i != tag),
+            latest: Some(tag),
+            error: None,
+        },
+        Err(error) => UpdateCheck {
+            error: Some(error),
+            ..UpdateCheck::default()
+        },
+    }
+}
+
+/// Cached tag younger than the TTL.
+fn cached_latest(dir: &Path) -> Option<String> {
+    let path = dir.join(LATEST_FILE);
+    let age = std::fs::metadata(&path)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
+    if age > LATEST_TTL {
+        return None;
+    }
+    let tag = std::fs::read_to_string(path).ok()?;
+    let tag = tag.trim();
+    (!tag.is_empty()).then(|| tag.to_string())
 }
 
 async fn latest_release(api: &str) -> Result<GhRelease> {

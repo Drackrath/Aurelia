@@ -417,7 +417,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             } => cmd_chat_invite(steamid, app_id, connect, json).await,
             ChatCommand::Open { steamid } => cmd_chat_open(steamid, json).await,
         },
-        Command::Inventory { app_id, context } => cmd_inventory(app_id, context, json).await,
+        Command::Inventory {
+            app_id,
+            user,
+            context,
+        } => cmd_inventory(app_id, user, context, json).await,
         Command::Wallet => cmd_wallet(json).await,
         Command::Join {
             friend,
