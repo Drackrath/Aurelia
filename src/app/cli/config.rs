@@ -196,6 +196,16 @@ pub(crate) enum ConfigCommand {
                 Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup."
         )]
         install: bool,
+        /// Look up the latest release.
+        #[arg(
+            long,
+            long_help = "Ask GitHub for the latest aureliaworks release and report \
+                whether it differs from the installed one. The answer is cached for an \
+                hour; the lookup gives up after 10 seconds. Without this flag nothing \
+                is looked up, and `latest_release` and `update_available` are null in \
+                the JSON output."
+        )]
+        check_update: bool,
         /// Steam install stand-in launches use.
         #[arg(
             long,
