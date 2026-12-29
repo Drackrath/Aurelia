@@ -232,6 +232,10 @@ mod events;
 
 pub use events::StoreEvent;
 
+mod discovery_queue;
+
+pub use discovery_queue::DiscoveryQueue;
+
 mod players;
 
 mod wishlist;
