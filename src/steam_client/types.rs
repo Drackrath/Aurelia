@@ -223,8 +223,8 @@ pub struct InstallPreview {
 }
 
 /// A single Steam achievement for a game, combining the game's achievement
-/// definition (name/description/icons/global rarity) with the logged-in user's
-/// unlock state. Shaped to match how launchers (Heroic/Legendary) report
+/// definition (name/description/icons/global rarity) with a user's unlock
+/// state. Shaped to match how launchers (Heroic/Legendary) report
 /// achievements.
 #[derive(Debug, Clone, Default)]
 pub struct GameAchievement {
@@ -242,10 +242,49 @@ pub struct GameAchievement {
     pub icon_locked: String,
     /// Global unlock rate across all players, as a percentage (rarity).
     pub global_percent: f32,
-    /// Whether the logged-in user has unlocked it.
+    /// Whether the user has unlocked it.
     pub unlocked: bool,
     /// Unix time (seconds) the user unlocked it, if unlocked.
     pub unlock_time: Option<u32>,
+    /// Its `AchievementGroup`; 0 is the base game.
+    pub groupid: u32,
+    /// Retired; Steam leaves it out of totals.
+    pub archived: bool,
+    /// Progress toward unlocking, for achievements that track it.
+    pub progress: Option<AchievementProgress>,
+}
+
+/// Progress of one achievement, typed as the game defines it.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum AchievementProgress {
+    Int { current: i32, min: i32, max: i32 },
+    Float { current: f32, min: f32, max: f32 },
+}
+
+/// The base game's or one DLC's achievements.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct AchievementGroup {
+    pub groupid: u32,
+    pub name: String,
+    /// `None` for the base game.
+    pub dlcappid: Option<u32>,
+    pub total: u32,
+    pub completed: u32,
+    pub is_completed: bool,
+    /// Unix time the user completed the group.
+    pub time_completed: Option<u32>,
+    /// Listed in the user's stats: the base game or an owned DLC.
+    pub owned: bool,
+}
+
+/// A user's achievements for one game.
+#[derive(Debug, Clone, Default)]
+pub struct GameAchievements {
+    pub achievements: Vec<GameAchievement>,
+    pub groups: Vec<AchievementGroup>,
+    pub schema_version: i32,
+    pub schema_hash: u32,
 }
 
 /// One entry from a game's PICS `config/launch` table — a way Steam knows to

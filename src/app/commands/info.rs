@@ -506,14 +506,28 @@ pub(crate) async fn cmd_drm(app_id: u32, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn cmd_achievements(app_id: u32, lang: Option<String>, json: bool) -> Result<()> {
+pub(crate) async fn cmd_achievements(
+    app_id: u32,
+    user: Option<String>,
+    lang: Option<String>,
+    json: bool,
+) -> Result<()> {
     let client = authed_client().await?;
+    let steam_id = match user {
+        Some(u) => Some(resolve_user_ident(&client, &u).await?),
+        None => None,
+    };
     let lang = resolve_steam_language(lang).await;
-    let achievements = client
-        .fetch_achievements(app_id, &lang)
+    let result = client
+        .fetch_achievements(app_id, &lang, steam_id)
         .await
         .with_context(|| format!("failed to fetch achievements for app {app_id}"))?;
-    let unlocked = achievements.iter().filter(|a| a.unlocked).count();
+    let achievements = &result.achievements;
+    let total = achievements.iter().filter(|a| !a.archived).count();
+    let unlocked = achievements
+        .iter()
+        .filter(|a| a.unlocked && !a.archived)
+        .count();
 
     if json {
         let arr: Vec<_> = achievements
@@ -531,14 +545,18 @@ pub(crate) async fn cmd_achievements(app_id: u32, lang: Option<String>, json: bo
                     "unlocked": a.unlocked,
                     "unlock_time": a.unlock_time,
                     "date_unlocked": a.unlock_time.map(|t| format_unix_timestamp(u64::from(t))),
+                    "group_id": a.groupid,
+                    "archived": a.archived,
+                    "progress": a.progress,
                 })
             })
             .collect();
         print_json(&serde_json::json!({
             "app_id": app_id,
             "unlocked": unlocked,
-            "total": achievements.len(),
+            "total": total,
             "achievements": arr,
+            "groups": result.groups,
         }));
         return Ok(());
     }
@@ -552,7 +570,7 @@ pub(crate) async fn cmd_achievements(app_id: u32, lang: Option<String>, json: bo
         .right("Rarity")
         .left("Unlocked")
         .left("Name");
-    for a in &achievements {
+    for a in achievements {
         let mark = if a.unlocked { "✓" } else { " " };
         let when = a
             .unlock_time
@@ -571,7 +589,7 @@ pub(crate) async fn cmd_achievements(app_id: u32, lang: Option<String>, json: bo
         ]);
     }
     table.print();
-    cli_println!("\n{unlocked}/{} unlocked.", achievements.len());
+    cli_println!("\n{unlocked}/{total} unlocked.");
     Ok(())
 }
 

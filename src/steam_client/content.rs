@@ -2,6 +2,7 @@
 //!
 //! Shares the parent's imports via `use super::*`.
 use super::*;
+use crate::core::error::{ErrorKind, TypedError};
 
 /// One content server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,103 +305,54 @@ impl SteamClient {
         Ok(out)
     }
 
-    /// Fetch the logged-in user's achievements for a game, combining the game's
-    /// achievement definitions + global rarity (`Player.GetGameAchievements`) with
-    /// the user's per-achievement unlock state and time (`ClientGetUserStats`,
-    /// whose binary-KV schema maps each achievement to its stat/bit). Achievements
-    /// the user hasn't unlocked are returned with `unlocked = false`.
+    /// Definitions and global rarity; empty for games without achievements.
+    pub(crate) async fn achievement_definitions(
+        &self,
+        appid: u32,
+        language: &str,
+    ) -> Result<CPlayer_GetGameAchievements_Response> {
+        let connection = self.require_connection()?;
+        let mut request = CPlayer_GetGameAchievements_Request::new();
+        request.set_appid(appid);
+        request.set_language(language.to_string());
+        match connection.service_method(request).await {
+            Err(steam_vent::NetworkError::ApiError(steam_vent::EResult::NoMatch)) => {
+                Ok(Default::default())
+            }
+            response => response.context("Player.GetGameAchievements failed"),
+        }
+    }
+
+    /// A user's achievements for a game; `steam_id` None is our own.
     pub async fn fetch_achievements(
         &self,
         appid: u32,
         language: &str,
-    ) -> Result<Vec<GameAchievement>> {
+        steam_id: Option<u64>,
+    ) -> Result<GameAchievements> {
         let connection = self.require_connection()?;
-        let steam_id = self
-            .steam_id()
+        let steam_id = steam_id
+            .or(self.steam_id())
             .context("not logged in — achievements need an authenticated session")?;
-
-        // 1. Definitions + global rarity (localized).
-        let mut def_req = CPlayer_GetGameAchievements_Request::new();
-        def_req.set_appid(appid);
-        def_req.set_language(language.to_string());
-        let def_resp: CPlayer_GetGameAchievements_Response = connection
-            .service_method(def_req)
-            .await
-            .context("Player.GetGameAchievements failed")?;
-
-        // 2. The user's unlock state. A user who never launched the game returns no
-        //    blocks (everything stays locked) — not an error.
-        let mut stats_req = CMsgClientGetUserStats::new();
-        stats_req.set_game_id(u64::from(appid));
-        stats_req.set_steam_id_for_user(steam_id);
-        let stats_resp: CMsgClientGetUserStatsResponse = connection
-            .job(stats_req)
-            .await
-            .context("ClientGetUserStats failed")?;
-
-        // api-name -> (stat_id, bit), parsed from the binary-KV schema.
-        let bit_index = parse_achievement_schema(stats_resp.schema());
-        // Case-insensitive fallback (some games' definition vs schema names differ in case).
-        let bit_index_ci: HashMap<String, (u32, u32)> = bit_index
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), *v))
-            .collect();
-        // stat_id -> unlock_time vector (indexed by bit).
-        let mut unlock_by_stat: HashMap<u32, &Vec<u32>> = HashMap::new();
-        for block in &stats_resp.achievement_blocks {
-            unlock_by_stat.insert(block.achievement_id(), &block.unlock_time);
-        }
-        tracing::debug!(
-            appid,
-            eresult = stats_resp.eresult(),
-            schema_bytes = stats_resp.schema().len(),
-            schema_achievements = bit_index.len(),
-            unlock_blocks = unlock_by_stat.len(),
-            "achievements: parsed user-stats schema"
+        let mut request = CPlayer_GetUserAchievements_Request::new();
+        request.set_steamid(steam_id);
+        request.set_appid(appid);
+        let (defs, user) = tokio::join!(
+            self.achievement_definitions(appid, language),
+            connection.service_method(request)
         );
-        if !stats_resp.schema().is_empty() && bit_index.is_empty() {
-            tracing::warn!(
-                appid,
-                schema_bytes = stats_resp.schema().len(),
-                "achievement schema present but parsed 0 entries; unlock state unavailable"
-            );
-        }
-
-        let mut out = Vec::new();
-        for ach in &def_resp.achievements {
-            let api = ach.internal_name().to_string();
-            let mapped = bit_index
-                .get(&api)
-                .or_else(|| bit_index_ci.get(&api.to_ascii_lowercase()))
-                .copied();
-            let (unlocked, unlock_time) = match mapped {
-                Some((stat_id, bit)) => {
-                    let t = unlock_by_stat
-                        .get(&stat_id)
-                        .and_then(|times| times.get(bit as usize))
-                        .copied()
-                        .unwrap_or(0);
-                    if t > 0 {
-                        (true, Some(t))
-                    } else {
-                        (false, None)
-                    }
+        let user = user
+            .map_err(|e| match e {
+                steam_vent::NetworkError::ApiError(steam_vent::EResult::AccessDenied) => {
+                    TypedError::new(
+                        ErrorKind::PrivacyRestricted,
+                        format!("Steam does not expose the achievements of {steam_id} to you"),
+                    )
+                    .into()
                 }
-                None => (false, None),
-            };
-
-            out.push(GameAchievement {
-                name: ach.localized_name().to_string(),
-                description: ach.localized_desc().to_string(),
-                hidden: ach.hidden(),
-                icon_unlocked: achievement_icon_url(appid, ach.icon()),
-                icon_locked: achievement_icon_url(appid, ach.icon_gray()),
-                global_percent: ach.player_percent_unlocked().parse::<f32>().unwrap_or(0.0),
-                unlocked,
-                unlock_time,
-                api_name: api,
-            });
-        }
-        Ok(out)
+                e => anyhow::Error::new(e),
+            })
+            .context("Player.GetUserAchievements failed")?;
+        Ok(game_achievements_from(appid, &defs?, &user))
     }
 }

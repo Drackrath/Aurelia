@@ -59,6 +59,7 @@ use steam_vent_proto::steammessages_familygroups_steamclient::{
 use steam_vent_proto::steammessages_player_steamclient::{
     CPlayer_GetGameAchievements_Request, CPlayer_GetGameAchievements_Response,
     CPlayer_GetOwnedGames_Request, CPlayer_GetOwnedGames_Response,
+    CPlayer_GetUserAchievements_Request, CPlayer_GetUserAchievements_Response,
 };
 use steam_vent_proto::steammessages_storebrowse_steamclient::{
     CStoreBrowse_GetItems_Request, CStoreBrowse_GetItems_Response, EStoreAppType,

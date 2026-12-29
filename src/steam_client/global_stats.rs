@@ -168,14 +168,7 @@ impl SteamClient {
         appid: u32,
         language: &str,
     ) -> Result<Vec<AchievementInfo>> {
-        let connection = self.require_connection()?;
-        let mut request = CPlayer_GetGameAchievements_Request::new();
-        request.set_appid(appid);
-        request.set_language(language.to_string());
-        let response: CPlayer_GetGameAchievements_Response = connection
-            .service_method(request)
-            .await
-            .context("Player.GetGameAchievements failed")?;
+        let response = self.achievement_definitions(appid, language).await?;
         Ok(response
             .achievements
             .iter()
