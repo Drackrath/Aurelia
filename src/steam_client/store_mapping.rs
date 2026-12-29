@@ -158,14 +158,23 @@ pub(super) fn purchase_option_summary(
 pub struct StoreAppAssets {
     /// Wide store header / capsule (`header.jpg`).
     pub header: Option<String>,
+    /// `header` at 2x. `None`: no hashed 2x.
+    #[serde(default)]
+    pub header_2x: Option<String>,
     /// Portrait library cover (`library_600x900`).
     pub capsule: Option<String>,
     /// Small store capsule (`capsule_231x87`).
     #[serde(default)]
     pub small_capsule: Option<String>,
+    /// `small_capsule` at 2x. `None`: no hashed 2x.
+    #[serde(default)]
+    pub small_capsule_2x: Option<String>,
     /// Main store capsule (`capsule_616x353`).
     #[serde(default)]
     pub main_capsule: Option<String>,
+    /// `main_capsule` at 2x. `None`: no hashed 2x.
+    #[serde(default)]
+    pub main_capsule_2x: Option<String>,
     /// Portrait store capsule (`hero_capsule`).
     #[serde(default)]
     pub hero_capsule: Option<String>,
@@ -487,10 +496,12 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
 
     StoreAppAssets {
         header: pick(assets.and_then(|a| from_fmt(a.header())), "header.jpg"),
+        header_2x: assets.and_then(|a| from_fmt(a.header_2x())),
         small_capsule: pick(
             assets.and_then(|a| from_fmt(a.small_capsule())),
             "capsule_231x87.jpg",
         ),
+        small_capsule_2x: assets.and_then(|a| from_fmt(a.small_capsule_2x())),
         capsule: pick(
             assets.and_then(|a| {
                 from_fmt(a.library_capsule_2x()).or_else(|| from_fmt(a.library_capsule()))
@@ -501,6 +512,7 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
             assets.and_then(|a| from_fmt(a.main_capsule())),
             "capsule_616x353.jpg",
         ),
+        main_capsule_2x: assets.and_then(|a| from_fmt(a.main_capsule_2x())),
         hero_capsule: pick(
             assets.and_then(|a| from_fmt(a.hero_capsule())),
             "hero_capsule.jpg",

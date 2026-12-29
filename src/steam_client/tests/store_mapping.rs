@@ -78,6 +78,26 @@ fn store_capsules_from_the_assets_block() {
 }
 
 #[test]
+fn store_2x_assets_from_the_assets_block() {
+    let mut item = item_with_assets("steam/apps/730/${FILENAME}", "", "");
+    let a = item.assets.as_mut().unwrap();
+    a.set_header_2x("a1/header_2x.jpg".to_string());
+    a.set_small_capsule_2x("b2/capsule_231x87_2x.jpg".to_string());
+    a.set_main_capsule_2x("c3/capsule_616x353_2x.jpg".to_string());
+    let assets = store_assets(&item);
+    let base = "https://shared.steamstatic.com/store_item_assets/steam/apps/730";
+    assert_eq!(assets.header_2x, Some(format!("{base}/a1/header_2x.jpg")));
+    assert_eq!(
+        assets.small_capsule_2x,
+        Some(format!("{base}/b2/capsule_231x87_2x.jpg"))
+    );
+    assert_eq!(
+        assets.main_capsule_2x,
+        Some(format!("{base}/c3/capsule_616x353_2x.jpg"))
+    );
+}
+
+#[test]
 fn missing_assets_fall_back_to_flat_cdn() {
     let mut item = StoreItem::new();
     item.set_appid(10);
@@ -95,6 +115,9 @@ fn missing_assets_fall_back_to_flat_cdn() {
         Some("https://cdn.cloudflare.steamstatic.com/steam/apps/10/hero_capsule.jpg")
     );
     assert_eq!(assets.hero_capsule_2x, None);
+    assert_eq!(assets.header_2x, None);
+    assert_eq!(assets.small_capsule_2x, None);
+    assert_eq!(assets.main_capsule_2x, None);
 }
 
 #[test]
