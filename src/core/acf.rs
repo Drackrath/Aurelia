@@ -207,7 +207,8 @@ pub fn rewrite_branch(raw: &str, branch: &str) -> String {
     out.join("\n")
 }
 
-/// Extract the double-quoted values from a single VDF/ACF-style line, in order.
+/// Extract the double-quoted values or escaped quotes from a single VDF/ACF-style
+/// line, in order.
 ///
 /// e.g. `"installdir"  "Half-Life 2"` -> `["installdir", "Half-Life 2"]`. Shared by the
 /// appinfo/appmanifest/workshop-manifest parsers (see `steam_client`, `library`).
@@ -215,16 +216,32 @@ pub fn extract_quoted_values(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_quote = false;
     let mut current = String::new();
-    for ch in line.chars() {
-        if ch == '"' {
-            if in_quote {
-                out.push(std::mem::take(&mut current));
+    if line.contains(r#"\""#) {
+        let (key, value) = line.split_once('\t').unwrap();
+
+        out.push(key.trim().trim_matches('"').to_string());
+
+        out.push(
+            value
+                .trim()
+                .strip_prefix('"')
+                .unwrap_or(value)
+                .strip_suffix('"')
+                .unwrap_or(value)
+                .replace("\\\"", "\""),
+        );
+    } else {
+        for ch in line.chars() {
+            if ch == '"' {
+                if in_quote {
+                    out.push(std::mem::take(&mut current));
+                }
+                in_quote = !in_quote;
+                continue;
             }
-            in_quote = !in_quote;
-            continue;
-        }
-        if in_quote {
-            current.push(ch);
+            if in_quote {
+                current.push(ch);
+            }
         }
     }
     out

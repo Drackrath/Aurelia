@@ -1583,9 +1583,16 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         if !ua.launch_options.is_empty() {
             if cfg.steam_launch_options_fallback {
                 if ua.steam_launch_options {
-                    launch_opts = format!("{} (From Steam)", ua.launch_options)
+                    launch_opts = format!("{} (Steam)", ua.launch_options);
+                    if crate::app::commands::launch::LAUNCH_OPT_UNSUPPORTED
+                        .iter()
+                        .any(|pattern| ua.launch_options.contains(pattern))
+                    {
+                        let warning = "\n  **Unsupported launch options: Aurelia cannot run the provided launch options**";
+                        launch_opts.push_str(warning);
+                    }
                 } else {
-                    launch_opts = format!("{} (From Aurelia)", ua.launch_options)
+                    launch_opts = format!("{} (Aurelia)", ua.launch_options)
                 }
             } else {
                 launch_opts = ua.launch_options

@@ -16,6 +16,9 @@ use aurelia::steam_client::SteamClient;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
+/// Simple indicators of unsupported launch option functionality in Aurelia.
+pub(crate) const LAUNCH_OPT_UNSUPPORTED: [&str; 6] = ["[", "]=", "${", "$(", "[@]", "[*]"];
+
 /// One-off `play` target overrides.
 pub(crate) struct PlayTarget {
     pub(crate) platform: Option<PlatformArg>,
@@ -979,11 +982,19 @@ pub(crate) async fn cmd_play(
         if let Some(reason) = steam_forced {
             cli_println!("⚠ Steam is required for this game ({reason}); starting it anyway.");
         }
-        if user_config
-            .get_or_insert_with(Default::default)
-            .steam_launch_options
-        {
-            cli_println!("Launching with local Steam launch options...")
+        let cfg = user_config.get_or_insert_with(Default::default);
+        if cfg.steam_launch_options {
+            if LAUNCH_OPT_UNSUPPORTED
+                .iter()
+                .any(|pattern| cfg.launch_options.contains(pattern))
+            {
+                cli_eprintln!(
+                    "Aurelia cannot parse the launch options provided by Steam, skipping..."
+                );
+                cfg.launch_options.clear();
+            } else {
+                cli_println!("Launching with local Steam launch options...")
+            }
         }
     }
     let announce_target: &(dyn Fn(Option<&str>) + Send + Sync) =
