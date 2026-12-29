@@ -1296,7 +1296,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
     // The Steam-Wine knobs live in a separate per-game store (user_apps.json) from the
     // GameConfig fields above (config.json). Update whichever store each flag targets.
     use aurelia::core::config::{update_game_config, update_user_config};
-    let ua = update_user_config(app_id, |ua| {
+    let mut ua = update_user_config(app_id, |ua| {
         if clear {
             *ua = Default::default();
             return;
@@ -1432,6 +1432,17 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
     };
+    if cfg.steam_launch_options_fallback && ua.launch_options.is_empty() {
+        let old_store = aurelia::library::local_library::scan_for_local_launch_options().await?;
+        let config = old_store.get(&app_id).cloned().unwrap_or_default();
+        if config.steam_launch_options {
+            ua.steam_launch_options = config.steam_launch_options;
+            ua.launch_options = config.launch_options;
+        }
+    }
+    let unsupported_launch_options = aurelia::launch::play::LAUNCH_OPT_UNSUPPORTED
+        .iter()
+        .any(|pattern| ua.launch_options.contains(pattern));
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
@@ -1444,6 +1455,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "steam_prefix_mode": prefix_mode_label,
             "stand_in_steam_install": ua.stand_in_steam_install,
             "launch_options": ua.launch_options,
+            "steam_launch_options": ua.steam_launch_options,
+            "unsupported_launch_options": unsupported_launch_options,
             "cloud_sync": entry.cloud_sync,
             "cloud_sync_effective": cloud_sync_effective,
             "prefix_dir": entry.prefix_dir,
@@ -1502,13 +1515,6 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             if cfg.steam_launch_options_fallback {
                 if ua.steam_launch_options {
                     launch_opts = format!("{} (Steam)", ua.launch_options);
-                    if crate::app::commands::launch::LAUNCH_OPT_UNSUPPORTED
-                        .iter()
-                        .any(|pattern| ua.launch_options.contains(pattern))
-                    {
-                        let warning = "\n  **Unsupported launch options: Aurelia cannot run the provided launch options**";
-                        launch_opts.push_str(warning);
-                    }
                 } else {
                     launch_opts = format!("{} (Aurelia)", ua.launch_options)
                 }
@@ -1517,6 +1523,11 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             }
         }
         cli_println!("  Launch opts  : {}", launch_opts);
+        if unsupported_launch_options {
+            cli_eprintln!(
+                "\n  **Unsupported launch options: Aurelia cannot run the provided launch options**"
+            );
+        }
     }
     Ok(())
 }

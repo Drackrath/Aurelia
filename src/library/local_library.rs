@@ -84,7 +84,7 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
             continue;
         };
 
-        let data = game_data.get(&app_id).cloned().unwrap();
+        let data = game_data.get(&app_id).cloned().unwrap_or_default();
 
         games.push(OwnedGame {
             app_id,

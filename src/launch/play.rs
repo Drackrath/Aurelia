@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Simple indicators of unsupported launch option functionality in Aurelia.
+pub const LAUNCH_OPT_UNSUPPORTED: [&str; 6] = ["[", "]=", "${", "$(", "[@]", "[*]"];
+
 /// Which Steam client a launch uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteamMode {
@@ -669,6 +672,27 @@ pub async fn play(
         let env = crate::launch::LAUNCH_COMMAND_LINE_ENV;
         let cfg = user_config.get_or_insert_with(Default::default);
         cfg.env_variables.insert(env.into(), line);
+    } else {
+        let cfg = user_config.get_or_insert_with(Default::default);
+        if launcher_config.steam_launch_options_fallback && cfg.launch_options.is_empty() {
+            let old_store = crate::library::local_library::scan_for_local_launch_options().await?;
+            let config = old_store.get(&app_id).cloned().unwrap_or_default();
+            if config.steam_launch_options {
+                cfg.steam_launch_options = config.steam_launch_options;
+                cfg.launch_options = config.launch_options;
+            }
+        }
+        if LAUNCH_OPT_UNSUPPORTED
+            .iter()
+            .any(|pattern| cfg.launch_options.contains(pattern))
+        {
+            tracing::warn!(
+                "Aurelia cannot parse the launch options provided; launching with default options."
+            );
+            cfg.launch_options.clear();
+        } else if cfg.steam_launch_options {
+            tracing::info!("Launching with local Steam launch options...")
+        }
     }
     let user_config = user_config.as_ref();
 
