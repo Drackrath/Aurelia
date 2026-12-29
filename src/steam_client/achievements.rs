@@ -1,6 +1,11 @@
 //! Achievement schema parsing.
 
 use super::*;
+use crate::core::error::{ErrorKind, TypedError};
+use steam_vent_proto::steammessages_player_steamclient::{
+    CPlayer_GetAchievementsProgress_Request, CPlayer_GetAchievementsProgress_Response,
+    CPlayer_GetTopAchievementsForGames_Request, CPlayer_GetTopAchievementsForGames_Response,
+};
 
 /// Build the full Steam Community CDN URL for an achievement icon hash. Returns
 /// it unchanged if it's already a URL, and empty for an empty hash.
@@ -85,4 +90,105 @@ pub(super) fn parse_achievement_schema_inner(schema: &[u8]) -> HashMap<String, (
         }
     }
     map
+}
+
+impl SteamClient {
+    pub async fn achievements_progress(
+        &self,
+        steam_id: Option<u64>,
+        appids: &[u32],
+    ) -> Result<Vec<AchievementsProgress>> {
+        let connection = self.require_connection()?;
+        let steam_id = steam_id
+            .or(self.steam_id())
+            .context("not logged in — achievements need an authenticated session")?;
+        let mut request = CPlayer_GetAchievementsProgress_Request::new();
+        request.set_steamid(steam_id);
+        request.appids = appids.to_vec();
+        let response: CPlayer_GetAchievementsProgress_Response = connection
+            .service_method(request)
+            .await
+            .map_err(|e| match e {
+                steam_vent::NetworkError::ApiError(steam_vent::EResult::AccessDenied) => {
+                    TypedError::new(
+                        ErrorKind::PrivacyRestricted,
+                        format!("Steam does not expose the achievements of {steam_id} to you"),
+                    )
+                    .into()
+                }
+                e => anyhow::Error::new(e),
+            })
+            .context("Player.GetAchievementsProgress failed")?;
+        Ok(response
+            .achievement_progress
+            .iter()
+            .map(|p| AchievementsProgress {
+                appid: p.appid(),
+                unlocked: p.unlocked(),
+                total: p.total(),
+                percentage: p.percentage(),
+                all_unlocked: p.all_unlocked(),
+                groups_completed_base: p.groups_completed_base(),
+                groups_total_base: p.groups_total_base(),
+                groups_completed_dlc: p.groups_completed_dlc(),
+                groups_total_dlc: p.groups_total_dlc(),
+                base_game_total: p.base_game_total(),
+            })
+            .collect())
+    }
+
+    /// Slower per app; send only the games you show.
+    pub async fn top_achievements(
+        &self,
+        steam_id: Option<u64>,
+        appids: &[u32],
+        max: u32,
+        language: &str,
+    ) -> Result<Vec<TopAchievements>> {
+        let connection = self.require_connection()?;
+        let steam_id = steam_id
+            .or(self.steam_id())
+            .context("not logged in — achievements need an authenticated session")?;
+        let mut request = CPlayer_GetTopAchievementsForGames_Request::new();
+        request.set_steamid(steam_id);
+        request.set_language(language.to_string());
+        request.set_max_achievements(max);
+        request.appids = appids.to_vec();
+        let response: CPlayer_GetTopAchievementsForGames_Response = connection
+            .service_method(request)
+            .await
+            .map_err(|e| match e {
+                steam_vent::NetworkError::ApiError(steam_vent::EResult::AccessDenied) => {
+                    TypedError::new(
+                        ErrorKind::PrivacyRestricted,
+                        format!("Steam does not expose the achievements of {steam_id} to you"),
+                    )
+                    .into()
+                }
+                e => anyhow::Error::new(e),
+            })
+            .context("Player.GetTopAchievementsForGames failed")?;
+        Ok(response
+            .games
+            .iter()
+            .map(|g| TopAchievements {
+                appid: g.appid(),
+                total_achievements: g.total_achievements(),
+                achievements: g
+                    .achievements
+                    .iter()
+                    .map(|a| TopAchievement {
+                        statid: a.statid(),
+                        bit: a.bit(),
+                        name: a.name().to_string(),
+                        description: a.desc().to_string(),
+                        hidden: a.hidden(),
+                        icon_unlocked: achievement_icon_url(g.appid(), a.icon()),
+                        icon_locked: achievement_icon_url(g.appid(), a.icon_gray()),
+                        global_percent: a.player_percent_unlocked().parse().unwrap_or(0.0),
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
 }
