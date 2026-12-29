@@ -186,3 +186,17 @@ async fn logoff_by_steam_carries_the_reason() {
     cm.push(off);
     assert_eq!(events.recv().await, Some(ServerEvent::Lost(34)));
 }
+
+#[test]
+fn websocket_errors_keep_their_cause() {
+    use super::transport::network_error;
+    use crate::core::error::{ErrorKind, classify};
+    use tokio_tungstenite::tungstenite::Error;
+
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    let err = anyhow::Error::new(network_error(Error::Io(refused)));
+    assert_eq!(classify(&err).kind, ErrorKind::NetworkTimeout);
+
+    let closed = network_error(Error::ConnectionClosed);
+    assert_eq!(closed.to_string(), Error::ConnectionClosed.to_string());
+}

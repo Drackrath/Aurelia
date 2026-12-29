@@ -2,16 +2,12 @@
 
 use super::*;
 use crate::app::output::table::Table;
+use aurelia::library::install;
 
 pub(crate) async fn cmd_verify(app_id: u32, json: bool) -> Result<()> {
     let client = authed_client().await?;
-    // Registered so `install stop`
-    let (_install_guard, state) = InstallGuard::begin(app_id)?;
-    let rx = client
-        .verify_game(app_id, state)
-        .await
-        .with_context(|| format!("failed to verify app {app_id}"))?;
-    drive_progress(rx, json).await?;
+    let mut printer = ProgressPrinter::new(json);
+    install::verify(&client, app_id, &mut |e| printer.event(e)).await?;
     report_operation(app_id, "verified", json);
     Ok(())
 }
@@ -23,19 +19,13 @@ pub(crate) async fn cmd_update(
     json: bool,
 ) -> Result<()> {
     // A pinned (downgraded) game must not be silently upgraded. `--force` overrides.
-    let (pinned, _) = aurelia::core::config::game_pin_state(app_id).await;
-    if pinned && !force {
-        bail!("app {app_id} is pinned — run `aurelia unpin {app_id}` first (or pass --force)");
+    if !force {
+        install::refuse_pinned(app_id).await?;
     }
 
     let client = authed_client().await?.with_steam_restart(restart_steam);
-    let (_install_guard, state) = InstallGuard::begin(app_id)?;
-    let rx = client
-        .update_game(app_id, state)
-        .await
-        .with_context(|| format!("failed to update app {app_id}"))?;
-    drive_progress(rx, json).await?;
-    client.steam_restarted()?;
+    let mut printer = ProgressPrinter::new(json);
+    install::update(&client, app_id, &mut |e| printer.event(e)).await?;
     report_operation(app_id, "updated", json);
     Ok(())
 }
@@ -48,13 +38,8 @@ pub(crate) async fn cmd_set_language(
     json: bool,
 ) -> Result<()> {
     let client = authed_client().await?.with_steam_restart(restart_steam);
-    let (_install_guard, state) = InstallGuard::begin(app_id)?;
-    let rx = client
-        .set_game_language(app_id, &language, state)
-        .await
-        .with_context(|| format!("failed to switch app {app_id} to {language}"))?;
-    drive_progress(rx, json).await?;
-    client.steam_restarted()?;
+    let mut printer = ProgressPrinter::new(json);
+    install::set_language(&client, app_id, &language, &mut |e| printer.event(e)).await?;
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
@@ -71,13 +56,13 @@ pub(crate) async fn cmd_set_language(
 /// has a newer build available than what's on disk.
 pub(crate) async fn cmd_check_updates(json: bool) -> Result<()> {
     let mut client = authed_client().await?;
-    if client.is_offline() {
-        bail!("offline — connect to Steam to check for updates");
-    }
-
-    let mut games = load_library(&mut client).await;
-    games.retain(|g| g.is_installed);
-    if games.is_empty() {
+    let install::UpdateReport {
+        checked,
+        updates,
+        pinned,
+        steam_config_mismatch: mismatched,
+    } = install::check_updates(&mut client).await?;
+    if checked == 0 {
         if json {
             print_json(&serde_json::json!({ "updates": [] }));
         } else {
@@ -85,27 +70,6 @@ pub(crate) async fn cmd_check_updates(json: bool) -> Result<()> {
         }
         return Ok(());
     }
-
-    tracing::info!("Checking {} installed game(s) for updates ...", games.len());
-    client.check_for_updates(&mut games).await?;
-
-    // A pinned game is deliberately held at an older build — report it as pinned,
-    // never as "update available".
-    let cfg = load_launcher_config().await?;
-    let is_pinned = |app_id: u32| cfg.game_configs.get(&app_id).is_some_and(|g| g.pinned);
-
-    let mut updates: Vec<&LibraryGame> = games
-        .iter()
-        .filter(|g| g.update_available && !is_pinned(g.app_id))
-        .collect();
-    updates.sort_by_key(|a| a.name.to_lowercase());
-
-    let mut pinned: Vec<&LibraryGame> = games.iter().filter(|g| is_pinned(g.app_id)).collect();
-    pinned.sort_by_key(|a| a.name.to_lowercase());
-
-    let mut mismatched: Vec<&LibraryGame> =
-        games.iter().filter(|g| g.steam_config_mismatch).collect();
-    mismatched.sort_by_key(|a| a.name.to_lowercase());
 
     if json {
         let arr: Vec<_> = updates

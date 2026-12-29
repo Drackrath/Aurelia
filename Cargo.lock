@@ -299,7 +299,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "aurelia-steam"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
@@ -311,7 +311,7 @@ dependencies = [
  "aurelia-steam-vent-core",
  "aurelia-steam-vent-proto",
  "aurelia-steam-vent-proto-common",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "cbc 0.2.1",
  "chacha20poly1305",
@@ -320,6 +320,7 @@ dependencies = [
  "core-foundation-sys",
  "crc32fast",
  "directories",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "hex",
@@ -348,7 +349,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-stream",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "unicode-width",
@@ -363,9 +364,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-cdn"
-version = "5.4.1"
+version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc57372fe1cc0e85837136871de45294089af34c272c39042609f575ec9ccadf"
+checksum = "49ca0d3d4cd43f0dc0023b66a57a70ff5bb81a987afdc24ea9522dbca3253fc3"
 dependencies = [
  "aes 0.9.4",
  "aurelia-steam-vent",
@@ -391,9 +392,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2dbe7897603720402009c2dcf069be78296fbfc7eff87413b2fd75a491303a5"
+checksum = "450db26e8159c778b9fe524a3eded124e271e9b7e1fa50efb473ae8bb4248dea"
 dependencies = [
  "another-steam-totp",
  "async-stream",
@@ -424,7 +425,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.29.0",
  "tokio-util",
  "tracing",
  "webpki-roots 1.0.12",
@@ -433,9 +434,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-chat"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaa57e0c8e9510cc5c70b5164d3d1985d01cc6649158b57be8192efbb480362e"
+checksum = "0eecdfe0a057cde0ce3a66de8325bed571e8a500aa7266aef3c970d13ec816ac"
 dependencies = [
  "aurelia-steam-vent",
  "aurelia-steam-vent-proto",
@@ -475,9 +476,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-proto"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c92cc946115b28e257e16b205dbbe13534f081dc47ebdd51744f031dba9166d2"
+checksum = "b6fd08de45a2946c3288aecac153f6a89d46cde5e645e0bc8adfe2c5d83f357e"
 dependencies = [
  "aurelia-steam-vent-proto-common",
  "aurelia-steam-vent-proto-steam",
@@ -494,9 +495,9 @@ dependencies = [
 
 [[package]]
 name = "aurelia-steam-vent-proto-steam"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e3f34cbe0bb7d50d7ecf02ee4cc2698252038bb4ef8a4437ebcd747576a590"
+checksum = "a0802f5551edef1b58c8e2c78f008cca103f565e776211a7b729c2f00fdbbc3b"
 dependencies = [
  "aurelia-steam-vent-proto-common",
 ]
@@ -3780,9 +3781,9 @@ dependencies = [
 
 [[package]]
 name = "tar"
-version = "0.4.46"
+version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
@@ -3958,7 +3959,23 @@ dependencies = [
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",
- "tungstenite",
+ "tungstenite 0.29.0",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tungstenite 0.30.0",
  "webpki-roots 0.26.11",
 ]
 
@@ -4096,9 +4113,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
@@ -4133,6 +4150,24 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.5",
+ "rustls",
+ "rustls-pki-types",
+ "sha1 0.11.0",
  "thiserror 2.0.21",
 ]
 
@@ -4970,9 +5005,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.10.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",

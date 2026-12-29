@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use protobuf::{Message, UnknownValueRef};
 use sha1::{Digest, Sha1};
 use steam_vent::ConnectionTrait;
 use steam_vent::connection::Connection;
@@ -35,7 +34,7 @@ use super::depot_build::{self, BuildKeys, BuiltDepot};
 
 const ERESULT_OK: i32 = 1;
 /// Steam names its chunk format; ours.
-const METHOD_ZSTD: u64 = 7;
+const METHOD_ZSTD: u32 = 7;
 const PARALLEL_UPLOADS: usize = 4;
 /// Missing lists come in pages.
 const MAX_ROUNDS: usize = 1000;
@@ -44,13 +43,6 @@ const ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 const HTTP_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_PREVIEW: u64 = 64 << 20;
-
-/// Fields newer than the known message.
-mod init_field {
-    pub const METHOD: u32 = 12;
-    pub const MANIFEST_HOST: u32 = 15;
-    pub const CHUNK_HOST: u32 = 16;
-}
 
 /// `EItemUpdateStatus` while publishing.
 pub mod stage {
@@ -208,18 +200,8 @@ struct BuildPlan {
     chunk_host: String,
 }
 
-fn unknown<'a>(msg: &'a impl Message, field: u32) -> Option<UnknownValueRef<'a>> {
-    let fields = msg.special_fields().unknown_fields();
-    fields.iter().find(|(n, _)| *n == field).map(|(_, v)| v)
-}
-
-fn unknown_text(msg: &impl Message, field: u32) -> Option<String> {
-    match unknown(msg, field)? {
-        UnknownValueRef::LengthDelimited(b) if !b.is_empty() => {
-            Some(String::from_utf8_lossy(b).into_owned())
-        }
-        _ => None,
-    }
+fn host_name(host: &str) -> Option<String> {
+    (!host.is_empty()).then(|| host.to_owned())
 }
 
 fn plan(init: &CContentBuilder_InitDepotBuild_Response) -> Result<BuildPlan> {
@@ -227,14 +209,14 @@ fn plan(init: &CContentBuilder_InitDepotBuild_Response) -> Result<BuildPlan> {
         .aes_key()
         .try_into()
         .map_err(|_| anyhow!("Steam sent no usable depot key for the upload"))?;
-    if let Some(UnknownValueRef::Varint(method)) = unknown(init, init_field::METHOD)
+    if let Some(method) = init.compression_method
         && method != METHOD_ZSTD
     {
         bail!("Steam asks for chunk format {method}, which is not supported");
     }
-    let named = Some(init.url_host().to_owned()).filter(|h| !h.is_empty());
-    let manifest = unknown_text(init, init_field::MANIFEST_HOST);
-    let chunk = unknown_text(init, init_field::CHUNK_HOST);
+    let named = host_name(init.deprecated_url_host());
+    let manifest = host_name(init.manifest_upload_host());
+    let chunk = host_name(init.chunk_upload_host());
     let any = named.or(manifest.clone()).or(chunk.clone());
     let host = |own: Option<String>| {
         own.or(any.clone())

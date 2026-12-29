@@ -1,9 +1,19 @@
+pub mod account;
+pub mod app_info;
+pub mod art;
 pub mod backlog;
 pub mod cloud_sync;
 pub mod collections;
 pub mod depot_browser;
+pub mod dlc;
+pub mod install;
+pub mod listing;
 pub mod local_library;
+pub mod platform;
+pub mod prefix;
 pub mod relocate;
+pub mod store;
+pub mod workshop;
 
 use crate::core::acf::extract_quoted_values;
 use crate::core::config::load_launcher_config;
@@ -72,6 +82,16 @@ pub struct InstalledAppInfo {
     pub build_id: u64,
     /// `SizeOnDisk` from the appmanifest.
     pub size_on_disk: u64,
+}
+
+/// [`scan_installed_app_info`] for callers that need one app: Steam's libraries
+/// are scanned first, and the drive probe runs only if they lack it.
+pub async fn scan_installed_app(app_id: u32) -> Result<HashMap<u32, InstalledAppInfo>> {
+    let installed = scan_libraries(&listed_library_roots().await).await;
+    if installed.contains_key(&app_id) {
+        return Ok(installed);
+    }
+    scan_installed_app_info().await
 }
 
 pub async fn scan_installed_app_info() -> Result<HashMap<u32, InstalledAppInfo>> {
@@ -187,13 +207,14 @@ pub async fn scan_library_info(root_path: &Path) -> Result<HashMap<u32, Installe
 /// root itself, every library its `libraryfolders.vdf` files register, and a
 /// probe of the connected drives for libraries Steam never registered.
 async fn expand_library_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
-    expand_library_roots_with(roots, |p: &Path| std::fs::canonicalize(p)).await
+    expand_library_roots_with(roots, true, |p: &Path| std::fs::canonicalize(p)).await
 }
 
 /// `expand_library_roots` with the symlink resolver injected, so tests can
 /// simulate Windows' verbatim-prefixed canonical paths on any platform.
 async fn expand_library_roots_with(
     roots: &[PathBuf],
+    probe: bool,
     canonicalize: impl Fn(&Path) -> std::io::Result<PathBuf>,
 ) -> Vec<PathBuf> {
     let mut libraries: Vec<PathBuf> = roots.to_vec();
@@ -210,7 +231,9 @@ async fn expand_library_roots_with(
     // Steam doesn't always register every library in libraryfolders.vdf (and the
     // file may live on a root we never read). Probe the connected drives so games
     // on a secondary disk are found regardless.
-    libraries.extend(discover_drive_libraries());
+    if probe {
+        libraries.extend(discover_drive_libraries());
+    }
 
     // Resolve symlinks before deduping. A standard Steam install has `~/.steam/root`
     // and `~/.steam/steam` both pointing at `~/.local/share/Steam`, so a purely
@@ -271,7 +294,7 @@ fn libraryfolders_vdf_paths(root: &Path) -> Vec<PathBuf> {
 /// libraries sorted in, which silently pins the app to a stale copy: updates then
 /// download into the *configured* library while the check keeps reading the old
 /// manifest, so the game reports an available update forever.
-async fn scan_libraries(libraries: &[PathBuf]) -> HashMap<u32, InstalledAppInfo> {
+pub(crate) async fn scan_libraries(libraries: &[PathBuf]) -> HashMap<u32, InstalledAppInfo> {
     scan_libraries_all(libraries)
         .await
         .into_iter()
@@ -543,6 +566,32 @@ fn unescape_mount_target(target: &str) -> String {
 /// every standard Steam data root, anything their `libraryfolders.vdf` files
 /// reference, and a probe of all connected drives.
 pub async fn all_library_roots() -> Vec<PathBuf> {
+    expand_library_roots(&steam_roots().await).await
+}
+
+/// [`all_library_roots`] without the drive probe, which stalls on a sleeping
+/// disk or network share: the Steam roots and what their `libraryfolders.vdf`
+/// files list.
+pub async fn listed_library_roots() -> Vec<PathBuf> {
+    expand_library_roots_with(&steam_roots().await, false, |p: &Path| {
+        std::fs::canonicalize(p)
+    })
+    .await
+}
+
+/// [`listed_library_roots`] if `holds` accepts them, else [`all_library_roots`]:
+/// the drive probe only for what Steam's libraries lack.
+pub async fn library_roots_holding(holds: impl Fn(&[PathBuf]) -> bool) -> Vec<PathBuf> {
+    let listed = listed_library_roots().await;
+    if holds(&listed) {
+        listed
+    } else {
+        all_library_roots().await
+    }
+}
+
+/// The configured library and every standard Steam data root.
+async fn steam_roots() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
 
     if let Ok(cfg) = load_launcher_config().await {
@@ -552,8 +601,7 @@ pub async fn all_library_roots() -> Vec<PathBuf> {
         }
     }
     roots.extend(steam_root_candidates());
-
-    expand_library_roots(&roots).await
+    roots
 }
 
 /// Every library root a game can be installed into.

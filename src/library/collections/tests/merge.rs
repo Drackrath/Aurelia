@@ -379,3 +379,8 @@ fn remote_file_conflict_maps_to_pull_hint() {
     let other = upload_error(anyhow::anyhow!("connection reset")).to_string();
     assert_eq!(other, "failed uploading collections to Steam");
 }
+
+#[test]
+fn members_leave_out_removed_games() {
+    assert_eq!(coll("uc-1", vec![10, 20, 30], vec![20]).members(), [10, 30]);
+}

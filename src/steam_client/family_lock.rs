@@ -1,34 +1,46 @@
-//! Family Sharing borrows and library locks.
+//! Family Sharing borrows and per-game locks.
 //!
-//! Steam pushes lock state to us.
+//! Steam pushes which family games are running; each copy has one player at a time.
 use super::*;
-use steam_vent_proto::steammessages_clientserver_2::{
-    CMsgClientSharedLibraryLockStatus, CMsgClientSharedLibraryStopPlaying,
+use steam_vent_proto::steammessages_clientserver_2::CMsgClientSharedLibraryStopPlaying;
+use steam_vent_proto::steammessages_familygroups_steamclient::{
+    CFamilyGroups_GetFamilyGroup_Request, CFamilyGroups_GetFamilyGroup_Response,
+    CFamilyGroupsClient_NotifyRunningApps_Notification,
 };
 
-/// Pushed shared-library lock state.
+/// Pushed family games in play.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryLocks {
-    /// Lender account and locking account.
-    pub locked: Vec<(u32, u32)>,
-    /// Who borrows our library; 0 none.
-    pub own_locked_by: u32,
+    /// App, owner account, player account.
+    pub locked: Vec<(u32, u32, u32)>,
 }
 
 /// Last state: (session id, locks).
 static LOCKS: std::sync::Mutex<Option<(i32, LibraryLocks)>> = std::sync::Mutex::new(None);
 
-/// Store a pushed lock status.
-pub(crate) fn record_lock_status(session_id: i32, msg: &CMsgClientSharedLibraryLockStatus) {
+/// Store pushed running apps; each push lists them all.
+pub(crate) fn record_running_apps(
+    session_id: i32,
+    msg: &CFamilyGroupsClient_NotifyRunningApps_Notification,
+) {
     let locks = LibraryLocks {
         locked: msg
-            .locked_library
+            .running_apps
             .iter()
-            .map(|l| (l.owner_id(), l.locked_by()))
+            .flat_map(|app| {
+                app.playing_members.iter().map(|m| {
+                    (
+                        app.appid(),
+                        account_id(m.owner_steamid()),
+                        account_id(m.member_steamid()),
+                    )
+                })
+            })
+            // Without a player nothing is locked.
+            .filter(|(_, _, player)| *player != 0)
             .collect(),
-        own_locked_by: msg.own_library_locked_by(),
     };
-    tracing::debug!(?locks, "shared library lock status");
+    tracing::debug!(?locks, "family running apps");
     *LOCKS.lock().unwrap_or_else(|e| e.into_inner()) = Some((session_id, locks));
 }
 
@@ -67,9 +79,9 @@ pub fn borrow_owner(
     let held = locks.and_then(|l| {
         l.locked
             .iter()
-            .find(|(o, by)| *o == lender && *by != 0 && *by != mine)
+            .find(|(app, o, by)| *app == app_id && *o == lender && *by != mine)
     });
-    if let Some(&(_, by)) = held {
+    if let Some(&(_, _, by)) = held {
         return Err(LibraryInUse { app_id, lender, by }.into());
     }
     Ok(Some(lender))
@@ -87,8 +99,8 @@ impl std::fmt::Display for LibraryInUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "app {} is borrowed through Family Sharing, but the lender's library \
-             (account {}) is in use by account {}; Steam lends a library to one player \
+            "app {} is borrowed through Family Sharing, but the lender's copy \
+             (account {}) is in use by account {}; Steam lends each copy to one player \
              at a time. Try again when they stop playing",
             self.app_id, self.lender, self.by
         )
@@ -97,7 +109,30 @@ impl std::fmt::Display for LibraryInUse {
 
 impl std::error::Error for LibraryInUse {}
 
+/// Asks Steam to push the running apps.
+fn running_apps_request(family_groupid: u64) -> CFamilyGroups_GetFamilyGroup_Request {
+    let mut request = CFamilyGroups_GetFamilyGroup_Request::new();
+    request.set_family_groupid(family_groupid);
+    request.set_send_running_apps(true);
+    request
+}
+
 impl SteamClient {
+    /// Request games already in play.
+    ///
+    /// Subscribe first; the answer is a push.
+    pub(crate) async fn request_running_apps(&self) -> Result<()> {
+        let Some(family_groupid) = self.family_group_id().await? else {
+            return Ok(());
+        };
+        let _: CFamilyGroups_GetFamilyGroup_Response = self
+            .require_connection()?
+            .service_method(running_apps_request(family_groupid))
+            .await
+            .context("failed calling FamilyGroups.GetFamilyGroup")?;
+        Ok(())
+    }
+
     /// Lock state for this session.
     pub fn library_locks(&self) -> Option<LibraryLocks> {
         let session = self.connection.as_ref()?.session_id();

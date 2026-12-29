@@ -5,8 +5,9 @@
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::Header;
 use super::transport;
-use super::{Header, proto};
+use aurelia::host::proto;
 
 /// How long to wait for an auto-spawned daemon to come up before giving up and
 /// running locally.

@@ -30,7 +30,8 @@ async fn expanded_library_paths_have_no_verbatim_prefix() {
     // Simulates Windows canonicalize: every root comes back verbatim-prefixed.
     let roots = [PathBuf::from(r"C:\Games\Steam")];
     let libraries =
-        expand_library_roots_with(&roots, |_| Ok(PathBuf::from(r"\\?\C:\Games\Steam"))).await;
+        expand_library_roots_with(&roots, false, |_| Ok(PathBuf::from(r"\\?\C:\Games\Steam")))
+            .await;
     assert!(
         libraries.contains(&PathBuf::from(r"C:\Games\Steam")),
         "expected plain path, got {libraries:?}"
@@ -42,7 +43,7 @@ async fn expanded_library_paths_have_no_verbatim_prefix() {
         "no library may keep the verbatim prefix, got {libraries:?}"
     );
 
-    let volume = expand_library_roots_with(&roots, |_| {
+    let volume = expand_library_roots_with(&roots, false, |_| {
         Ok(PathBuf::from(r"\\?\Volume{1234-abcd}\SteamLibrary"))
     })
     .await;

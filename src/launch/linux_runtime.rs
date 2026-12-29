@@ -188,7 +188,7 @@ impl RuntimeChoice {
 }
 
 /// App holding Steam's Linux tool mappings.
-const STEAMPLAY_MANIFESTS_APP: &str = "891390";
+const STEAMPLAY_MANIFESTS_APP: u32 = 891390;
 
 /// Steam's non-user mappings for one app.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -255,7 +255,7 @@ pub fn steam_mappings_from_appinfo(bytes: &[u8], app_id: u32) -> SteamMappings {
     let global = path(
         root,
         &[
-            STEAMPLAY_MANIFESTS_APP,
+            &STEAMPLAY_MANIFESTS_APP.to_string(),
             "appinfo",
             "extended",
             "app_mappings",
@@ -275,6 +275,19 @@ pub fn steam_mappings_from_appinfo(bytes: &[u8], app_id: u32) -> SteamMappings {
     SteamMappings { global, own }
 }
 
+/// Steam's mappings, `None` without its cache.
+fn steam_mappings_in(steam_root: &Path, app_id: u32) -> Option<SteamMappings> {
+    let files = crate::core::appinfo::read_for_apps(steam_root, &[STEAMPLAY_MANIFESTS_APP, app_id]);
+    files
+        .iter()
+        .map(|bytes| steam_mappings_from_appinfo(bytes, app_id))
+        .reduce(|mut all, file| {
+            all.global.extend(file.global);
+            all.own = all.own.or(file.own);
+            all
+        })
+}
+
 /// Steam's choice, read from disk.
 async fn load_steam_native_pick(app_id: u32) -> Pick {
     let mut user = Vec::new();
@@ -285,13 +298,11 @@ async fn load_steam_native_pick(app_id: u32) -> Pick {
         {
             user = crate::compat::mapping::mappings_from_config(&raw);
         }
-        if steam.is_none()
-            && let Ok(bytes) = tokio::fs::read(root.join("appcache/appinfo.vdf")).await
-        {
-            steam =
-                tokio::task::spawn_blocking(move || steam_mappings_from_appinfo(&bytes, app_id))
-                    .await
-                    .ok();
+        if steam.is_none() {
+            steam = tokio::task::spawn_blocking(move || steam_mappings_in(&root, app_id))
+                .await
+                .ok()
+                .flatten();
         }
     }
     steam_native_pick(app_id, &user, &steam.unwrap_or_default())
@@ -348,6 +359,12 @@ pub struct Located {
     pub scout_entry: Option<PathBuf>,
     /// Folders the container must see.
     pub tool_dirs: Vec<PathBuf>,
+}
+
+/// The libraries to find `runtime` in: Steam's, or all with the drive probe
+/// when Steam's lack it.
+pub async fn libraries_for(runtime: Runtime) -> Vec<PathBuf> {
+    crate::library::library_roots_holding(|libraries| locate_all(runtime, libraries).is_ok()).await
 }
 
 /// Find `runtime` and what it chains to.

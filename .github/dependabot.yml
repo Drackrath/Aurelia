@@ -8,3 +8,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      flake-inputs:
+        patterns: ["*"]

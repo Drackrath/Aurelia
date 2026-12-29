@@ -123,6 +123,29 @@ pub(crate) enum UmuCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum PrefixCommand {
+    /// Print the prefix folder a launch uses, and whether it exists.
+    Path { app_id: u32 },
+    /// Open the prefix folder in the file manager.
+    Open { app_id: u32 },
+    /// Delete the prefix; the game stays installed.
+    ///
+    /// Proton creates a new prefix on the next launch. Save games inside the
+    /// prefix that are not in the Steam Cloud are lost, unless `--backup` keeps
+    /// them. Aurelia's shared Steam prefix and the prefix of a running game are
+    /// never deleted.
+    Reset {
+        app_id: u32,
+        /// Rename the old prefix to `<folder>.backup` instead of deleting it.
+        #[arg(short = 'b', long)]
+        backup: bool,
+        /// Skip the confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ScriptsCommand {
     /// Print the resolved launch-script directory (`AURELIA_SCRIPT_DIR` or
     /// `<config_dir>/scripts`).

@@ -1,5 +1,9 @@
 //! Locale detection for Steam language and country.
 
+use crate::core::config::load_launcher_config;
+use crate::core::error::{ErrorKind, TypedError};
+use anyhow::Result;
+
 /// Parsed POSIX / BCP-47 locale tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemLocale {
@@ -205,6 +209,38 @@ pub fn pick_install_language(
         .map(|l| l.trim().to_ascii_lowercase())
         .find(|l| !l.is_empty())
         .unwrap_or_else(|| "english".to_string())
+}
+
+/// Language: explicit, config, locale, then English.
+pub async fn resolve_steam_language(flag: Option<String>) -> String {
+    if let Some(l) = flag {
+        return l;
+    }
+    if let Some(l) = load_launcher_config().await.ok().and_then(|c| c.language) {
+        return l;
+    }
+    detect_env_locale()
+        .map(|l| steam_language(&l).to_string())
+        .unwrap_or_else(|| "english".to_string())
+}
+
+/// Country: explicit, config, locale, then US.
+pub async fn resolve_steam_country(flag: Option<String>) -> Result<String> {
+    if let Some(raw) = flag {
+        return normalize_country(&raw).ok_or_else(|| {
+            TypedError::new(
+                ErrorKind::InvalidInput,
+                format!("invalid country code `{raw}` — use a two-letter ISO code like US or DE"),
+            )
+            .into()
+        });
+    }
+    if let Some(cc) = load_launcher_config().await.ok().and_then(|c| c.country) {
+        return Ok(cc);
+    }
+    Ok(detect_env_locale()
+        .map(|l| steam_country(&l))
+        .unwrap_or_else(|| "US".to_string()))
 }
 
 #[cfg(test)]

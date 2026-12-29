@@ -6,8 +6,9 @@
 //! cached locally, so when Aurelia has no session (or is offline) we can still
 //! surface every game by reading those caches directly:
 //!
-//! * `appcache/appinfo.vdf` — binary blob mapping every app id to its `common`
-//!   metadata (`name`, `type`). Used to resolve names and to keep only games.
+//! * `appcache/appinfo/` (`appcache/appinfo.vdf` on older clients) — binary data
+//!   mapping every app id to its `common` metadata (`name`, `type`). Used to
+//!   resolve names and to keep only games.
 //! * `userdata/<id3>/config/localconfig.vdf` — text VDF listing the apps the
 //!   signed-in user has local state for, including `Playtime` in minutes, and
 //!   any launch options set in Steam.
@@ -61,12 +62,16 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
         return Vec::new();
     }
 
-    // Resolve names/types for the candidates from appinfo.vdf.
-    let appinfo_path = root.join("appcache").join("appinfo.vdf");
-    let meta = match tokio::fs::read(&appinfo_path).await {
-        Ok(bytes) => parse_appinfo(&bytes),
-        Err(_) => HashMap::new(),
-    };
+    // Resolve names and types.
+    let steam_root = root.to_path_buf();
+    let meta: HashMap<u32, AppMeta> = tokio::task::spawn_blocking(move || {
+        crate::core::appinfo::read_all(&steam_root)
+            .iter()
+            .flat_map(|bytes| parse_appinfo(bytes))
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
 
     let mut games = Vec::new();
     for app_id in candidates {

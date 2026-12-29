@@ -13,6 +13,7 @@
 //! Aurelia also exports `AURELIA_*` env vars (see [`template`]) alongside the full
 //! launch environment (WINEPREFIX etc.) so scripts can introspect the launch.
 
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
 use crate::core::config::LauncherConfig;
@@ -206,6 +207,35 @@ pub fn remove_dir_script(app_id: u32) -> std::io::Result<bool> {
     } else {
         Ok(false)
     }
+}
+
+/// Write a commented template script for a game.
+///
+/// Fails if one exists, unless `force` is set.
+pub fn create(app_id: u32, name: &str, force: bool) -> Result<PathBuf> {
+    let dir = script_dir();
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("failed creating script dir {}", dir.display()))?;
+    let path = dir_script_path(app_id);
+    if path.exists() && !force {
+        bail!(
+            "a launch script already exists at {} (use --force to overwrite)",
+            path.display()
+        );
+    }
+    let body = template(app_id, name);
+    std::fs::write(&path, body).with_context(|| format!("failed writing {}", path.display()))?;
+
+    // Make it directly executable on unix so `exec "$@"`-style wrappers can be run.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms)
+            .with_context(|| format!("failed setting executable bit on {}", path.display()))?;
+    }
+    Ok(path)
 }
 
 #[cfg(test)]

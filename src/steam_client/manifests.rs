@@ -71,12 +71,15 @@ impl SteamClient {
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
-        // Search every known Steam library (incl. other drives) for the manifest.
-        for root in crate::library::all_library_roots().await {
-            let candidate = root.join("steamapps").join(&file);
-            if candidate.exists() {
-                return Ok(candidate);
-            }
+        let find = |roots: &[PathBuf]| {
+            roots
+                .iter()
+                .map(|root| root.join("steamapps").join(&file))
+                .find(|candidate| candidate.exists())
+        };
+        let roots = crate::library::library_roots_holding(|roots| find(roots).is_some()).await;
+        if let Some(found) = find(&roots) {
+            return Ok(found);
         }
 
         // Fall back to the configured library root even if the manifest is absent,

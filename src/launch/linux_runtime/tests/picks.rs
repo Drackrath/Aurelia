@@ -337,3 +337,31 @@ fn garbage_appinfo_has_no_mappings() {
         SteamMappings::default()
     );
 }
+
+#[test]
+fn reads_app_mappings_from_the_sharded_cache() {
+    use crate::core::appinfo::tests::shards::{Kv, write_shard};
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(steam_mappings_in(tmp.path(), 427520), None);
+
+    let global = ["appinfo", "extended", "app_mappings", "1942280", "tool"];
+    write_shard(
+        tmp.path(),
+        STEAMPLAY_MANIFESTS_APP,
+        Kv::default().text(&global, "SteamLinuxRuntime_sniper"),
+    );
+    let own = ["appinfo", "config", "app_mappings", "0", "tool"];
+    write_shard(tmp.path(), 427520, Kv::default().text(&own, "steamrt4-any"));
+
+    let factorio = steam_mappings_in(tmp.path(), 427520).unwrap();
+    assert_eq!(factorio.own.as_deref(), Some("steamrt4-any"));
+    assert_eq!(
+        steam_native_pick(427520, &[], &factorio),
+        Pick::Container(Runtime::Steamrt4)
+    );
+    let brotato = steam_mappings_in(tmp.path(), 1942280).unwrap();
+    assert_eq!(
+        steam_native_pick(1942280, &[], &brotato),
+        Pick::Container(Runtime::Sniper)
+    );
+}

@@ -5,87 +5,9 @@ use crate::app::output::table::Table;
 
 use anyhow::Result;
 use aurelia::core::error::{ErrorKind, TypedError};
-use aurelia::core::locale::normalize_country;
 use aurelia::core::time::unix_to_ymd;
-use aurelia::steam_client::{StoreAppInfo, StorePurchaseOption};
-use std::time::Duration;
-
-/// Spacing between per-region StoreBrowse calls.
-const REGION_SPACING: Duration = Duration::from_millis(150);
-
-/// One region's quote for an app.
-#[derive(Debug, serde::Serialize)]
-struct PriceQuote {
-    country: String,
-    available: bool,
-    is_free: bool,
-    price: Option<String>,
-    price_cents: Option<i64>,
-    original_price: Option<String>,
-    original_price_cents: Option<i64>,
-    discount_pct: i32,
-    discount_end: Option<u64>,
-    discount_end_date: Option<String>,
-    purchase_options: Vec<StorePurchaseOption>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-impl PriceQuote {
-    fn from_info(info: &StoreAppInfo) -> Self {
-        Self {
-            country: info.country.clone(),
-            available: !info.region_locked && (info.is_free || info.price.is_some()),
-            is_free: info.is_free,
-            price: info.price.clone(),
-            price_cents: info.price_cents,
-            original_price: info.original_price.clone(),
-            original_price_cents: info.original_price_cents,
-            discount_pct: info.discount_pct,
-            discount_end: info.discount_end,
-            discount_end_date: info.discount_end.map(|t| unix_to_ymd(t as i64)),
-            purchase_options: info.purchase_options.clone(),
-            error: None,
-        }
-    }
-
-    fn unavailable(country: &str, error: Option<String>) -> Self {
-        Self {
-            country: country.to_string(),
-            available: false,
-            is_free: false,
-            price: None,
-            price_cents: None,
-            original_price: None,
-            original_price_cents: None,
-            discount_pct: 0,
-            discount_end: None,
-            discount_end_date: None,
-            purchase_options: Vec::new(),
-            error,
-        }
-    }
-}
-
-/// `--compare` list, normalised and de-duplicated.
-fn parse_regions(compare: &[String]) -> Result<Vec<String>> {
-    let mut regions: Vec<String> = Vec::new();
-    for raw in compare.iter().flat_map(|s| s.split(',')) {
-        if raw.trim().is_empty() {
-            continue;
-        }
-        let cc = normalize_country(raw).ok_or_else(|| {
-            TypedError::new(
-                ErrorKind::InvalidInput,
-                format!("invalid country code `{raw}` — use two-letter ISO codes like US,DE,JP"),
-            )
-        })?;
-        if !regions.contains(&cc) {
-            regions.push(cc);
-        }
-    }
-    Ok(regions)
-}
+use aurelia::library::store::{self, Prices};
+use aurelia::steam_client::StoreAppInfo;
 
 /// `aurelia price APPID [--compare CC,…]`.
 pub(crate) async fn cmd_price(
@@ -96,40 +18,13 @@ pub(crate) async fn cmd_price(
     json: bool,
 ) -> Result<()> {
     let lang = resolve_steam_language(lang).await;
-    let mut regions = parse_regions(&compare)?;
+    let mut regions = store::parse_regions(&compare)?;
     if regions.is_empty() {
         regions.push(resolve_steam_country(country).await?);
     }
 
     let client = authed_client().await?;
-    let mut name: Option<String> = None;
-    let mut quotes = Vec::with_capacity(regions.len());
-    for (i, region) in regions.iter().enumerate() {
-        if i > 0 {
-            tokio::time::sleep(REGION_SPACING).await;
-        }
-        let quote = match client.fetch_store_apps(&[app_id], &lang, region).await {
-            Ok(apps) => match apps.into_iter().find(|a| a.app_id == app_id) {
-                Some(info) => {
-                    if name.is_none() && !info.name.is_empty() {
-                        name = Some(info.name.clone());
-                    }
-                    PriceQuote::from_info(&info)
-                }
-                None => PriceQuote::unavailable(region, None),
-            },
-            Err(e) => PriceQuote::unavailable(region, Some(format!("{e:#}"))),
-        };
-        quotes.push(quote);
-    }
-
-    if name.is_none() {
-        return Err(TypedError::new(
-            ErrorKind::NotFound,
-            format!("no store information available for app {app_id}"),
-        )
-        .into());
-    }
+    let Prices { name, quotes } = store::prices(&client, app_id, &lang, &regions).await?;
 
     if json {
         print_json(&serde_json::json!({
@@ -140,7 +35,7 @@ pub(crate) async fn cmd_price(
         return Ok(());
     }
 
-    cli_println!("{}  (app {app_id})", name.unwrap_or_default());
+    cli_println!("{}  (app {app_id})", name);
     let mut table = Table::new()
         .left("Country")
         .left("Price")
@@ -214,87 +109,13 @@ pub(crate) async fn cmd_price(
     Ok(())
 }
 
-/// Store record, refetched when cached pre-S3 (no media).
-async fn store_info_with_media(app_id: u32) -> Result<StoreAppInfo> {
-    use aurelia::core::config::{info_cache_ttl, load_info_cache};
-    let lang = resolve_steam_language(None).await;
-    let country = resolve_steam_country(None).await?;
-    if let Some(cached) = load_info_cache(app_id, &lang, &country, info_cache_ttl()).await
-        && (!cached.details.screenshots.is_empty() || !cached.details.tags.is_empty())
-    {
-        return Ok(cached.details);
-    }
-    let client = authed_client().await?;
-    client
-        .fetch_store_apps(&[app_id], &lang, &country)
-        .await?
-        .into_iter()
-        .find(|a| a.app_id == app_id)
-        .ok_or_else(|| {
-            TypedError::new(
-                ErrorKind::NotFound,
-                format!("no store information available for app {app_id}"),
-            )
-            .into()
-        })
-}
-
-/// HEAD each URL, eight at a time.
-async fn probe_urls(urls: &[String]) -> Vec<Option<u16>> {
-    let Ok(client) = aurelia::core::net::http_client(Duration::from_secs(15)) else {
-        return vec![None; urls.len()];
-    };
-    let mut statuses = vec![None; urls.len()];
-    let indices: Vec<usize> = (0..urls.len()).collect();
-    for chunk in indices.chunks(8) {
-        let mut set = tokio::task::JoinSet::new();
-        for &i in chunk {
-            let client = client.clone();
-            let url = urls[i].clone();
-            set.spawn(async move {
-                let status = aurelia::core::net::send_with_retry(&client, client.head(&url))
-                    .await
-                    .ok()
-                    .map(|r| r.status().as_u16());
-                (i, status)
-            });
-        }
-        while let Some(Ok((i, status))) = set.join_next().await {
-            statuses[i] = status;
-        }
-    }
-    statuses
-}
-
 /// `aurelia image APPID --list [--probe]`: every asset URL.
 pub(crate) async fn cmd_image_list(app_id: u32, probe: bool, json: bool) -> Result<()> {
-    let info = store_info_with_media(app_id).await?;
-    let mut entries: Vec<(&str, String)> = Vec::new();
-    let a = &info.assets;
-    for (kind, url) in [
-        ("header", &a.header),
-        ("capsule", &a.capsule),
-        ("hero", &a.hero),
-        ("background", &a.background),
-        ("logo", &a.logo),
-    ] {
-        if let Some(u) = url {
-            entries.push((kind, u.clone()));
-        }
-    }
-    entries.extend(info.screenshots.iter().map(|u| ("screenshot", u.clone())));
-    for t in &info.trailers {
-        if let Some(u) = &t.thumbnail {
-            entries.push(("trailer_thumb", u.clone()));
-        }
-        if let Some(u) = &t.url {
-            entries.push(("trailer", u.clone()));
-        }
-    }
-
+    let info = store::app_media(authed_client(), app_id).await?;
+    let entries = store::asset_urls(&info);
     let urls: Vec<String> = entries.iter().map(|(_, u)| u.clone()).collect();
     let statuses = if probe {
-        probe_urls(&urls).await
+        store::probe_urls(&urls).await
     } else {
         vec![None; entries.len()]
     };
@@ -331,22 +152,6 @@ pub(crate) async fn cmd_image_list(app_id: u32, probe: bool, json: bool) -> Resu
         cli_println!("\n{} of {} URLs failed the probe", bad, entries.len());
     }
     Ok(())
-}
-
-/// Fetch full records for query ids, preserving order.
-async fn store_records(
-    client: &aurelia::steam_client::SteamClient,
-    ids: &[u32],
-    lang: &str,
-    country: &str,
-) -> Result<Vec<StoreAppInfo>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut records = client.fetch_store_apps(ids, lang, country).await?;
-    let position = |id: u32| ids.iter().position(|&x| x == id).unwrap_or(usize::MAX);
-    records.sort_by_key(|r| position(r.app_id));
-    Ok(records)
 }
 
 /// Compact JSON row for listings.
@@ -415,7 +220,7 @@ pub(crate) async fn cmd_search(
     let country = resolve_steam_country(country).await?;
     let client = authed_client().await?;
     let page = client.search_store(&term, count, &lang, &country).await?;
-    let records = store_records(&client, &page.app_ids, &lang, &country).await?;
+    let records = store::store_records(&client, &page.app_ids, &lang, &country).await?;
     if json {
         print_json(&serde_json::json!({
             "term": term,
@@ -458,7 +263,7 @@ pub(crate) async fn cmd_deals(
     let page = client
         .query_deals(scope, min_discount, start, count, &lang, &country)
         .await?;
-    let records = store_records(&client, &page.app_ids, &lang, &country).await?;
+    let records = store::store_records(&client, &page.app_ids, &lang, &country).await?;
     if json {
         print_json(&serde_json::json!({
             "country": country,
@@ -493,7 +298,7 @@ pub(crate) async fn cmd_similar(
     let country = resolve_steam_country(country).await?;
     let client = authed_client().await?;
     let page = client.similar_apps(app_id, count, &lang, &country).await?;
-    let records = store_records(&client, &page.app_ids, &lang, &country).await?;
+    let records = store::store_records(&client, &page.app_ids, &lang, &country).await?;
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
@@ -672,30 +477,11 @@ pub(crate) async fn cmd_wishlist(
             )
         })?,
     };
-    let is_own = own_id == Some(steam_id);
-    // Steam only serves friends' wishlists over the CM.
-    let entries = client.wishlist(steam_id).await.map_err(|e| {
-        if aurelia::core::error::classify(&e).kind == ErrorKind::AccessDenied {
-            TypedError::new(
-                ErrorKind::PrivacyRestricted,
-                format!("Steam does not expose the wishlist of {steam_id} to you (only friends' wishlists are readable)"),
-            )
-            .into()
-        } else {
-            e
-        }
-    })?;
-    if entries.is_empty() && !is_own {
-        return Err(TypedError::new(
-            ErrorKind::PrivacyRestricted,
-            format!("no wishlist items for {steam_id}: the wishlist may be private, friends-only, or empty"),
-        )
-        .into());
-    }
+    let entries = store::wishlist(&client, steam_id).await?;
     let total = entries.len();
     let page: Vec<_> = entries.into_iter().skip(offset).take(count).collect();
     let ids: Vec<u32> = page.iter().map(|e| e.app_id).collect();
-    let records = store_records(&client, &ids, &lang, &country).await?;
+    let records = store::store_records(&client, &ids, &lang, &country).await?;
     let record_for = |id: u32| records.iter().find(|r| r.app_id == id);
 
     if json {

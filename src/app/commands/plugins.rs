@@ -4,24 +4,14 @@
 
 use crate::app::commands::common::*;
 
-use anyhow::{Context, Result};
-use aurelia::compat::plugin::InstalledPlugin;
-use aurelia::core::config::{LauncherConfig, load_launcher_config};
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-
-type InstallFn = for<'a> fn(
-    &'a mut (dyn FnMut(u64, u64) + Send),
-) -> Pin<Box<dyn Future<Output = Result<PathBuf>> + Send + 'a>>;
+use anyhow::Result;
+use aurelia::compat::plugins::{Plugin, PluginStatus};
 
 /// Command-side description of an optional plugin.
 struct PluginCmd {
-    /// CLI command name.
-    slug: &'static str,
+    plugin: Plugin,
     /// Name leading a sentence ("Luxtorpeda", "umu-launcher").
     name: &'static str,
-    /// Project name mid-sentence ("luxtorpeda", "umu-launcher").
-    project: &'static str,
     /// Pinning `config game` flag.
     pin_flag: &'static str,
     /// Auto-download hint subject.
@@ -32,21 +22,11 @@ struct PluginCmd {
     linux_note: Option<&'static str>,
     /// JSON key for the enabled flag.
     enabled_key: &'static str,
-    /// Rejected-path reason text.
-    bad_path_reason: &'static str,
-    enabled: fn(&LauncherConfig) -> bool,
-    set_enabled: fn(&mut LauncherConfig, bool),
-    path_of: fn(&LauncherConfig) -> Option<&String>,
-    set_path: fn(&mut LauncherConfig, Option<String>),
-    installed: fn(Option<&Path>) -> Option<InstalledPlugin>,
-    install: InstallFn,
-    uninstall: fn() -> Result<bool>,
 }
 
 static LUXTORPEDA: PluginCmd = PluginCmd {
-    slug: "luxtorpeda",
+    plugin: Plugin::Luxtorpeda,
     name: "Luxtorpeda",
-    project: "luxtorpeda",
     pin_flag: "--native-engine",
     download_subject: "The client",
     status_header: "Luxtorpeda native-engine plugin:",
@@ -55,40 +35,21 @@ static LUXTORPEDA: PluginCmd = PluginCmd {
          find system libraries, prefer Proton for that title.",
     ),
     enabled_key: "luxtorpeda_enabled",
-    bad_path_reason: "no toolmanifest.vdf found there or in a subdirectory",
-    enabled: |cfg| cfg.luxtorpeda_enabled,
-    set_enabled: |cfg, v| cfg.luxtorpeda_enabled = v,
-    path_of: |cfg| cfg.luxtorpeda_path.as_ref(),
-    set_path: |cfg, v| cfg.luxtorpeda_path = v,
-    installed: aurelia::compat::luxtorpeda::installed,
-    install: |on_progress| Box::pin(aurelia::compat::luxtorpeda::install(on_progress)),
-    uninstall: aurelia::compat::luxtorpeda::uninstall,
 };
 
 static UMU: PluginCmd = PluginCmd {
-    slug: "umu",
+    plugin: Plugin::Umu,
     name: "umu-launcher",
-    project: "umu-launcher",
     pin_flag: "--umu",
     download_subject: "umu-launcher",
     status_header: "umu-launcher plugin (Proton via umu):",
     linux_note: None,
     enabled_key: "umu_enabled",
-    bad_path_reason: "no `umu-run` found there, in a subdirectory, or as the path itself",
-    enabled: |cfg| cfg.umu_enabled,
-    set_enabled: |cfg, v| cfg.umu_enabled = v,
-    path_of: |cfg| cfg.umu_path.as_ref(),
-    set_path: |cfg, v| cfg.umu_path = v,
-    installed: aurelia::compat::umu::installed,
-    install: |on_progress| Box::pin(aurelia::compat::umu::install(on_progress)),
-    uninstall: aurelia::compat::umu::uninstall,
 };
 
 /// `<plugin> enable|disable`: flip the master toggle.
 async fn plugin_toggle(p: &PluginCmd, enable: bool, json: bool) -> Result<()> {
-    let mut cfg = load_launcher_config().await?;
-    (p.set_enabled)(&mut cfg, enable);
-    cfg.save().await.context("failed saving launcher config")?;
+    let status = p.plugin.set_enabled(enable).await?;
 
     if json {
         let mut obj = serde_json::Map::new();
@@ -100,16 +61,16 @@ async fn plugin_toggle(p: &PluginCmd, enable: bool, json: bool) -> Result<()> {
             p.name,
             p.pin_flag
         );
-        match (p.path_of)(&cfg) {
+        match &status.custom_path {
             Some(path) => cli_println!("Using your configured install at {path} (no download)."),
             None => cli_println!(
                 "{} downloads automatically on first use (or run `aurelia {} install`).",
                 p.download_subject,
-                p.slug
+                p.plugin.slug()
             ),
         }
         if !cfg!(target_os = "linux") {
-            cli_println!("Note: {} only runs on Linux.", p.project);
+            cli_println!("Note: {} only runs on Linux.", p.plugin.project());
         }
     } else {
         cli_println!(
@@ -122,34 +83,14 @@ async fn plugin_toggle(p: &PluginCmd, enable: bool, json: bool) -> Result<()> {
 
 /// `<plugin> install|update`: download latest release.
 async fn plugin_install(p: &PluginCmd, json: bool) -> Result<()> {
-    let cfg = load_launcher_config().await?;
-    if !aurelia::core::runner::PROTON_SUPPORTED {
-        anyhow::bail!(
-            "{} Nothing to install.",
-            aurelia::core::runner::linux_only_msg(p.project)
-        );
-    }
-    if let Some(path) = (p.path_of)(&cfg) {
-        anyhow::bail!(
-            "a custom {} path is configured ({path}); Aurelia uses that install and \
-             does not download a managed copy. Run `aurelia {} path --clear` first \
-             to switch to the managed download.",
-            p.slug,
-            p.slug
-        );
-    }
+    p.plugin.check_install().await?;
     if !json {
-        cli_println!("Downloading {} ...", p.project);
+        cli_println!("Downloading {} ...", p.plugin.project());
     }
     let mut on_progress = byte_progress_printer(json);
-    let entry = (p.install)(&mut on_progress)
-        .await
-        .with_context(|| format!("failed installing {}", p.project))?;
-    let installed = (p.installed)(None);
-    let version = installed
-        .as_ref()
-        .map(|i| i.version.clone())
-        .unwrap_or_default();
+    let entry = p.plugin.install(&mut on_progress).await?;
+    let installed = p.plugin.installed(None);
+    let version = installed.map(|i| i.version).unwrap_or_default();
 
     if json {
         print_json(&serde_json::json!({
@@ -158,7 +99,7 @@ async fn plugin_install(p: &PluginCmd, json: bool) -> Result<()> {
             "entry": entry,
         }));
     } else {
-        cli_println!("\n  Installed {} {version}", p.project);
+        cli_println!("\n  Installed {} {version}", p.plugin.project());
         cli_println!("  Entry: {}", entry.display());
     }
     Ok(())
@@ -166,14 +107,15 @@ async fn plugin_install(p: &PluginCmd, json: bool) -> Result<()> {
 
 /// `<plugin> status`: report plugin state.
 async fn plugin_status(p: &PluginCmd, json: bool) -> Result<()> {
-    let cfg = load_launcher_config().await?;
-    let custom_path = (p.path_of)(&cfg);
-    let custom = custom_path.map(Path::new);
-    let installed = (p.installed)(custom);
+    let PluginStatus {
+        enabled,
+        custom_path,
+        installed,
+    } = p.plugin.status().await?;
 
     if json {
         print_json(&serde_json::json!({
-            "enabled": (p.enabled)(&cfg),
+            "enabled": enabled,
             "custom_path": custom_path,
             "installed": installed,
             "linux": cfg!(target_os = "linux"),
@@ -182,8 +124,8 @@ async fn plugin_status(p: &PluginCmd, json: bool) -> Result<()> {
     }
 
     cli_println!("{}", p.status_header);
-    cli_println!("  Enabled  : {}", (p.enabled)(&cfg));
-    match custom_path {
+    cli_println!("  Enabled  : {}", enabled);
+    match &custom_path {
         Some(path) => cli_println!("  Source   : custom path ({path})"),
         None => cli_println!("  Source   : managed download"),
     }
@@ -194,10 +136,13 @@ async fn plugin_status(p: &PluginCmd, json: bool) -> Result<()> {
         None if custom_path.is_some() => {
             cli_println!("  Installed: NOT FOUND at the configured custom path");
         }
-        None => cli_println!("  Installed: no (run `aurelia {} install`)", p.slug),
+        None => cli_println!(
+            "  Installed: no (run `aurelia {} install`)",
+            p.plugin.slug()
+        ),
     }
     if !cfg!(target_os = "linux") {
-        cli_println!("  Note     : {} only runs on Linux.", p.project);
+        cli_println!("  Note     : {} only runs on Linux.", p.plugin.project());
     } else if let Some(note) = p.linux_note {
         cli_println!("  Note     : {note}");
     }
@@ -206,36 +151,26 @@ async fn plugin_status(p: &PluginCmd, json: bool) -> Result<()> {
 
 /// `<plugin> path`: set/show/clear custom path.
 async fn plugin_path(p: &PluginCmd, path: Option<String>, clear: bool, json: bool) -> Result<()> {
-    let mut cfg = load_launcher_config().await?;
-
     if clear {
-        (p.set_path)(&mut cfg, None);
-        cfg.save().await.context("failed saving launcher config")?;
-    } else if let Some(new_path) = path {
-        // Reject paths without a plugin install.
-        if (p.installed)(Some(Path::new(&new_path))).is_none() {
-            anyhow::bail!(
-                "'{new_path}' is not a {} install ({})",
-                p.slug,
-                p.bad_path_reason
-            );
-        }
-        (p.set_path)(&mut cfg, Some(new_path));
-        cfg.save().await.context("failed saving launcher config")?;
+        p.plugin.set_path(None).await?;
+    } else if path.is_some() {
+        p.plugin.set_path(path).await?;
     }
-    // No args (and no --clear): fall through to just report the current value.
 
-    let current = (p.path_of)(&cfg);
+    let current = p.plugin.status().await?.custom_path;
     if json {
         print_json(&serde_json::json!({ "custom_path": current }));
     } else {
         match current {
             Some(path) => {
-                cli_println!("Custom {} path: {path} (managed download disabled)", p.slug)
+                cli_println!(
+                    "Custom {} path: {path} (managed download disabled)",
+                    p.plugin.slug()
+                )
             }
             None => cli_println!(
                 "Custom {} path: (none — using the managed download)",
-                p.slug
+                p.plugin.slug()
             ),
         }
     }
@@ -244,13 +179,13 @@ async fn plugin_path(p: &PluginCmd, path: Option<String>, clear: bool, json: boo
 
 /// `<plugin> uninstall`: delete the downloaded payload.
 async fn plugin_uninstall(p: &PluginCmd, json: bool) -> Result<()> {
-    let removed = (p.uninstall)().with_context(|| format!("failed removing {}", p.project))?;
+    let removed = p.plugin.uninstall()?;
     if json {
         print_json(
             &serde_json::json!({ "status": if removed { "removed" } else { "not_installed" } }),
         );
     } else if removed {
-        cli_println!("Removed the {} payload.", p.project);
+        cli_println!("Removed the {} payload.", p.plugin.project());
     } else {
         cli_println!("{} was not installed.", p.name);
     }

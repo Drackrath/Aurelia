@@ -96,7 +96,7 @@ impl SteamClient {
                 report(event);
             }
         };
-        let libraries = crate::library::all_library_roots().await;
+        let libraries = linux_runtime::libraries_for(runtime).await;
         for &needed in runtime.requires() {
             if linux_runtime::locate(needed, &libraries).is_some() {
                 continue;

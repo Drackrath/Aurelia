@@ -763,8 +763,10 @@ impl SteamClient {
         let (estimate, base, dlc_previews) = self
             .dlc_estimate(&resolved.rows, app_id, platform, dlcs)
             .await;
+        // DLC share the base manifest.
+        let parent = self.resolve_dlc_parent(app_id).await;
         let manifest = self
-            .appmanifest_path(app_id)
+            .appmanifest_path(parent.unwrap_or(app_id))
             .await
             .ok()
             .and_then(|p| std::fs::read_to_string(p).ok());
@@ -774,11 +776,20 @@ impl SteamClient {
             .map(|l| l.to_ascii_lowercase());
         let cfg_language = load_launcher_config().await.ok().and_then(|c| c.language);
         // Same order as install_game.
-        let wanted = crate::core::locale::pick_install_language(
+        let mut wanted = crate::core::locale::pick_install_language(
             installed_language.as_deref(),
             crate::core::locale::steam_client_language().as_deref(),
             cfg_language.as_deref(),
         );
+        if installed_language.is_none() {
+            let installed = manifest
+                .as_deref()
+                .map(crate::core::acf::installed_depots)
+                .unwrap_or_default();
+            wanted = self
+                .keep_installed_language(app_id, parent, &resolved.rows, &installed, wanted)
+                .await?;
+        }
         Ok(InstallPreview {
             estimate,
             base,
@@ -790,7 +801,7 @@ impl SteamClient {
                 platform,
                 &wanted,
             )),
-            installed_language,
+            installed_language: installed_language.filter(|_| parent.is_none()),
         })
     }
 

@@ -100,9 +100,14 @@ pub fn steam_client_installed(
     path_env: Option<&std::ffi::OsStr>,
     app_dirs: &[PathBuf],
 ) -> bool {
-    ["ubuntu12_32/steam", "steam.sh", "steam.exe"]
-        .iter()
-        .any(|rel| root.join(rel).is_file())
+    [
+        "steamrt64/steam",
+        "ubuntu12_32/steam",
+        "steam.sh",
+        "steam.exe",
+    ]
+    .iter()
+    .any(|rel| root.join(rel).is_file())
         || find_on_path("steam", path_env).is_some()
         || app_dirs.iter().any(|d| d.is_dir())
 }

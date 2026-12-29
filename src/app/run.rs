@@ -120,6 +120,8 @@ fn must_run_locally(cli: &Cli) -> bool {
             // `capabilities` describes this binary.
             Command::Kill
                 | Command::Capabilities { .. }
+                // `prefix open` needs this session's display.
+                | Command::Prefix { .. }
                 | Command::Daemon {
                     command: Some(DaemonCommand::Stop { .. } | DaemonCommand::List),
                     ..
@@ -183,7 +185,7 @@ async fn async_main() {
     }
 
     // Local and daemon launches alike.
-    aurelia::launch::stand_in_dll::set_token_issuer(daemon::issue_game_token);
+    aurelia::launch::stand_in_dll::set_token_issuer(aurelia::host::game_tcp::issue_game_token);
     let local_only = must_run_locally(&cli);
 
     // Thin client: forward this command to a running daemon (auto-spawning one if
@@ -367,13 +369,13 @@ async fn run(mut cli: Cli) -> Result<()> {
             filter,
         } => {
             cmd_list(
-                ListArgs {
+                aurelia::library::listing::ListRequest {
                     installed,
                     search,
                     collection,
-                    online,
+                    online_required: online,
                     check_updates,
-                    license,
+                    licensed: license,
                     filter,
                 },
                 json,
@@ -423,6 +425,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             context,
         } => cmd_inventory(app_id, user, context, json).await,
         Command::Wallet => cmd_wallet(json).await,
+        Command::WebSession => cmd_web_session(json).await,
         Command::Join {
             friend,
             connect,
@@ -558,20 +561,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             skip_shaders,
             launch_timeout,
         } => {
-            let target = PlayTarget {
-                platform,
-                steam_mode,
-                steam_install,
-                no_ticket_check,
-                launch_option,
-                extra_args: Vec::new(),
-                launch_command_line: None,
-            };
-            let wait = PlayWait {
-                skip_shaders,
-                launch_timeout,
-            };
-            let run = crate::app::commands::launch::PlayRun {
+            let request = aurelia::launch::play::PlayRequest {
+                app_id,
+                platform: platform.map(Into::into),
                 proton,
                 windows,
                 native_engine,
@@ -583,8 +575,17 @@ async fn run(mut cli: Cli) -> Result<()> {
                 script,
                 no_script,
                 steam,
+                steam_mode: steam_mode.map(Into::into),
+                steam_install: steam_install.map(Into::into),
+                no_ticket_check,
+                launch_option,
+                extra_args: Vec::new(),
+                launch_command_line: None,
+                skip_shaders,
+                launch_timeout: launch_timeout.map(std::time::Duration::from_secs),
+                no_update,
             };
-            cmd_play(app_id, run, target, wait, no_update, json).await
+            cmd_play(request, json).await
         }
         Command::Shaders {
             app_id, skip: true, ..
@@ -618,7 +619,16 @@ async fn run(mut cli: Cli) -> Result<()> {
             no_cache,
             lang,
             country,
-        } => cmd_info(app_ids, extended, no_cache, lang, country, json).await,
+        } => {
+            let request = aurelia::library::app_info::InfoRequest {
+                app_ids,
+                extended,
+                no_cache,
+                language: lang,
+                country,
+            };
+            cmd_info(request, json).await
+        }
         Command::Price {
             app_id,
             compare,
@@ -731,6 +741,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 mode,
                 path,
                 install,
+                check_update,
                 stats_writes,
                 allow,
                 disallow,
@@ -745,6 +756,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                         mode,
                         path,
                         install,
+                        check_update,
                         steam_install,
                         ticket_check,
                         stats_writes,
@@ -905,6 +917,15 @@ async fn run(mut cli: Cli) -> Result<()> {
             UmuCommand::Status => cmd_umu_status(json).await,
             UmuCommand::Path { path, clear } => cmd_umu_path(path, clear, json).await,
             UmuCommand::Uninstall => cmd_umu_uninstall(json).await,
+        },
+        Command::Prefix { command } => match command {
+            PrefixCommand::Path { app_id } => cmd_prefix_path(app_id, json).await,
+            PrefixCommand::Open { app_id } => cmd_prefix_open(app_id, json).await,
+            PrefixCommand::Reset {
+                app_id,
+                backup,
+                yes,
+            } => cmd_prefix_reset(app_id, backup, yes, json).await,
         },
         Command::Scripts { command } => match command {
             ScriptsCommand::Dir => cmd_scripts_dir(json).await,

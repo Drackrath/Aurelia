@@ -3,6 +3,7 @@
 //! Shares the parent's imports via `use super::*`.
 use super::*;
 use crate::core::acf;
+use crate::core::error::{ErrorKind, TypedError};
 
 /// Owned games, free licences included.
 /// Apps per artwork request.
@@ -21,11 +22,32 @@ pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwn
     }
 }
 
+/// Steam omits `game_count` when hidden.
+pub(crate) fn check_library_visible(
+    response: &CPlayer_GetOwnedGames_Response,
+    steam_id: u64,
+    own_id: u64,
+) -> std::result::Result<(), TypedError> {
+    if steam_id == own_id || response.game_count.is_some() || !response.games.is_empty() {
+        return Ok(());
+    }
+    Err(TypedError::new(
+        ErrorKind::PrivacyRestricted,
+        format!("Steam does not expose the games of {steam_id} to you"),
+    ))
+}
+
 impl SteamClient {
     pub async fn fetch_owned_games(&mut self) -> Result<Vec<OwnedGame>> {
-        let connection = self.require_connection()?;
+        let steam_id = u64::from(self.require_connection()?.steam_id());
+        let owned = self.user_owned_games(steam_id).await?;
+        save_library_cache(&owned, self.steam_id()).await.ok();
+        Ok(owned)
+    }
 
-        let steam_id = u64::from(connection.steam_id());
+    /// Any account's games, as their privacy settings allow.
+    pub async fn user_owned_games(&self, steam_id: u64) -> Result<Vec<OwnedGame>> {
+        let connection = self.require_connection()?;
         let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
@@ -37,6 +59,7 @@ impl SteamClient {
             "Player.GetOwnedGames returned {} games",
             response.games.len()
         );
+        check_library_visible(&response, steam_id, u64::from(connection.steam_id()))?;
 
         let mut owned: Vec<OwnedGame> = response
             .games
@@ -80,7 +103,6 @@ impl SteamClient {
             Err(e) => tracing::warn!("appinfo-less GetOwnedGames failed: {e:#}"),
         }
 
-        save_library_cache(&owned, self.steam_id()).await.ok();
         Ok(owned)
     }
 
@@ -96,6 +118,21 @@ impl SteamClient {
         super::licence_list::app_buffers(connection, app_ids).await
     }
 
+    /// Family group of this account, if any.
+    pub(crate) async fn family_group_id(&self) -> Result<Option<u64>> {
+        let connection = self.require_connection()?;
+        let mut request = CFamilyGroups_GetFamilyGroupForUser_Request::new();
+        request.set_steamid(u64::from(connection.steam_id()));
+        request.set_include_family_group_response(true);
+
+        tracing::debug!("Calling FamilyGroups.GetFamilyGroupForUser ...");
+        let response: CFamilyGroups_GetFamilyGroupForUser_Response = connection
+            .service_method(request)
+            .await
+            .context("failed calling FamilyGroups.GetFamilyGroupForUser")?;
+        Ok(Some(response.family_groupid()).filter(|id| *id != 0))
+    }
+
     /// Fetch games available to this account through Steam Family Sharing that the
     /// account does **not** itself own. Returns an empty list if the account is not
     /// part of a family group. These may or may not be installed locally.
@@ -104,21 +141,10 @@ impl SteamClient {
         let my_steamid = u64::from(connection.steam_id());
 
         // 1. Resolve the family group this account belongs to.
-        let mut group_req = CFamilyGroups_GetFamilyGroupForUser_Request::new();
-        group_req.set_steamid(my_steamid);
-        group_req.set_include_family_group_response(true);
-
-        tracing::debug!("Calling FamilyGroups.GetFamilyGroupForUser ...");
-        let group_resp: CFamilyGroups_GetFamilyGroupForUser_Response = connection
-            .service_method(group_req)
-            .await
-            .context("failed calling FamilyGroups.GetFamilyGroupForUser")?;
-
-        let family_groupid = group_resp.family_groupid();
-        if family_groupid == 0 {
+        let Some(family_groupid) = self.family_group_id().await? else {
             // Account is not in a family group; nothing is shared with it.
             return Ok(Vec::new());
-        }
+        };
 
         // 2. List apps shared with us by other family members (exclude our own).
         let mut apps_req = CFamilyGroups_GetSharedLibraryApps_Request::new();
