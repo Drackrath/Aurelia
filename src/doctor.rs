@@ -323,7 +323,7 @@ async fn web_endpoints() -> Section {
     };
     let app = PROBE_APP;
     let details = format!("https://store.steampowered.com/api/appdetails?appids={app}");
-    let reviews = format!("https://store.steampowered.com/appreviews/{app}?json=1");
+    let reviews = format!("https://store.steampowered.com/ajaxappreviews/{app}?num_per_page=1");
     let news =
         format!("https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={app}&count=1");
     let art = format!("https://cdn.akamai.steamstatic.com/steam/apps/{app}/header.jpg");
@@ -343,7 +343,7 @@ async fn web_endpoints() -> Section {
     section
 }
 
-/// GET `url` uncached; 2xx passes.
+/// GET `url` uncached; unredirected 2xx passes.
 async fn probe_url(client: &reqwest::Client, name: &str, url: &str) -> Check {
     const CAT: &str = "steam_web";
     let host = reqwest::Url::parse(url)
@@ -357,13 +357,19 @@ async fn probe_url(client: &reqwest::Client, name: &str, url: &str) -> Check {
     match crate::core::net::send_with_retry(client, request).await {
         Ok(resp) => {
             let code = resp.status();
-            let outcome = if code.is_success() {
+            // Removed pages redirect home.
+            let moved = reqwest::Url::parse(url).is_ok_and(|u| u.path() != resp.url().path());
+            let outcome = if code.is_success() && !moved {
                 Outcome::Ok
             } else {
                 Outcome::Fail
             };
             Check::new(CAT, name, outcome, host)
-                .status(format!("HTTP {}", code.as_u16()))
+                .status(if moved {
+                    format!("redirected to {}", resp.url())
+                } else {
+                    format!("HTTP {}", code.as_u16())
+                })
                 .latency(started)
         }
         Err(e) => Check::failed(CAT, name, &e).latency(started),

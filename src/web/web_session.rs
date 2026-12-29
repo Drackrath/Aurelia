@@ -15,6 +15,10 @@ use anyhow::{Context, Result, bail};
 /// CDN base for economy item icons (`icon_url` values are relative to this).
 pub const ECON_IMAGE_BASE: &str = "https://community.cloudflare.steamstatic.com/economy/image/";
 
+/// Makes Steam's pages answer JSON.
+pub(crate) const REQUEST_TYPE_HEADER: &str = "x-valve-request-type";
+pub(crate) const QUERY_ACTION: &str = "queryAction";
+
 /// An authenticated Steam web session: a `reqwest` client plus the cookies Steam's
 /// web endpoints require.
 #[derive(Clone)]
@@ -85,11 +89,44 @@ impl WebSession {
     /// common failure modes (rate limiting, an expired/invalid session) to clear,
     /// actionable errors.
     pub async fn get_text(&self, url: &str) -> Result<String> {
-        let mut resp = self.send_get(url).await?;
+        self.get(url, None).await
+    }
+
+    /// Like `get_text`, for page query actions.
+    pub async fn query_action(&self, url: &str) -> Result<String> {
+        self.get(url, Some(QUERY_ACTION)).await
+    }
+
+    /// Call a Web API service method.
+    pub async fn service_call(&self, method: &str, input: &serde_json::Value) -> Result<String> {
+        let token = self
+            .login_secure
+            .expose()
+            .split_once("%7C%7C")
+            .map(|(_, token)| token)
+            .context("the web session has no access token")?;
+        // The body keeps tokens out of URLs.
+        let mut form = reqwest::Url::parse("https://form.invalid")?;
+        form.query_pairs_mut()
+            .append_pair("access_token", token)
+            .append_pair("input_json", &input.to_string());
+        let request = self
+            .http
+            .post(format!("https://api.steampowered.com/{method}/v1/"))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form.query().unwrap_or_default().to_string());
+        read_checked(crate::core::net::send_with_retry(&self.http, request).await?).await
+    }
+
+    async fn get(&self, url: &str, request_type: Option<&str>) -> Result<String> {
+        let mut resp = self.send_get(url, request_type).await?;
         if let Some(check) = eligibility_redirect(&resp) {
             self.pass_eligibility_check(&check?).await?;
             // Retry once with new cookies.
-            resp = self.send_get(url).await?;
+            resp = self.send_get(url, request_type).await?;
         }
         for _ in 0..MAX_REDIRECTS {
             let Some(next) =
@@ -97,7 +134,7 @@ impl WebSession {
             else {
                 break;
             };
-            resp = self.send_get(&next).await?;
+            resp = self.send_get(&next, request_type).await?;
         }
         read_checked(resp).await
     }
@@ -133,13 +170,16 @@ impl WebSession {
     }
 
     /// GET with the current cookies.
-    async fn send_get(&self, url: &str) -> Result<reqwest::Response> {
+    async fn send_get(&self, url: &str, request_type: Option<&str>) -> Result<reqwest::Response> {
         let cookie = self.cookie_header();
-        let request = self
+        let mut request = self
             .http
             .get(url)
             .header(reqwest::header::COOKIE, cookie.expose())
             .header(reqwest::header::ACCEPT_ENCODING, "gzip");
+        if let Some(kind) = request_type {
+            request = request.header(REQUEST_TYPE_HEADER, kind);
+        }
         crate::core::net::send_with_retry(&self.http, request).await
     }
 
@@ -152,7 +192,7 @@ impl WebSession {
     /// Visit check once, keep cookies.
     async fn pass_eligibility_check(&self, check_url: &str) -> Result<()> {
         tracing::debug!("following Steam market eligibility check");
-        let resp = self.send_get(check_url).await?;
+        let resp = self.send_get(check_url, None).await?;
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
             return Err(login_redirect_error());
         }
