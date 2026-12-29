@@ -42,7 +42,7 @@ pub struct ReviewPage {
     pub next_cursor: Option<String>,
 }
 
-/// Query knobs for `appreviews`.
+/// Query knobs for `ajaxappreviews`.
 #[derive(Debug, Clone)]
 pub struct ReviewQuery {
     /// `recent`, `updated` or `all`.
@@ -80,9 +80,8 @@ pub async fn fetch_reviews(
     app_id: u32,
     query: &ReviewQuery,
 ) -> Result<ReviewPage> {
-    let url = format!("https://store.steampowered.com/appreviews/{app_id}");
+    let url = format!("https://store.steampowered.com/ajaxappreviews/{app_id}");
     let mut params: Vec<(&str, String)> = vec![
-        ("json", "1".to_string()),
         ("filter", query.filter.clone()),
         ("review_type", query.review_type.clone()),
         ("purchase_type", query.purchase_type.clone()),
