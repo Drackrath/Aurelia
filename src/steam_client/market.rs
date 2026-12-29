@@ -274,37 +274,86 @@ pub async fn market_price(
 
 /// Search the Community Market. Public — no session required. Returns
 /// `(total_count, page_of_results)`.
+///
+/// Steam caps pages at 100.
 pub async fn market_search(
     query: Option<&str>,
     app_id: Option<u32>,
     count: u32,
 ) -> Result<(u32, Vec<MarketSearchResult>)> {
-    let mut params: Vec<(&str, String)> = vec![
-        ("norender", "1".to_string()),
-        ("start", "0".to_string()),
-        ("count", count.to_string()),
-    ];
-    if let Some(q) = query {
-        params.push(("query", q.to_string()));
-    }
-    if let Some(a) = app_id {
-        params.push(("appid", a.to_string()));
+    let query = query.map(str::trim).filter(|q| !q.is_empty());
+    if query.is_none() && app_id.is_none() {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            "market search needs a search text or an app id",
+        )
+        .into());
     }
 
     let client = public_client()?;
     let request = client
-        .get("https://steamcommunity.com/market/search/render/")
-        .query(&params);
+        .get("https://steamcommunity.com/market/actions")
+        // Without it Steam answers HTML.
+        .header("x-valve-request-type", "queryAction")
+        .query(&[
+            ("q", "Search".to_string()),
+            ("qp", search_params(query, app_id, count)),
+        ]);
     let resp = crate::core::net::send_with_retry(&client, request)
         .await
         .context("market search request failed")?;
-    let v: Value = resp
-        .json()
+    let status = resp.status();
+    let body = resp
+        .text()
         .await
-        .context("invalid market-search response")?;
-    let total = v.get("total_count").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let results = parse_json_array(&v, "results", parse_search_result);
-    Ok((total, results))
+        .context("could not read the market search reply")?;
+    if !status.is_success() {
+        return Err(search_changed(format!("HTTP {}", status.as_u16())));
+    }
+    parse_search(&body)
+}
+
+/// The `Search` action's argument list.
+fn search_params(query: Option<&str>, app_id: Option<u32>, count: u32) -> String {
+    let mut params = serde_json::json!({ "start": 0, "count": count });
+    if let Some(q) = query {
+        params["strQuery"] = q.into();
+    }
+    if let Some(a) = app_id {
+        params["appid"] = a.into();
+    }
+    Value::Array(vec![params]).to_string()
+}
+
+fn search_changed(detail: impl std::fmt::Display) -> anyhow::Error {
+    TypedError::new(
+        ErrorKind::SourceChanged,
+        format!("unexpected market search reply: {detail}"),
+    )
+    .into()
+}
+
+fn parse_search(body: &str) -> Result<(u32, Vec<MarketSearchResult>)> {
+    let v: Value = serde_json::from_str(body).map_err(search_changed)?;
+    let data = v
+        .get("data")
+        .filter(|d| d.is_object())
+        .ok_or_else(|| search_changed("no data"))?;
+    let result = data
+        .get("eResult")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| search_changed("no result code"))?;
+    if result != 1 {
+        bail!("Steam rejected the market search (EResult {result})");
+    }
+    if !data.get("results").is_some_and(Value::is_array) {
+        return Err(search_changed("no results list"));
+    }
+    let total = data.get("total_count").and_then(Value::as_u64).unwrap_or(0) as u32;
+    Ok((
+        total,
+        parse_json_array(data, "results", parse_search_result),
+    ))
 }
 
 /// Read `key` as a JSON array and map each element through `f`, dropping `None`s.
@@ -317,31 +366,51 @@ fn parse_json_array<T>(v: &Value, key: &str, f: impl FnMut(&Value) -> Option<T>)
 }
 
 fn parse_search_result(v: &Value) -> Option<MarketSearchResult> {
+    let asset = v.get("asset_description");
+    let app = v.get("app");
+    let hash = v.get("strHash")?.as_str()?;
+    let price = v
+        .get("strMinSellSubtotal")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     Some(MarketSearchResult {
-        name: v.get("name")?.as_str()?.to_string(),
-        market_hash_name: v
-            .get("hash_name")
+        name: asset
+            .and_then(|a| a.get("market_name").or_else(|| a.get("name")))
             .and_then(Value::as_str)
-            .unwrap_or_default()
+            .unwrap_or(hash)
             .to_string(),
-        app_id: v
-            .get("asset_description")
+        market_hash_name: hash.to_string(),
+        app_id: asset
             .and_then(|a| a.get("appid"))
+            .or_else(|| app.and_then(|a| a.get("appid")))
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32,
-        app_name: v
-            .get("app_name")
+        app_name: app
+            .and_then(|a| a.get("strName"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        sell_listings: v.get("sell_listings").and_then(Value::as_u64).unwrap_or(0) as u32,
-        sell_price: v.get("sell_price").and_then(Value::as_u64).unwrap_or(0),
-        sell_price_text: v
-            .get("sell_price_text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        sell_listings: v.get("cSellOrders").and_then(Value::as_u64).unwrap_or(0) as u32,
+        sell_price: minor_units(price),
+        sell_price_text: price.to_string(),
     })
+}
+
+/// Price text to minor units.
+fn minor_units(price: &str) -> u64 {
+    let number = price.trim_matches(|c: char| !c.is_ascii_digit());
+    let digits = |s: &str| -> u64 {
+        s.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0)
+    };
+    match number.rsplit_once(['.', ',']) {
+        Some((whole, cents)) if cents.len() == 2 => digits(whole) * 100 + digits(cents),
+        Some((whole, tenths)) if tenths.len() == 1 => digits(whole) * 100 + digits(tenths) * 10,
+        _ => digits(number) * 100,
+    }
 }
 
 /// Coerce a JSON value that may be a number or a numeric string into i64.
