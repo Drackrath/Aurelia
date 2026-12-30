@@ -22,7 +22,7 @@ anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 directories = "6" # Match steam-vent's directories version so only one copy is linked
-rpassword = "7"
+rpassword = "8"
 keyvalues-serde = "0.2" # Used for text VDF deserialization into structs
 protobuf = "3.7.2" # rust-protobuf runtime; matches steam-vent-proto's MessageField/EnumOrUnknown so we can build StoreBrowse requests
 rand = "0.10" # Match steam-vent's rand version so only one copy is linked
