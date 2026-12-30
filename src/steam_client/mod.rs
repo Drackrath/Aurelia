@@ -243,7 +243,8 @@ pub mod ident;
 mod profile;
 
 pub use profile::{
-    EquippedItem, ProfileCustomization, ProfileItems, Showcase, ShowcaseSlot, UserProfile,
+    EquippedItem, ProfileCustomization, ProfileInfo, ProfileItems, Showcase, ShowcaseSlot,
+    UserProfile,
 };
 
 mod categories;
