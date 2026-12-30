@@ -161,6 +161,7 @@ impl SteamClient {
             }
         }
         let mut params = CStoreQueryParams::new();
+        params.set_sort(10);
         params.set_start(start);
         params.set_count(count);
         params.filters = MessageField::some(filters);
