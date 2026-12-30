@@ -136,13 +136,23 @@ jobs:
           cargo install cargo-deb --locked
           cargo deb --no-build
 
+      # The windows job signs and publishes.
+      - name: Hand over unsigned binary (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ matrix.name }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
       # Upload this target's binary straight to the GitHub Release with `gh`
       # (no upload/download-artifact round-trip — that proved unreliable in this
       # runner setup). The first job to finish creates the release; the rest
       # attach their asset to it. Only runs for an actual tag; workflow_dispatch
       # just builds.
       - name: Publish asset to release
-        if: startsWith(github.ref, 'refs/tags/') && matrix.builder != 'nix'
+        if: startsWith(github.ref, 'refs/tags/') && matrix.builder != 'nix' && runner.os != 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -174,10 +184,94 @@ jobs:
           deb=$(ls target/debian/*.deb | head -n1)
           gh release upload "$GITHUB_REF_NAME" "$deb" --repo "$GITHUB_REPOSITORY" --clobber
 
+  # One signing request covers both architectures.
+  # Dispatch: test certificate, workflow artifact only.
+  # Tags: SIGNPATH_RELEASE_POLICY variable; unset ships unsigned.
+  windows:
+    name: Sign Windows binaries
+    if: github.event_name != 'schedule'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      POLICY: ${{ startsWith(github.ref, 'refs/tags/') && vars.SIGNPATH_RELEASE_POLICY || github.event_name == 'workflow_dispatch' && 'test-signing' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read crate version
+        id: crate
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Collect unsigned binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unsigned-windows-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload signing input
+        id: unsigned
+        if: env.POLICY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-input
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # Waits five hours for approval.
+      - name: Sign with SignPath
+        if: env.POLICY != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 6f644b4a-7596-4590-985b-407c7286238d
+          project-slug: Aurelia
+          signing-policy-slug: ${{ env.POLICY }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.crate.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: signed
+
+      - name: Check signed binaries
+        if: env.POLICY != ''
+        run: |
+          sudo apt-get update && sudo apt-get install -y osslsigncode
+          for exe in aurelia_windows_x86_64.exe aurelia_windows_arm64.exe; do
+            # Test certificates have no trusted chain.
+            osslsigncode extract-signature -in "signed/$exe" -out "$RUNNER_TEMP/$exe.p7"
+            mv "signed/$exe" "dist/$exe"
+          done
+
+      - name: Keep signed binaries
+        if: env.POLICY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-windows-${{ env.POLICY }}
+          path: dist/*.exe
+          retention-days: 7
+
+      - name: Publish to release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/aurelia_windows_x86_64.exe \
+            dist/aurelia_windows_arm64.exe \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   checksums:
     name: Generate release checksums
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
