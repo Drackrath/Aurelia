@@ -785,15 +785,15 @@ async fn update_before_launch(
     }
     let updated = async {
         // Registered, so another task can stop it.
-        let (_guard, state) = InstallGuard::begin(game.app_id)?;
+        let (mut guard, state) = InstallGuard::begin(game.app_id)?;
         let rx = client.update_game(game.app_id, state).await?;
         on_event(PlayEvent::UpdateStarted {
             name: game.name.clone(),
             required,
         });
-        drive(rx, &mut |e| on_event(PlayEvent::Install(Box::new(e))))
-            .await
-            .map(drop)
+        let done = drive(rx, &mut |e| on_event(PlayEvent::Install(Box::new(e)))).await;
+        guard.finish();
+        done.map(drop)
     };
     match updated.await {
         Ok(()) => PreLaunch::Updated,

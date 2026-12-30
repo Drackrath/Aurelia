@@ -17,6 +17,19 @@ fn stop_signals_a_running_operation() {
     assert!(!is_active(APP));
 }
 
+#[test]
+fn only_a_drop_before_the_end_stops() {
+    let (guard, state) = InstallGuard::begin(APP + 1).unwrap();
+    drop(guard);
+    assert!(stop_requested(&state));
+
+    let (mut guard, state) = InstallGuard::begin(APP + 1).unwrap();
+    guard.finish();
+    drop(guard);
+    assert!(!stop_requested(&state));
+    assert!(!is_active(APP + 1));
+}
+
 #[tokio::test]
 async fn drive_reports_every_step_and_the_failure() {
     let (tx, rx) = tokio::sync::mpsc::channel(4);
