@@ -10,6 +10,7 @@ use crate::core::models::{DepotPlatform, LibraryGame, StandInSteamInstall, UserA
 use crate::launch::linux_runtime::RuntimeEvent;
 use crate::launch::shaders::ShaderEvent;
 use crate::launch::shaders::replays::ReplayGuard;
+use crate::launch::stages::user_launch_options::parse_launch_options;
 use crate::library::account::{find_game, require_licence, steam_wanted, steam_wanted_text};
 use crate::library::install::{InstallEvent, InstallGuard, InstallRequest, drive, install};
 use crate::steam_client::SteamClient;
@@ -17,9 +18,6 @@ use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// Simple indicators of unsupported launch option functionality in Aurelia.
-pub const LAUNCH_OPT_UNSUPPORTED: [&str; 6] = ["[", "]=", "${", "$(", "[@]", "[*]"];
 
 /// Which Steam client a launch uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -674,24 +672,21 @@ pub async fn play(
         cfg.env_variables.insert(env.into(), line);
     } else {
         let cfg = user_config.get_or_insert_with(Default::default);
-        if launcher_config.steam_launch_options_fallback && cfg.launch_options.is_empty() {
-            let old_store = crate::library::local_library::scan_for_local_launch_options().await?;
-            let config = old_store.get(&app_id).cloned().unwrap_or_default();
-            if config.steam_launch_options {
-                cfg.steam_launch_options = config.steam_launch_options;
-                cfg.launch_options = config.launch_options;
-            }
-        }
-        if LAUNCH_OPT_UNSUPPORTED
-            .iter()
-            .any(|pattern| cfg.launch_options.contains(pattern))
+        if launcher_config.steam_launch_options_fallback
+            && cfg.launch_options.is_empty()
+            && let Some(local_steam_opts) =
+                crate::library::local_library::scan_for_local_launch_options(app_id).await
         {
-            tracing::warn!(
-                "Aurelia cannot parse the launch options provided; launching with default options."
-            );
-            cfg.launch_options.clear();
-        } else if cfg.steam_launch_options {
-            tracing::info!("Launching with local Steam launch options...")
+            match parse_launch_options(&local_steam_opts) {
+                Ok(_) => {
+                    cfg.steam_launch_options = true;
+                    cfg.launch_options = local_steam_opts;
+                    tracing::info!("Launching with local Steam launch options.");
+                }
+                Err(e) => {
+                    tracing::warn!("Steam launch options skipped: {e}");
+                }
+            }
         }
     }
     let user_config = user_config.as_ref();

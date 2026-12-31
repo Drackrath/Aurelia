@@ -7,6 +7,7 @@ use crate::app::output::table::Table;
 use anyhow::{Context, Result};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::save_launcher_config;
+use aurelia::launch::stages::user_launch_options::parse_launch_options;
 use aurelia::launch::stand_in_setup::{self, StandInMode};
 
 pub(crate) async fn cmd_config_show(_json: bool) -> Result<()> {
@@ -1432,17 +1433,23 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
     };
-    if cfg.steam_launch_options_fallback && ua.launch_options.is_empty() {
-        let old_store = aurelia::library::local_library::scan_for_local_launch_options().await?;
-        let config = old_store.get(&app_id).cloned().unwrap_or_default();
-        if config.steam_launch_options {
-            ua.steam_launch_options = config.steam_launch_options;
-            ua.launch_options = config.launch_options;
+    let mut unsupported_launch_options = false;
+    if cfg.steam_launch_options_fallback
+        && ua.launch_options.is_empty()
+        && let Some(local_opts) =
+            aurelia::library::local_library::scan_for_local_launch_options(app_id).await
+    {
+        match parse_launch_options(&local_opts) {
+            Ok(_) => {
+                ua.steam_launch_options = true;
+                ua.launch_options = local_opts;
+            }
+            Err(e) => {
+                cli_eprintln!("Steam launch options skipped: {e}");
+                unsupported_launch_options = true;
+            }
         }
     }
-    let unsupported_launch_options = aurelia::launch::play::LAUNCH_OPT_UNSUPPORTED
-        .iter()
-        .any(|pattern| ua.launch_options.contains(pattern));
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
@@ -1523,11 +1530,6 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             }
         }
         cli_println!("  Launch opts  : {}", launch_opts);
-        if unsupported_launch_options {
-            cli_eprintln!(
-                "\n  **Unsupported launch options: Aurelia cannot run the provided launch options**"
-            );
-        }
     }
     Ok(())
 }

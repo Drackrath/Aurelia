@@ -15,6 +15,9 @@ pub const COMMAND_MARKER: &str = "%command%";
 /// Merged per DLL, not replaced.
 const DLL_OVERRIDES_VAR: &str = "WINEDLLOVERRIDES";
 
+/// Simple indicators of unsupported launch options in Aurelia.
+const LAUNCH_OPT_UNSUPPORTED: [&str; 6] = ["[", "]=", "${", "$(", "[@]", "[*]"];
+
 /// User launch options, split Steam-style.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct LaunchOptions {
@@ -32,9 +35,16 @@ impl LaunchOptions {
     }
 }
 
-/// Parse launch options like Steam.
+/// Parse launch options like Steam. Will not allow any launch options containing unsupported
+/// shell functionality, as Aurelia doesn't run shell code directly.
 pub fn parse_launch_options(raw: &str) -> Result<LaunchOptions, String> {
     let mut parsed = LaunchOptions::default();
+    if LAUNCH_OPT_UNSUPPORTED
+        .iter()
+        .any(|pattern| raw.contains(pattern))
+    {
+        return Err("Unsupported shell code in launch options".into());
+    }
     let Some((before, after)) = raw.split_once(COMMAND_MARKER) else {
         parsed.args = game_args(split_command_line(raw)?);
         return Ok(parsed);

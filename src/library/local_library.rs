@@ -21,7 +21,7 @@
 
 use crate::core::acf::extract_quoted_values;
 use crate::core::config::detect_steam_path;
-use crate::core::models::{OwnedGame, UserAppConfig, UserConfigStore};
+use crate::core::models::OwnedGame;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -115,32 +115,19 @@ pub async fn discover_local_launch_options() -> HashMap<u32, GameData> {
     }
 }
 
-/// Discover any local launch options in Steam's config. When Aurelia doesn't
+/// Discover local launch options for a game in Steam's config. When Aurelia doesn't
 /// have any launch options, Steam's options will be used as a fallback by default.
-/// Aurelia's options will always take priority when both sources are available.
 ///
 /// This fallback can be controlled through the `steam-launch-options-fallback` config setting.
-pub async fn scan_for_local_launch_options() -> anyhow::Result<UserConfigStore> {
+pub async fn scan_for_local_launch_options(app_id: u32) -> Option<String> {
     let local_data = crate::library::local_library::discover_local_launch_options().await;
-    let mut user_configs = crate::core::config::load_user_configs().await?;
-    if local_data
-        .iter()
-        .any(|x| x.1.local_launch_options.is_some())
+    if let Some(data) = local_data.get(&app_id)
+        && let Some(opts) = data.local_launch_options.clone()
     {
-        for (app_id, config) in local_data {
-            let ua = user_configs.entry(app_id).or_default();
-            if ua.launch_options.is_empty()
-                && let Some(options) = config.local_launch_options
-            {
-                ua.launch_options = options;
-                ua.steam_launch_options = true;
-            } else if *ua == UserAppConfig::default() {
-                user_configs.remove(&app_id);
-            }
-        }
+        Some(opts)
+    } else {
+        None
     }
-
-    anyhow::Ok(user_configs)
 }
 
 /// Read `appid -> GameData` from the most-recently-used
