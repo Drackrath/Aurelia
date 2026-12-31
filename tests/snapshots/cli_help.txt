@@ -1961,7 +1961,7 @@ Search the market (community web; no CM equivalent)
 Usage: aurelia market search [OPTIONS] [QUERY]
 
 Arguments:
-  [QUERY]  Free-text query (optional)
+  [QUERY]  Free-text query (optional with `--app-id`)
 
 Options:
   -a, --app-id <APP_ID>  Restrict to one game by app id

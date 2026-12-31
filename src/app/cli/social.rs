@@ -43,7 +43,7 @@ pub(crate) enum MarketCommand {
     },
     /// Search the market (community web; no CM equivalent).
     Search {
-        /// Free-text query (optional).
+        /// Free-text query (optional with `--app-id`).
         query: Option<String>,
         /// Restrict to one game by app id.
         #[arg(short = 'a', long)]

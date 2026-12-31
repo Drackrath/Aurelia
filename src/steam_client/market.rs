@@ -10,9 +10,8 @@
 //! account-scoped reads (inventory, wallet, my listings) are `SteamClient` methods.
 use super::*;
 use crate::core::error::{ErrorKind, TypedError, classify};
-use crate::web::web_session::{ECON_IMAGE_BASE, WebSession};
+use crate::web::web_session::{ECON_IMAGE_BASE, QUERY_ACTION, REQUEST_TYPE_HEADER, WebSession};
 use serde_json::Value;
-use std::sync::LazyLock;
 use steam_vent_proto::steammessages_auth_steamclient::{
     CAuthentication_AccessToken_GenerateForApp_Request,
     CAuthentication_AccessToken_GenerateForApp_Response,
@@ -210,18 +209,58 @@ fn parse_logged_in(body: &str) -> Result<bool> {
         })
 }
 
+/// Page actions of the Community Market.
+const MARKET_ACTIONS: &str = "https://steamcommunity.com/market/actions";
+
+/// Steam rejects larger pages.
+const MARKET_PAGE: usize = 100;
+
 /// Fetch the account's active market listings and open buy orders over an
 /// existing web session.
 pub async fn my_listings_via(web: &WebSession) -> Result<MyMarketState> {
-    let body = web
-        .get_text("https://steamcommunity.com/market/mylistings/?norender=1&count=100")
-        .await?;
-    parse_my_listings(&body)
+    let filter = serde_json::json!({ "category": "active", "bGetAllData": true });
+    let listings = my_market_items(web, "QueryMyListings", filter).await?;
+    let buy_orders = my_market_items(web, "QueryMyBuyOrders", true.into()).await?;
+    Ok(MyMarketState {
+        listings: listings.iter().filter_map(parse_my_listing).collect(),
+        buy_orders: buy_orders.iter().filter_map(parse_my_buy_order).collect(),
+    })
+}
+
+/// Every page of an account list.
+async fn my_market_items(web: &WebSession, action: &str, filter: Value) -> Result<Vec<Value>> {
+    let mut items = Vec::new();
+    loop {
+        let args = serde_json::json!([items.len(), MARKET_PAGE, filter]).to_string();
+        let url = reqwest::Url::parse_with_params(MARKET_ACTIONS, [("q", action), ("qp", &args)])?;
+        let body = web.query_action(url.as_str()).await?;
+        let (page, total) = parse_items_page(&body)?;
+        let done = page.is_empty();
+        items.extend(page);
+        if done || items.len() >= total {
+            return Ok(items);
+        }
+    }
+}
+
+/// One page and the total count.
+fn parse_items_page(body: &str) -> Result<(Vec<Value>, usize)> {
+    let mut data = action_data(body)?;
+    let Some(Value::Array(items)) = data.get_mut("rgItems").map(Value::take) else {
+        return Err(market_changed("no items list"));
+    };
+    let total = data.get("cTotal").and_then(Value::as_u64).unwrap_or(0);
+    Ok((items, total as usize))
 }
 
 /// Fetch the account's Steam Wallet balance over an existing web session.
 pub async fn wallet_via(web: &WebSession) -> Result<WalletBalance> {
-    let body = web.get_text("https://steamcommunity.com/market/").await?;
+    let body = web
+        .service_call(
+            "IUserAccountService/GetClientWalletDetails",
+            &serde_json::json!({}),
+        )
+        .await?;
     parse_wallet(&body)
 }
 
@@ -274,37 +313,93 @@ pub async fn market_price(
 
 /// Search the Community Market. Public — no session required. Returns
 /// `(total_count, page_of_results)`.
+///
+/// Steam caps pages at 100.
 pub async fn market_search(
     query: Option<&str>,
     app_id: Option<u32>,
     count: u32,
 ) -> Result<(u32, Vec<MarketSearchResult>)> {
-    let mut params: Vec<(&str, String)> = vec![
-        ("norender", "1".to_string()),
-        ("start", "0".to_string()),
-        ("count", count.to_string()),
-    ];
-    if let Some(q) = query {
-        params.push(("query", q.to_string()));
-    }
-    if let Some(a) = app_id {
-        params.push(("appid", a.to_string()));
+    let query = query.map(str::trim).filter(|q| !q.is_empty());
+    if query.is_none() && app_id.is_none() {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            "market search needs a search text or an app id",
+        )
+        .into());
     }
 
     let client = public_client()?;
     let request = client
-        .get("https://steamcommunity.com/market/search/render/")
-        .query(&params);
+        .get(MARKET_ACTIONS)
+        // Without it Steam answers HTML.
+        .header(REQUEST_TYPE_HEADER, QUERY_ACTION)
+        .query(&[
+            ("q", "Search".to_string()),
+            ("qp", search_params(query, app_id, count)),
+        ]);
     let resp = crate::core::net::send_with_retry(&client, request)
         .await
         .context("market search request failed")?;
-    let v: Value = resp
-        .json()
+    let status = resp.status();
+    let body = resp
+        .text()
         .await
-        .context("invalid market-search response")?;
-    let total = v.get("total_count").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let results = parse_json_array(&v, "results", parse_search_result);
-    Ok((total, results))
+        .context("could not read the market search reply")?;
+    if !status.is_success() {
+        return Err(market_changed(format!("HTTP {}", status.as_u16())));
+    }
+    parse_search(&body)
+}
+
+/// The `Search` action's argument list.
+fn search_params(query: Option<&str>, app_id: Option<u32>, count: u32) -> String {
+    let mut params = serde_json::json!({ "start": 0, "count": count });
+    if let Some(q) = query {
+        params["strQuery"] = q.into();
+    }
+    if let Some(a) = app_id {
+        params["appid"] = a.into();
+    }
+    Value::Array(vec![params]).to_string()
+}
+
+fn market_changed(detail: impl std::fmt::Display) -> anyhow::Error {
+    TypedError::new(
+        ErrorKind::SourceChanged,
+        format!("unexpected Community Market reply: {detail}"),
+    )
+    .into()
+}
+
+/// A page action's `data`, if successful.
+fn action_data(body: &str) -> Result<Value> {
+    let mut v: Value = serde_json::from_str(body).map_err(market_changed)?;
+    let data = v
+        .get_mut("data")
+        .filter(|d| d.is_object())
+        .map(Value::take)
+        .ok_or_else(|| market_changed("no data"))?;
+    let result = data
+        .get("eResult")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| market_changed("no result code"))?;
+    if result != 1 {
+        bail!("the Community Market rejected the request (EResult {result})");
+    }
+    Ok(data)
+}
+
+fn parse_search(body: &str) -> Result<(u32, Vec<MarketSearchResult>)> {
+    let data = action_data(body)?;
+    if !data.get("results").is_some_and(Value::is_array) {
+        return Err(market_changed("no results list"));
+    }
+    let total = data.get("total_count").and_then(Value::as_u64).unwrap_or(0) as u32;
+    Ok((
+        total,
+        parse_json_array(&data, "results", parse_search_result),
+    ))
 }
 
 /// Read `key` as a JSON array and map each element through `f`, dropping `None`s.
@@ -317,31 +412,51 @@ fn parse_json_array<T>(v: &Value, key: &str, f: impl FnMut(&Value) -> Option<T>)
 }
 
 fn parse_search_result(v: &Value) -> Option<MarketSearchResult> {
+    let asset = v.get("asset_description");
+    let app = v.get("app");
+    let hash = v.get("strHash")?.as_str()?;
+    let price = v
+        .get("strMinSellSubtotal")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     Some(MarketSearchResult {
-        name: v.get("name")?.as_str()?.to_string(),
-        market_hash_name: v
-            .get("hash_name")
+        name: asset
+            .and_then(|a| a.get("market_name").or_else(|| a.get("name")))
             .and_then(Value::as_str)
-            .unwrap_or_default()
+            .unwrap_or(hash)
             .to_string(),
-        app_id: v
-            .get("asset_description")
+        market_hash_name: hash.to_string(),
+        app_id: asset
             .and_then(|a| a.get("appid"))
+            .or_else(|| app.and_then(|a| a.get("appid")))
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32,
-        app_name: v
-            .get("app_name")
+        app_name: app
+            .and_then(|a| a.get("strName"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        sell_listings: v.get("sell_listings").and_then(Value::as_u64).unwrap_or(0) as u32,
-        sell_price: v.get("sell_price").and_then(Value::as_u64).unwrap_or(0),
-        sell_price_text: v
-            .get("sell_price_text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        sell_listings: v.get("cSellOrders").and_then(Value::as_u64).unwrap_or(0) as u32,
+        sell_price: minor_units(price),
+        sell_price_text: price.to_string(),
     })
+}
+
+/// Price text to minor units.
+fn minor_units(price: &str) -> u64 {
+    let number = price.trim_matches(|c: char| !c.is_ascii_digit());
+    let digits = |s: &str| -> u64 {
+        s.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0)
+    };
+    match number.rsplit_once(['.', ',']) {
+        Some((whole, cents)) if cents.len() == 2 => digits(whole) * 100 + digits(cents),
+        Some((whole, tenths)) if tenths.len() == 1 => digits(whole) * 100 + digits(tenths) * 10,
+        _ => digits(number) * 100,
+    }
 }
 
 /// Coerce a JSON value that may be a number or a numeric string into i64.
@@ -447,41 +562,16 @@ fn parse_inventory(body: &str) -> Result<Vec<InventoryItem>> {
     Ok(items)
 }
 
-fn parse_my_listings(body: &str) -> Result<MyMarketState> {
-    let v: Value = serde_json::from_str(body).context(
-        "could not parse your market listings (the web session may be invalid — try \
-         `aurelia login --reconnect`)",
-    )?;
-    // `success:false` means the request wasn't authenticated (vs. an authed account
-    // that simply has no listings, which returns `success:true` + empty arrays).
-    if matches!(v.get("success").and_then(Value::as_bool), Some(false))
-        || matches!(v.get("success").and_then(Value::as_i64), Some(0))
-    {
-        bail!(
-            "the market session was rejected (no authenticated response). Run \
-             `aurelia login --reconnect`."
-        );
-    }
-    let listings = parse_json_array(&v, "listings", parse_my_listing);
-    let buy_orders = parse_json_array(&v, "buy_orders", parse_my_buy_order);
-    Ok(MyMarketState {
-        listings,
-        buy_orders,
-    })
-}
-
 fn parse_my_listing(v: &Value) -> Option<MyListing> {
-    let listing_id = v.get("listingid")?.as_str()?.to_string();
-    let asset = v.get("asset");
-    let name = asset
-        .and_then(|a| {
-            a.get("market_hash_name")
-                .or_else(|| a.get("name"))
-                .and_then(Value::as_str)
-        })
+    let listing = v.get("listing")?;
+    let listing_id = listing.get("listingid")?.as_str()?.to_string();
+    let name = v
+        .get("description")
+        .and_then(|d| d.get("market_hash_name").or_else(|| d.get("market_name")))
+        .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let price = v.get("price").and_then(as_u64_loose).unwrap_or(0);
+    let price = listing.get("price").and_then(as_u64_loose).unwrap_or(0);
     Some(MyListing {
         listing_id,
         market_hash_name: name,
@@ -490,43 +580,51 @@ fn parse_my_listing(v: &Value) -> Option<MyListing> {
 }
 
 fn parse_my_buy_order(v: &Value) -> Option<MyBuyOrder> {
-    let buy_order_id = v.get("buy_orderid")?.as_str()?.to_string();
+    let order = v.get("order")?;
+    let buy_order_id = order.get("buy_orderid")?.as_str()?.to_string();
+    let name = order
+        .get("hash_name")
+        .or_else(|| v.get("description")?.get("market_hash_name"));
     Some(MyBuyOrder {
         buy_order_id,
-        market_hash_name: v
-            .get("hash_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        price: v.get("price").and_then(as_u64_loose).unwrap_or(0),
-        quantity: v.get("quantity").and_then(as_u64_loose).unwrap_or(0),
+        market_hash_name: name.and_then(Value::as_str).unwrap_or_default().to_string(),
+        price: order.get("price").and_then(as_u64_loose).unwrap_or(0),
+        quantity: order
+            .get("quantity_remaining")
+            .or_else(|| order.get("quantity"))
+            .and_then(as_u64_loose)
+            .unwrap_or(0),
     })
 }
 
-fn parse_wallet(html: &str) -> Result<WalletBalance> {
-    // The market page embeds `g_rgWalletInfo = {…};` as an inline script var.
-    static RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"g_rgWalletInfo\s*=\s*(\{.*?\})\s*;").unwrap());
-    let caps = RE.captures(html).context(
-        "could not read your wallet (no `g_rgWalletInfo` on the market page). Make sure you are \
-         logged in and the account is market-eligible.",
-    )?;
-    let json: Value = serde_json::from_str(&caps[1]).context("failed to parse wallet info")?;
-
-    let currency = json
-        .get("wallet_currency")
+fn parse_wallet(body: &str) -> Result<WalletBalance> {
+    let changed = |detail: &str| {
+        TypedError::new(
+            ErrorKind::SourceChanged,
+            format!("unexpected wallet reply: {detail}"),
+        )
+    };
+    let v: Value = serde_json::from_str(body).map_err(|e| changed(&e.to_string()))?;
+    let wallet = v.get("response").ok_or_else(|| changed("no response"))?;
+    if wallet.get("has_wallet").and_then(Value::as_bool) == Some(false) {
+        return Err(
+            TypedError::new(ErrorKind::NotFound, "this account has no Steam Wallet yet").into(),
+        );
+    }
+    let balance_cents = wallet
+        .get("balance")
+        .and_then(as_i64_loose)
+        .ok_or_else(|| changed("no balance"))?;
+    let currency = wallet
+        .get("currency_code")
         .and_then(Value::as_u64)
         .unwrap_or(0) as u32;
-    let country = json
-        .get("wallet_country")
-        .and_then(Value::as_str)
+    let country = ["wallet_country_code", "user_country_code"]
+        .iter()
+        .filter_map(|key| wallet.get(*key)?.as_str())
+        .find(|code| !code.is_empty())
         .unwrap_or_default()
         .to_string();
-    let balance_cents = json
-        .get("wallet_balance")
-        .and_then(as_i64_loose)
-        .unwrap_or(0);
-
     Ok(WalletBalance {
         formatted: format_currency(balance_cents, currency),
         balance_cents,
