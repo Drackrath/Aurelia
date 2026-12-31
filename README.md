@@ -67,8 +67,8 @@ aurelia play 1245620
 
 ## Why Aurelia?
 
-- **No web technology.** No Electron, CEF, or embedded browser. Idle memory stays under
-  ~50 MB instead of the official Steam app's hundreds.
+- **No web technology.** No Electron, CEF, or embedded browser. Idle memory is about
+  20 MB instead of the official Steam app's hundreds.
 - **Fast and scriptable.** A pure Rust CLI: instant startup, easy to automate, and every
   command speaks `--json` for machine-readable output.
 - **Linux first, macOS and Windows too.** 64-bit clean, with first-class Proton and Wine
@@ -86,7 +86,7 @@ aurelia play 1245620
 | Feature | Official Steam | OpenSteamClient | SteamCMD | **Aurelia** |
 |---|---|---|---|---|
 | **Architecture** | Electron + C++ | C++ with Qt | C++ (proprietary) | Pure Rust |
-| **Idle RAM** | ~400-800 MB | ~100-200 MB | ~50 MB (per run) | < 50 MB |
+| **Idle RAM** | ~400-800 MB | ~100-200 MB | ~50 MB (per run) | ~20 MB |
 | **Interface** | Desktop GUI | Desktop GUI | CLI (scriptable) | CLI (scriptable) |
 | **Scope** | Everything | Library + launch | Install, update, Workshop | Library, install, launch, Cloud, Workshop, DLC, friends, chat |
 | **Download engine** | CDN + P2P LAN | Standard CDN | Standard CDN | Multi-threaded CDN |
@@ -527,7 +527,7 @@ install a Steam-Wine client inside its own Wine prefix
 <details>
 <summary><h3>How much RAM does it use?</h3></summary>
 
-Under ~50 MB idle, against roughly 400 to 800 MB for the official Steam desktop app.
+About 20 MB idle (signed-in daemon on Linux), against roughly 400 to 800 MB for the official Steam desktop app.
 
 </details>
 
