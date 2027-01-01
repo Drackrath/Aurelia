@@ -69,6 +69,44 @@ pub struct StoreAppInfo {
     /// Trailers, highlights first.
     #[serde(default)]
     pub trailers: Vec<StoreTrailer>,
+    #[serde(default)]
+    pub store_url_slug: String,
+    /// Unix time it leaves early access.
+    #[serde(default)]
+    pub early_access_end: Option<u64>,
+    #[serde(default)]
+    pub early_access_end_style: u32,
+    #[serde(default)]
+    pub steam_deck_compat: u32,
+    #[serde(default)]
+    pub steam_os_compat: u32,
+    #[serde(default)]
+    pub steam_frame_compat: u32,
+    #[serde(default)]
+    pub steam_machine_compat: u32,
+}
+
+/// Precision of `early_access_end`.
+pub mod early_access_end_style {
+    pub const DAY: u32 = 1;
+    pub const MONTH: u32 = 2;
+    pub const QUARTER: u32 = 3;
+    pub const YEAR: u32 = 4;
+}
+
+/// `ESteamDeckCompatibilityCategory` values (Deck, Frame, Machine).
+pub mod deck_compat {
+    pub const UNKNOWN: u32 = 0;
+    pub const UNSUPPORTED: u32 = 1;
+    pub const PLAYABLE: u32 = 2;
+    pub const VERIFIED: u32 = 3;
+}
+
+/// `ESteamOSCompatibilityCategory` values.
+pub mod steam_os_compat {
+    pub const UNKNOWN: u32 = 0;
+    pub const UNSUPPORTED: u32 = 1;
+    pub const COMPATIBLE: u32 = 2;
 }
 
 /// A store tag with its per-app weight.
@@ -119,6 +157,16 @@ pub struct StorePurchaseOption {
     pub bundle_discount_pct: i32,
     pub included_games: u32,
     pub discount_end: Option<u64>,
+    /// Lowest price of the last 30 days.
+    #[serde(default)]
+    pub lowest_recent_price: Option<String>,
+    #[serde(default)]
+    pub lowest_recent_price_cents: Option<i64>,
+    #[serde(default)]
+    pub combined_discount_pct: i32,
+    /// Free to add, not a 100% discount.
+    #[serde(default)]
+    pub is_free_license: bool,
 }
 
 pub(super) fn purchase_option_summary(
@@ -148,6 +196,11 @@ pub(super) fn purchase_option_summary(
             .max()
             .filter(|&t| t > 0)
             .map(u64::from),
+        lowest_recent_price: nonempty(p.formatted_lowest_recent_price()),
+        lowest_recent_price_cents: (p.lowest_recent_price_in_cents() > 0)
+            .then(|| p.lowest_recent_price_in_cents()),
+        combined_discount_pct: p.combined_discount_pct(),
+        is_free_license: p.is_free_license(),
     }
 }
 
@@ -228,6 +281,7 @@ pub(super) fn store_item_to_app_info(item: &StoreItem, country: &str) -> StoreAp
             v
         })
         .unwrap_or_default();
+    let compat = |f: fn(&_) -> u32| item.platforms.as_ref().map(f).unwrap_or_default();
 
     let option = item.best_purchase_option.as_ref();
     let (price, discount_pct) = match option {
@@ -316,6 +370,18 @@ pub(super) fn store_item_to_app_info(item: &StoreItem, country: &str) -> StoreAp
         links: store_links(item),
         screenshots: store_screenshots(item),
         trailers: store_trailers(item),
+        store_url_slug: item.store_url_slug().to_string(),
+        early_access_end: release
+            .map(|r| r.release_from_early_access_date())
+            .filter(|&t| t > 0)
+            .map(u64::from),
+        early_access_end_style: release
+            .map(|r| r.release_from_early_access_style())
+            .unwrap_or_default(),
+        steam_deck_compat: compat(|p| p.steam_deck_compat_category() as u32),
+        steam_os_compat: compat(|p| p.steam_os_compat_category() as u32),
+        steam_frame_compat: compat(|p| p.steam_frame_compat_category() as u32),
+        steam_machine_compat: compat(|p| p.steam_machine_compat_category() as u32),
     }
 }
 

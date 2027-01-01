@@ -16,6 +16,43 @@ fn store_app_type_labels() {
     );
 }
 
+#[test]
+fn store_item_fields_map() {
+    use steam_vent_proto::enums::ESteamDeckCompatibilityCategory;
+    use steam_vent_proto::steammessages_storebrowse_steamclient::store_item::{
+        Platforms, PurchaseOption, ReleaseInfo,
+    };
+    let mut item = StoreItem::new();
+    item.set_store_url_slug("Portal_2".to_string());
+    let mut release = ReleaseInfo::new();
+    release.set_release_from_early_access_date(1827648000);
+    release.set_release_from_early_access_style(early_access_end_style::QUARTER);
+    item.release = MessageField::some(release);
+    let mut platforms = Platforms::new();
+    platforms.set_steam_deck_compat_category(
+        ESteamDeckCompatibilityCategory::k_ESteamDeckCompatibilityCategory_Verified,
+    );
+    item.platforms = MessageField::some(platforms);
+    let mut option = PurchaseOption::new();
+    option.set_formatted_lowest_recent_price("1,93€".to_string());
+    option.set_lowest_recent_price_in_cents(193);
+    option.set_combined_discount_pct(85);
+    option.set_is_free_license(true);
+    item.purchase_options.push(option);
+
+    let info = store_item_to_app_info(&item, "SE");
+    assert_eq!(info.store_url_slug, "Portal_2");
+    assert_eq!(info.steam_deck_compat, deck_compat::VERIFIED);
+    assert_eq!(info.steam_os_compat, steam_os_compat::UNKNOWN);
+    assert_eq!(info.early_access_end, Some(1827648000));
+    assert_eq!(info.early_access_end_style, early_access_end_style::QUARTER);
+    let option = &info.purchase_options[0];
+    assert_eq!(option.lowest_recent_price.as_deref(), Some("1,93€"));
+    assert_eq!(option.lowest_recent_price_cents, Some(193));
+    assert_eq!(option.combined_discount_pct, 85);
+    assert!(option.is_free_license);
+}
+
 fn item_with_assets(fmt: &str, header: &str, small: &str) -> StoreItem {
     use steam_vent_proto::steammessages_storebrowse_steamclient::store_item::Assets;
     let mut assets = Assets::new();
