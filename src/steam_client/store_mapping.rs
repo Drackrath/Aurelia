@@ -26,6 +26,9 @@ pub struct StoreAppInfo {
     pub publishers: Vec<String>,
     pub franchises: Vec<String>,
     pub release_date: Option<String>,
+    /// Unix time of the early access release.
+    #[serde(default)]
+    pub original_release_date: Option<u64>,
     pub coming_soon: bool,
     pub price: Option<String>,
     pub discount_pct: i32,
@@ -294,6 +297,11 @@ pub(super) fn store_item_to_app_info(item: &StoreItem, country: &str) -> StoreAp
             .map(|b| creator_names(&b.franchises))
             .unwrap_or_default(),
         release_date,
+        original_release_date: release
+            .filter(|r| r.original_steam_release_date() != r.steam_release_date())
+            .map(|r| r.original_steam_release_date())
+            .filter(|&t| t > 0)
+            .map(u64::from),
         coming_soon: release.map(|r| r.is_coming_soon()).unwrap_or(false),
         price,
         discount_pct,
