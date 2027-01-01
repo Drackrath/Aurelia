@@ -189,6 +189,27 @@ async fn watch_owner(pid: u32) {
     }
 }
 
+/// Largest buffer kept on the heap.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MMAP_THRESHOLD: libc::c_int = 4 * 1024 * 1024;
+
+/// Free heap top each arena keeps.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const TRIM_THRESHOLD: libc::c_int = 2 * 1024 * 1024;
+
+/// Give freed big buffers back.
+///
+/// glibc raises both limits by itself.
+/// Argon2's 19 MiB then stayed resident.
+pub(crate) fn return_big_buffers() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: called before the runtime starts; main only waits in join.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, TRIM_THRESHOLD);
+    }
+}
+
 /// Run the daemon: bind the local endpoint, then serve forwarded commands against
 /// the shared session until killed. Never returns under normal operation.
 ///

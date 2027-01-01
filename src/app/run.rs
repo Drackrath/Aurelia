@@ -34,12 +34,25 @@ pub(crate) fn main() {
         .name("aurelia-main".to_string())
         .stack_size(32 * 1024 * 1024)
         .spawn(|| {
+            let cli = parse_cli();
+            if let Command::Daemon {
+                socket,
+                command: None,
+                ..
+            } = &cli.command
+            {
+                if let Some(path) = socket {
+                    // SAFETY: main only waits in join; the runtime starts below.
+                    unsafe { std::env::set_var("AURELIA_DAEMON_SOCKET", path) };
+                }
+                daemon::return_big_buffers();
+            }
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .thread_stack_size(16 * 1024 * 1024)
                 .build()
                 .expect("failed to build the Tokio runtime");
-            runtime.block_on(async_main());
+            runtime.block_on(async_main(cli));
         })
         .expect("failed to spawn the main worker thread");
     worker.join().expect("the main worker thread panicked");
@@ -129,8 +142,8 @@ fn must_run_locally(cli: &Cli) -> bool {
         )
 }
 
-async fn async_main() {
-    let cli = match Cli::try_parse() {
+fn parse_cli() -> Cli {
+    match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;
@@ -152,8 +165,10 @@ async fn async_main() {
             // default rendering and exit codes.
             e.exit();
         }
-    };
+    }
+}
 
+async fn async_main(cli: Cli) {
     // Send tracing/diagnostics to stderr so stdout stays clean for --json output.
     if matches!(cli.command, Command::Daemon { command: None, .. }) {
         aurelia::logging::init_daemon_logging(cli.verbose);
@@ -168,15 +183,11 @@ async fn async_main() {
 
     // Bare `aurelia daemon`: become the shared-session server. Never forwards.
     if let Command::Daemon {
-        socket,
         owner_pid,
         command: None,
+        ..
     } = &cli.command
     {
-        if let Some(path) = socket {
-            // SAFETY: single-threaded at this point (set before any worker spawns).
-            unsafe { std::env::set_var("AURELIA_DAEMON_SOCKET", path) };
-        }
         if let Err(e) = daemon::run_server(*owner_pid).await {
             cli_eprintln!("daemon error: {e:#}");
             std::process::exit(1);

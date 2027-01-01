@@ -24,8 +24,8 @@ pub use aurelia::host::{
     is_running as in_daemon, join_running_game, last_restore_error, launcher_command,
     publish_socket_path, session_status, shared_restored_client, shared_roster,
 };
-pub(crate) use server::begin_drain;
 pub use server::run_server;
+pub(crate) use server::{begin_drain, return_big_buffers};
 
 /// The request header the client sends first: the command's argv (including the
 /// program name at index 0, so the daemon can `Cli::try_parse_from` it directly).
