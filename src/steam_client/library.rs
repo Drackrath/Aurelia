@@ -8,6 +8,7 @@ use crate::core::error::{ErrorKind, TypedError};
 /// Owned games, free licences included.
 /// Apps per artwork request.
 const STORE_ART_BATCH: usize = 250;
+const STORE_ART_PARALLEL: usize = 4;
 
 pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwnedGames_Request {
     CPlayer_GetOwnedGames_Request {
@@ -48,13 +49,17 @@ impl SteamClient {
     /// Any account's games, as their privacy settings allow.
     pub async fn user_owned_games(&self, steam_id: u64) -> Result<Vec<OwnedGame>> {
         let connection = self.require_connection()?;
-        let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
-        let response: CPlayer_GetOwnedGames_Response = connection
-            .service_method(request)
-            .await
-            .context("failed calling Player.GetOwnedGames")?;
+        let (response, bare) = tokio::join!(
+            connection.service_method::<CPlayer_GetOwnedGames_Request>(owned_games_request(
+                steam_id, true
+            )),
+            connection.service_method::<CPlayer_GetOwnedGames_Request>(owned_games_request(
+                steam_id, false
+            )),
+        );
+        let response = response.context("failed calling Player.GetOwnedGames")?;
         tracing::debug!(
             "Player.GetOwnedGames returned {} games",
             response.games.len()
@@ -79,11 +84,7 @@ impl SteamClient {
             .collect();
 
         // Appinfo pass drops some apps.
-        tracing::debug!("Calling Player.GetOwnedGames without appinfo ...");
-        match connection
-            .service_method::<CPlayer_GetOwnedGames_Request>(owned_games_request(steam_id, false))
-            .await
-        {
+        match bare {
             Ok(bare) => {
                 let mut known: HashSet<u32> = owned.iter().map(|g| g.app_id).collect();
                 for game in bare.games {
@@ -395,33 +396,43 @@ impl SteamClient {
     ) -> Result<HashMap<u32, StoreArt>> {
         let connection = self.require_connection()?;
         let mut art = HashMap::new();
-        for chunk in app_ids.chunks(STORE_ART_BATCH) {
-            let mut data = StoreBrowseItemDataRequest::new();
-            data.set_include_assets(true);
-            let mut context = StoreBrowseContext::new();
-            context.set_language("english".to_string());
-            context.set_country_code(country.to_string());
-            let mut request = CStoreBrowse_GetItems_Request::new();
-            request.context = MessageField::some(context);
-            request.data_request = MessageField::some(data);
-            for &id in chunk {
-                let mut item_id = StoreItemID::new();
-                item_id.set_appid(id);
-                request.ids.push(item_id);
+        for wave in app_ids.chunks(STORE_ART_BATCH * STORE_ART_PARALLEL) {
+            let mut set = tokio::task::JoinSet::new();
+            for chunk in wave.chunks(STORE_ART_BATCH) {
+                let mut data = StoreBrowseItemDataRequest::new();
+                data.set_include_assets(true);
+                let mut context = StoreBrowseContext::new();
+                context.set_language("english".to_string());
+                context.set_country_code(country.to_string());
+                let mut request = CStoreBrowse_GetItems_Request::new();
+                request.context = MessageField::some(context);
+                request.data_request = MessageField::some(data);
+                for &id in chunk {
+                    let mut item_id = StoreItemID::new();
+                    item_id.set_appid(id);
+                    request.ids.push(item_id);
+                }
+                let connection = connection.clone();
+                set.spawn(async move {
+                    connection
+                        .service_method::<CStoreBrowse_GetItems_Request>(request)
+                        .await
+                });
             }
-            let response: CStoreBrowse_GetItems_Response = connection
-                .service_method(request)
-                .await
-                .context("failed calling StoreBrowse.GetItems for artwork")?;
-            // Removed apps echo only `id`.
-            for item in &response.store_items {
-                let id = if item.appid() != 0 {
-                    item.appid()
-                } else {
-                    item.id()
-                };
-                if id != 0 {
-                    art.insert(id, store_art(item));
+            while let Some(joined) = set.join_next().await {
+                let response: CStoreBrowse_GetItems_Response = joined
+                    .context("store art task failed")?
+                    .context("failed calling StoreBrowse.GetItems for artwork")?;
+                // Removed apps echo only `id`.
+                for item in &response.store_items {
+                    let id = if item.appid() != 0 {
+                        item.appid()
+                    } else {
+                        item.id()
+                    };
+                    if id != 0 {
+                        art.insert(id, store_art(item));
+                    }
                 }
             }
         }
