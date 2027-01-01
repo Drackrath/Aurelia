@@ -14,10 +14,11 @@ pub fn active_installs() -> &'static Mutex<HashMap<u32, Arc<RwLock<DownloadState
 /// RAII handle: registers an install's shared state on construction and removes
 /// it on drop, so the registry entry is cleared on success, error, or `?`/abort.
 ///
-/// Dropping the guard also raises the operation's abort flag.
+/// Dropping it before [`finish`](Self::finish) also raises the abort flag.
 pub struct InstallGuard {
     app_id: u32,
     state: Arc<RwLock<DownloadState>>,
+    finished: bool,
 }
 
 impl InstallGuard {
@@ -40,13 +41,23 @@ impl InstallGuard {
             );
         }
         map.insert(app_id, Arc::clone(&state));
-        Ok(Self { app_id, state })
+        Ok(Self {
+            app_id,
+            state,
+            finished: false,
+        })
+    }
+
+    pub fn finish(&mut self) {
+        self.finished = true;
     }
 }
 
 impl Drop for InstallGuard {
     fn drop(&mut self) {
-        if let Ok(state) = self.state.read() {
+        if !self.finished
+            && let Ok(state) = self.state.read()
+        {
             state.abort_signal.store(true, Ordering::SeqCst);
         }
         if let Ok(mut map) = active_installs().lock() {

@@ -96,7 +96,7 @@ pub async fn downgrade(
         )));
     }
 
-    let (_guard, state) = InstallGuard::begin(app_id)?;
+    let (mut guard, state) = InstallGuard::begin(app_id)?;
     // Steam swaps builds until recorded.
     let mapping_lease = match &mapping {
         Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
@@ -122,7 +122,9 @@ pub async fn downgrade(
         )
         .await
         .with_context(|| format!("failed to start downgrade for app {app_id}"))?;
-    drive(rx, &mut *on_event).await?;
+    let done = drive(rx, &mut *on_event).await;
+    guard.finish();
+    done?;
 
     // Checks the manifests just written, not the current build.
     if verify {

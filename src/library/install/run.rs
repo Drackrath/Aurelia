@@ -200,7 +200,7 @@ pub async fn install(
     // / `install list` (served on other daemon connections) can reach it. The
     // guard removes the entry when this function returns (success, error, abort).
     // Verified chunks count themselves; don't seed.
-    let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
+    let mut install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
     // Unless allowed to stop Steam, an unattended resume with Steam open would
     // re-check every downloaded file only to be refused, so it waits.
@@ -284,7 +284,9 @@ pub async fn install(
                 record.total_bytes = s.total_bytes;
             }
             note_backlog(backlog::upsert(record.clone()));
-            match drive(rx, &mut *on_event).await {
+            let done = drive(rx, &mut *on_event).await;
+            install_guard.finish();
+            match done {
                 Ok(true) => Ok(()),
                 Ok(false) if stop_requested(&state) => Err(anyhow::anyhow!(TypedError::new(
                     ErrorKind::Cancelled,

@@ -4,12 +4,14 @@ use super::*;
 
 /// Check an install's files, repairing them.
 pub async fn verify(client: &SteamClient, app_id: u32, on_event: OnEvent<'_>) -> Result<()> {
-    let (_guard, state) = InstallGuard::begin(app_id)?;
+    let (mut guard, state) = InstallGuard::begin(app_id)?;
     let rx = client
         .verify_game(app_id, state)
         .await
         .with_context(|| format!("failed to verify app {app_id}"))?;
-    drive(rx, on_event).await.map(drop)
+    let done = drive(rx, on_event).await;
+    guard.finish();
+    done.map(drop)
 }
 
 /// Fail if `app_id` is pinned.
@@ -25,12 +27,14 @@ pub async fn refuse_pinned(app_id: u32) -> Result<()> {
 ///
 /// Ignores pins; [`refuse_pinned`] checks them.
 pub async fn update(client: &SteamClient, app_id: u32, on_event: OnEvent<'_>) -> Result<()> {
-    let (_guard, state) = InstallGuard::begin(app_id)?;
+    let (mut guard, state) = InstallGuard::begin(app_id)?;
     let rx = client
         .update_game(app_id, state)
         .await
         .with_context(|| format!("failed to update app {app_id}"))?;
-    drive(rx, on_event).await?;
+    let done = drive(rx, on_event).await;
+    guard.finish();
+    done?;
     client.steam_restarted().map(drop)
 }
 
@@ -41,12 +45,14 @@ pub async fn set_language(
     language: &str,
     on_event: OnEvent<'_>,
 ) -> Result<()> {
-    let (_guard, state) = InstallGuard::begin(app_id)?;
+    let (mut guard, state) = InstallGuard::begin(app_id)?;
     let rx = client
         .set_game_language(app_id, language, state)
         .await
         .with_context(|| format!("failed to switch app {app_id} to {language}"))?;
-    drive(rx, on_event).await?;
+    let done = drive(rx, on_event).await;
+    guard.finish();
+    done?;
     client.steam_restarted().map(drop)
 }
 
