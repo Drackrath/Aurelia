@@ -75,6 +75,8 @@ pub enum DealsScope {
     Specials,
 }
 
+const TOP_SELLERS_SORT: i32 = 10;
+
 fn query_context(language: &str, country: &str) -> QueryContext {
     let mut context = QueryContext::new();
     context.set_language(language.to_string());
@@ -161,6 +163,7 @@ impl SteamClient {
             }
         }
         let mut params = CStoreQueryParams::new();
+        params.set_sort(TOP_SELLERS_SORT);
         params.set_start(start);
         params.set_count(count);
         params.filters = MessageField::some(filters);
