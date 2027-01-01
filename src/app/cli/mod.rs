@@ -409,9 +409,11 @@ pub(crate) enum Command {
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
-    /// Show the logged-in user's achievements for a game.
+    /// Show your achievements for a game, or another user's.
     Achievements {
         app_id: u32,
+        /// SteamID64, /profiles/ URL or friend name.
+        user: Option<String>,
         /// Steam API language name. Defaults to the `aurelia config language`
         /// setting, or English.
         #[arg(short, long, alias = "language")]

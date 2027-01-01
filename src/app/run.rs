@@ -681,7 +681,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             all,
             no_cache,
         } => cmd_dlc(app_id, all, no_cache, json).await,
-        Command::Achievements { app_id, lang } => cmd_achievements(app_id, lang, json).await,
+        Command::Achievements { app_id, user, lang } => {
+            cmd_achievements(app_id, user, lang, json).await
+        }
         Command::Depots(args) => match (args.command, args.app_id) {
             (Some(command), _) => cmd_depots_command(command, json).await,
             (None, Some(app_id)) => cmd_depots(app_id, json).await,

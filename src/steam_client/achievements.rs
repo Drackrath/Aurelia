@@ -1,6 +1,7 @@
-//! Achievement schema parsing.
+//! Achievement definitions joined with a user's state.
 
 use super::*;
+use steam_vent_proto::steammessages_player_steamclient::EAchievementProgressType;
 
 /// Build the full Steam Community CDN URL for an achievement icon hash. Returns
 /// it unchanged if it's already a URL, and empty for an empty hash.
@@ -14,75 +15,77 @@ pub(crate) fn achievement_icon_url(appid: u32, icon: &str) -> String {
     }
 }
 
-/// Parse the binary-KV achievement schema from a `ClientGetUserStats` response
-/// into a map of achievement api-name → `(stat_id, bit)`, so the user's unlock
-/// blocks (keyed by stat id, indexed by bit) can be matched to each achievement.
-///
-/// Schema shape: `<appid> { stats { <statid> { type "4" bits { <bit> { name
-/// "ACH_…" … } } } } }` — `type == 4` marks an achievement bitfield stat.
-pub(super) fn parse_achievement_schema(schema: &[u8]) -> HashMap<String, (u32, u32)> {
-    if schema.is_empty() {
-        return HashMap::new();
-    }
-    // The binary-KV parser recurses one frame per nesting level; a malformed or
-    // misaligned blob can recurse on a run of zero bytes and overflow the stack.
-    // Parse on a thread with a generous stack so it can never crash the process.
-    let bytes = schema.to_vec();
-    std::thread::Builder::new()
-        .name("ach-schema-parse".to_string())
-        .stack_size(16 * 1024 * 1024)
-        .spawn(move || parse_achievement_schema_inner(&bytes))
-        .ok()
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default()
-}
-
-/// Inner schema parse. Parses the blob directly as binary KeyValues (no
-/// appinfo-style offset scanning, which could feed the parser misaligned data).
-pub(super) fn parse_achievement_schema_inner(schema: &[u8]) -> HashMap<String, (u32, u32)> {
-    let mut map = HashMap::new();
-    let Ok(vdf) = steam_vdf_parser::parse_binary(schema) else {
-        return map;
-    };
-    let Some(root) = vdf.as_obj() else {
-        return map;
-    };
-    // `stats` is directly under the appid-keyed root (or one level deeper).
-    let stats = root.get("stats").and_then(|v| v.as_obj()).or_else(|| {
-        root.values()
-            .next()
-            .and_then(|v| v.as_obj())
-            .and_then(|o| o.get("stats"))
-            .and_then(|v| v.as_obj())
-    });
-    let Some(stats) = stats else {
-        return map;
-    };
-
-    for (stat_key, stat_val) in stats.iter() {
-        let Ok(stat_id) = stat_key.parse::<u32>() else {
-            continue;
-        };
-        let Some(stat_obj) = stat_val.as_obj() else {
-            continue;
-        };
-        // Achievement-bitfield stats are exactly those carrying a `bits` table.
-        // (Don't filter on `type`: in binary KV it's an integer, not "4".)
-        let Some(bits) = stat_obj.get("bits").and_then(|v| v.as_obj()) else {
-            continue;
-        };
-        for (bit_key, bit_val) in bits.iter() {
-            let Ok(bit) = bit_key.parse::<u32>() else {
-                continue;
+/// Joins definitions and user state on `internal_key`.
+pub(super) fn game_achievements_from(
+    appid: u32,
+    defs: &CPlayer_GetGameAchievements_Response,
+    user: &CPlayer_GetUserAchievements_Response,
+) -> GameAchievements {
+    let user_by_key: HashMap<u32, _> = user
+        .achievements
+        .iter()
+        .map(|a| (a.internal_key(), a))
+        .collect();
+    let achievements = defs
+        .achievements
+        .iter()
+        .map(|def| {
+            let mine = user_by_key.get(&def.internal_key());
+            let unlocked = mine.is_some_and(|a| a.unlocked());
+            let progress = match def.progress_type() {
+                EAchievementProgressType::k_EAchievementProgressType_Int => {
+                    Some(AchievementProgress::Int {
+                        current: mine.map_or(0, |a| a.progress_int()),
+                        min: def.min_progress_int(),
+                        max: def.max_progress_int(),
+                    })
+                }
+                EAchievementProgressType::k_EAchievementProgressType_Float => {
+                    Some(AchievementProgress::Float {
+                        current: mine.map_or(0.0, |a| a.progress_float()),
+                        min: def.min_progress_float(),
+                        max: def.max_progress_float(),
+                    })
+                }
+                _ => None,
             };
-            if let Some(name) = bit_val
-                .as_obj()
-                .and_then(|o| o.get("name"))
-                .and_then(|v| v.as_str())
-            {
-                map.insert(name.to_string(), (stat_id, bit));
+            GameAchievement {
+                api_name: def.internal_name().to_string(),
+                name: def.localized_name().to_string(),
+                description: def.localized_desc().to_string(),
+                hidden: def.hidden(),
+                icon_unlocked: achievement_icon_url(appid, def.icon()),
+                icon_locked: achievement_icon_url(appid, def.icon_gray()),
+                global_percent: def.player_percent_unlocked().parse::<f32>().unwrap_or(0.0),
+                unlocked,
+                unlock_time: mine.map(|a| a.unlock_time()).filter(|&t| t > 0),
+                groupid: def.groupid(),
+                archived: def.archived(),
+                progress,
             }
-        }
+        })
+        .collect();
+    let groups = defs
+        .groups
+        .iter()
+        .map(|g| {
+            let mine = user.groups.iter().find(|u| u.groupid() == g.groupid());
+            AchievementGroup {
+                groupid: g.groupid(),
+                name: g.localized_name().to_string(),
+                dlcappid: Some(g.dlcappid()).filter(|&id| id != 0),
+                total: g.total_achievements(),
+                completed: mine.map_or(0, |u| u.completed_achievements()),
+                is_completed: mine.is_some_and(|u| u.is_completed()),
+                time_completed: mine.map(|u| u.time_completed()).filter(|&t| t > 0),
+                owned: mine.is_some(),
+            }
+        })
+        .collect();
+    GameAchievements {
+        achievements,
+        groups,
+        schema_version: defs.schema_version(),
+        schema_hash: defs.schema_hash(),
     }
-    map
 }

@@ -37,7 +37,7 @@ Commands:
   dlc             List a game's DLC
   enable          Enable an installed DLC for its base game
   disable         Disable a DLC for its base game
-  achievements    Show the logged-in user's achievements for a game
+  achievements    Show your achievements for a game, or another user's
   image           Download a game's cover/header artwork to the local image cache
   move            Move an installed game to a different Steam library folder
   relink          Relink an install to a different Steam library
@@ -92,12 +92,13 @@ Options:
   -h, --help        Print help
 
 ===== aurelia achievements =====
-Show the logged-in user's achievements for a game
+Show your achievements for a game, or another user's
 
-Usage: aurelia achievements [OPTIONS] <APP_ID>
+Usage: aurelia achievements [OPTIONS] <APP_ID> [USER]
 
 Arguments:
   <APP_ID>  
+  [USER]    SteamID64, /profiles/ URL or friend name
 
 Options:
   -l, --lang <LANG>  Steam API language name. Defaults to the `aurelia config language` setting, or English
