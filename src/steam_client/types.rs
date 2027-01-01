@@ -305,3 +305,38 @@ pub struct SharedApp {
     pub owner_steamid: Option<u64>,
     pub last_played: Option<u32>,
 }
+
+/// A user's achievement counts for one game.
+#[derive(Debug, Clone, Default)]
+pub struct AchievementsProgress {
+    pub appid: u32,
+    pub unlocked: u32,
+    pub total: u32,
+    pub percentage: f32,
+    pub all_unlocked: bool,
+    pub groups_completed_base: u32,
+    pub groups_total_base: u32,
+    pub groups_completed_dlc: u32,
+    pub groups_total_dlc: u32,
+    pub base_game_total: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TopAchievement {
+    pub statid: u32,
+    pub bit: u32,
+    pub name: String,
+    pub description: String,
+    pub hidden: bool,
+    pub icon_unlocked: String,
+    pub icon_locked: String,
+    pub global_percent: f32,
+}
+
+/// The achievements a user's profile shows for a game.
+#[derive(Debug, Clone, Default)]
+pub struct TopAchievements {
+    pub appid: u32,
+    pub total_achievements: u32,
+    pub achievements: Vec<TopAchievement>,
+}
