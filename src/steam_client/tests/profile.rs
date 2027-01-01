@@ -1,5 +1,18 @@
-use super::super::profile::equipped_item;
+use super::super::profile::{equipped_item, profile_info};
+use steam_vent_proto::steammessages_clientserver_friends::CMsgClientFriendProfileInfoResponse;
 use steam_vent_proto::steammessages_player_steamclient::ProfileItem;
+
+#[test]
+fn profile_info_joins_place_and_drops_empty() {
+    let mut r = CMsgClientFriendProfileInfoResponse::new();
+    r.set_city_name("Gothenburg".into());
+    r.set_country_name("Sweden".into());
+    r.set_summary("  ".into());
+    let info = profile_info(&r);
+    assert_eq!(info.location.as_deref(), Some("Gothenburg, Sweden"));
+    assert_eq!(info.summary, None);
+    assert_eq!(info.created, None);
+}
 
 #[test]
 fn equipped_item_urls() {

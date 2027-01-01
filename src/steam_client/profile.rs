@@ -46,6 +46,29 @@ pub struct UserProfile {
     pub sources: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ProfileInfo {
+    pub real_name: Option<String>,
+    pub location: Option<String>,
+    pub headline: Option<String>,
+    pub summary: Option<String>,
+    pub created: Option<u64>,
+}
+
+pub(super) fn profile_info(resp: &CMsgClientFriendProfileInfoResponse) -> ProfileInfo {
+    let place: Vec<String> = [resp.city_name(), resp.state_name(), resp.country_name()]
+        .into_iter()
+        .filter_map(nonempty)
+        .collect();
+    ProfileInfo {
+        real_name: nonempty(resp.real_name()),
+        location: (!place.is_empty()).then(|| place.join(", ")),
+        headline: nonempty(resp.headline()),
+        summary: nonempty(resp.summary()),
+        created: (resp.time_created() > 0).then(|| u64::from(resp.time_created())),
+    }
+}
+
 fn nonempty(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())
@@ -255,6 +278,24 @@ impl SteamClient {
         })
     }
 
+    /// Unlike `user_profile`, doesn't announce presence or wait for persona state.
+    pub async fn friend_profile_info(&self, steam_id: u64) -> Result<ProfileInfo> {
+        let connection = self.require_connection()?;
+        let mut info = CMsgClientFriendProfileInfo::new();
+        info.set_steamid_friend(steam_id);
+        let resp = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            connection.job::<_, CMsgClientFriendProfileInfoResponse>(info),
+        )
+        .await
+        .context("ClientFriendProfileInfo timed out")?
+        .context("ClientFriendProfileInfo failed")?;
+        if resp.eresult() != 1 {
+            bail!("ClientFriendProfileInfo EResult {}", resp.eresult());
+        }
+        Ok(profile_info(&resp))
+    }
+
     /// Merge link details, profile info and persona state.
     pub async fn user_profile(&self, steam_id: u64) -> Result<UserProfile> {
         let connection = self.require_connection()?;
@@ -308,31 +349,16 @@ impl SteamClient {
         }
 
         // 2. Profile text (real name, location, summary).
-        let mut info = CMsgClientFriendProfileInfo::new();
-        info.set_steamid_friend(steam_id);
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            connection.job::<_, CMsgClientFriendProfileInfoResponse>(info),
-        )
-        .await
-        {
-            Ok(Ok(resp)) if resp.eresult() == 1 => {
-                profile.real_name = nonempty(resp.real_name());
-                let place: Vec<String> = [resp.city_name(), resp.state_name(), resp.country_name()]
-                    .into_iter()
-                    .filter_map(nonempty)
-                    .collect();
-                profile.location = (!place.is_empty()).then(|| place.join(", "));
-                profile.headline = nonempty(resp.headline());
-                profile.summary = nonempty(resp.summary());
-                if profile.created.is_none() && resp.time_created() > 0 {
-                    profile.created = Some(u64::from(resp.time_created()));
-                }
+        match self.friend_profile_info(steam_id).await {
+            Ok(info) => {
+                profile.real_name = info.real_name;
+                profile.location = info.location;
+                profile.headline = info.headline;
+                profile.summary = info.summary;
+                profile.created = profile.created.or(info.created);
                 profile.sources.push("profile_info".to_string());
             }
-            Ok(Ok(resp)) => tracing::debug!("ClientFriendProfileInfo EResult {}", resp.eresult()),
-            Ok(Err(e)) => tracing::debug!("ClientFriendProfileInfo failed: {e}"),
-            Err(_) => tracing::debug!("ClientFriendProfileInfo timed out"),
+            Err(e) => tracing::debug!("{e:#}"),
         }
 
         // 3. Live persona state (name, status, game).
