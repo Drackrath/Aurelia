@@ -1149,7 +1149,7 @@ pub struct CachedArt {
 }
 
 /// Current art cache entry layout.
-pub const ART_CACHE_VERSION: u32 = 3;
+pub const ART_CACHE_VERSION: u32 = 4;
 
 impl CachedArt {
     /// Expired, or an older layout.
