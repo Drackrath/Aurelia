@@ -221,6 +221,10 @@ pub struct LauncherConfig {
     /// Hide launch options not installed.
     #[serde(default = "crate::core::models::default_true")]
     pub hide_uninstalled_launch_options: bool,
+    /// Fallback to Steam local launch options (if any) when Aurelia does not
+    /// have any launch options set for a game.
+    #[serde(default = "crate::core::models::default_true")]
+    pub steam_launch_options_fallback: bool,
     /// Auto-install Proton anti-cheat runtimes.
     #[serde(default = "crate::core::models::default_true")]
     pub anticheat_auto_install: bool,
@@ -397,6 +401,7 @@ impl Default for LauncherConfig {
             update_staging: UpdateStaging::default(),
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
             hide_uninstalled_launch_options: true,
+            steam_launch_options_fallback: true,
             anticheat_auto_install: true,
             linux_runtime: true,
             linux_runtime_auto_install: true,

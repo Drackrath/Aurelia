@@ -135,6 +135,10 @@ impl Default for GraphicsLayerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct UserAppConfig {
+    /// Whether the launch options came from Steam's config (only applicable if
+    /// `steam_launch_options_fallback` is set to `on`).
+    #[serde(skip)]
+    pub steam_launch_options: bool,
     pub launch_options: String, // e.g. "-novid -console"
     /// One launch's literal game arguments.
     #[serde(skip)]

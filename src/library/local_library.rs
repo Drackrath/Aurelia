@@ -10,7 +10,8 @@
 //!   mapping every app id to its `common` metadata (`name`, `type`). Used to
 //!   resolve names and to keep only games.
 //! * `userdata/<id3>/config/localconfig.vdf` — text VDF listing the apps the
-//!   signed-in user has local state for, including `Playtime` in minutes.
+//!   signed-in user has local state for, including `Playtime` in minutes, and
+//!   any launch options set in Steam.
 //! * `appcache/librarycache/<appid>/` — one directory per owned app (Steam
 //!   pre-fetches artwork for owned titles). Broadens the set beyond apps that
 //!   merely have local config.
@@ -48,12 +49,13 @@ pub async fn discover_local_owned_games() -> Vec<OwnedGame> {
 
 /// Same as [`discover_local_owned_games`] but against an explicit Steam root.
 pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
-    // Candidate app ids + playtime from the signed-in user's local config.
-    let playtime = read_local_playtime(root).await;
+    // Candidate app ids + game data (playtime + launch options)
+    // from the signed-in user's local config. Only playtime is used.
+    let game_data = read_local_game_data(root).await;
 
     // Broaden the candidate set with every app that has a librarycache entry;
     // Steam pre-fetches artwork for owned apps that may lack local config.
-    let mut candidates: HashSet<u32> = playtime.keys().copied().collect();
+    let mut candidates: HashSet<u32> = game_data.keys().copied().collect();
     candidates.extend(read_librarycache_appids(root).await);
 
     if candidates.is_empty() {
@@ -81,10 +83,13 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
         else {
             continue;
         };
+
+        let data = game_data.get(&app_id).cloned().unwrap_or_default();
+
         games.push(OwnedGame {
             app_id,
             name: info.name.clone(),
-            playtime_forever_minutes: playtime.get(&app_id).copied().unwrap_or(0),
+            playtime_forever_minutes: data.playtime_forever_minutes,
             last_played: None,
             local_manifest_ids: HashMap::new(),
             update_available: false,
@@ -96,12 +101,39 @@ pub async fn discover_from_root(root: &Path) -> Vec<OwnedGame> {
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
+
     games
 }
 
-/// Read `appid -> playtime (minutes)` from the most-recently-used account's
-/// `localconfig.vdf`. App ids with no recorded playtime map to `0`.
-async fn read_local_playtime(root: &Path) -> HashMap<u32, u32> {
+/// Discover raw local data for a corresponding appid (if any)
+/// from the most-recently-used account's `localconfig.vdf`. Similar to
+/// [`discover_local_owned_games`], except it returns raw GameData.
+pub async fn discover_local_launch_options() -> HashMap<u32, GameData> {
+    match steam_install_root() {
+        Some(root) => read_local_game_data(&root).await,
+        None => HashMap::new(),
+    }
+}
+
+/// Discover local launch options for a game in Steam's config. When Aurelia doesn't
+/// have any launch options, Steam's options will be used as a fallback by default.
+///
+/// This fallback can be controlled through the `steam-launch-options-fallback` config setting.
+pub async fn scan_for_local_launch_options(app_id: u32) -> Option<String> {
+    let local_data = crate::library::local_library::discover_local_launch_options().await;
+    if let Some(data) = local_data.get(&app_id)
+        && let Some(opts) = data.local_launch_options.clone()
+    {
+        Some(opts)
+    } else {
+        None
+    }
+}
+
+/// Read `appid -> GameData` from the most-recently-used
+/// account's `localconfig.vdf`. App ids with no recorded playtime map to `0`,
+/// and app ids without launch options map to None.
+async fn read_local_game_data(root: &Path) -> HashMap<u32, GameData> {
     let Some(config_path) = locate_localconfig(root).await else {
         return HashMap::new();
     };
@@ -191,10 +223,17 @@ async fn read_librarycache_appids(root: &Path) -> HashSet<u32> {
     ids
 }
 
+/// Local data for a game from `localconfig.vdf`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameData {
+    pub playtime_forever_minutes: u32,
+    pub local_launch_options: Option<String>,
+}
+
 /// Parse the `apps` blocks of a text `localconfig.vdf`, returning
-/// `appid -> playtime minutes`. Every app id under an `apps` object is recorded
-/// (playtime `0` when none is listed).
-fn parse_localconfig_apps(text: &str) -> HashMap<u32, u32> {
+/// `appid -> GameData`. Every app id under an `apps` object is recorded
+/// (when none are listed, playtime defaults to `0` and launch options to None).
+fn parse_localconfig_apps(text: &str) -> HashMap<u32, GameData> {
     let mut result = HashMap::new();
     let mut path: Vec<String> = Vec::new();
     let mut pending_key: Option<String> = None;
@@ -207,7 +246,7 @@ fn parse_localconfig_apps(text: &str) -> HashMap<u32, u32> {
             if path.last().is_some_and(|p| p.eq_ignore_ascii_case("apps"))
                 && let Ok(id) = key.parse::<u32>()
             {
-                result.entry(id).or_insert(0);
+                result.entry(id).or_insert(GameData::default());
             }
             path.push(key);
             continue;
@@ -223,14 +262,25 @@ fn parse_localconfig_apps(text: &str) -> HashMap<u32, u32> {
             [key] => pending_key = Some(key.clone()),
             [key, value] => {
                 pending_key = None;
-                // Inside an apps/<appid> object, capture Playtime in minutes.
-                if key.eq_ignore_ascii_case("Playtime")
-                    && path.len() >= 2
+                // Inside an apps/<appid> object, capture Playtime in minutes, plus any launch options.
+                if path.len() >= 2
                     && path[path.len() - 2].eq_ignore_ascii_case("apps")
-                    && let (Ok(app_id), Ok(minutes)) =
-                        (path[path.len() - 1].parse::<u32>(), value.parse::<u32>())
+                    && let Ok(app_id) = path[path.len() - 1].parse::<u32>()
                 {
-                    result.insert(app_id, minutes);
+                    if key.eq_ignore_ascii_case("Playtime")
+                        && let Ok(minutes) = value.parse::<u32>()
+                    {
+                        result
+                            .entry(app_id)
+                            .and_modify(|data| data.playtime_forever_minutes = minutes);
+                    } else if key.eq_ignore_ascii_case("LaunchOptions")
+                        && let Ok(launch_options) = value.parse::<String>()
+                        && !launch_options.is_empty()
+                    {
+                        result
+                            .entry(app_id)
+                            .and_modify(|data| data.local_launch_options = Some(launch_options));
+                    }
                 }
             }
             _ => {}

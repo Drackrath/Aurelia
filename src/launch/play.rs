@@ -10,6 +10,7 @@ use crate::core::models::{DepotPlatform, LibraryGame, StandInSteamInstall, UserA
 use crate::launch::linux_runtime::RuntimeEvent;
 use crate::launch::shaders::ShaderEvent;
 use crate::launch::shaders::replays::ReplayGuard;
+use crate::launch::stages::user_launch_options::parse_launch_options;
 use crate::library::account::{find_game, require_licence, steam_wanted, steam_wanted_text};
 use crate::library::install::{InstallEvent, InstallGuard, InstallRequest, drive, install};
 use crate::steam_client::SteamClient;
@@ -669,6 +670,24 @@ pub async fn play(
         let env = crate::launch::LAUNCH_COMMAND_LINE_ENV;
         let cfg = user_config.get_or_insert_with(Default::default);
         cfg.env_variables.insert(env.into(), line);
+    } else {
+        let cfg = user_config.get_or_insert_with(Default::default);
+        if launcher_config.steam_launch_options_fallback
+            && cfg.launch_options.is_empty()
+            && let Some(local_steam_opts) =
+                crate::library::local_library::scan_for_local_launch_options(app_id).await
+        {
+            match parse_launch_options(&local_steam_opts) {
+                Ok(_) => {
+                    cfg.steam_launch_options = true;
+                    cfg.launch_options = local_steam_opts;
+                    tracing::info!("Launching with local Steam launch options.");
+                }
+                Err(e) => {
+                    tracing::warn!("Steam launch options skipped: {e}");
+                }
+            }
+        }
     }
     let user_config = user_config.as_ref();
 

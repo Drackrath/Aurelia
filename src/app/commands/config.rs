@@ -7,6 +7,7 @@ use crate::app::output::table::Table;
 use anyhow::{Context, Result};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::save_launcher_config;
+use aurelia::launch::stages::user_launch_options::parse_launch_options;
 use aurelia::launch::stand_in_setup::{self, StandInMode};
 
 pub(crate) async fn cmd_config_show(_json: bool) -> Result<()> {
@@ -369,6 +370,33 @@ pub(crate) async fn cmd_config_hide_uninstalled_launch_options(
         "off (`launch-options` lists every entry; `play` refuses ones not installed)"
     };
     cli_println!("Hide uninstalled launch options: {label}");
+    if changed {
+        cli_println!("Saved.");
+    }
+    Ok(())
+}
+
+/// `config steam-launch-options-fallback [on|off]`.
+pub(crate) async fn cmd_config_steam_launch_options_fallback(
+    mode: Option<OnOffArg>,
+    json: bool,
+) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.steam_launch_options_fallback = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({
+            "steam_launch_options_fallback": config.steam_launch_options_fallback
+        }));
+        return Ok(());
+    }
+    let label = if config.steam_launch_options_fallback {
+        "on (When Aurelia has no launch options set for a game, fallback to Steam local launch options (if any).)"
+    } else {
+        "off (Steam local launch options will be ignored completely.)"
+    };
+    cli_println!("Steam launch options fallback: {label}");
     if changed {
         cli_println!("Saved.");
     }
@@ -1269,7 +1297,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
     // The Steam-Wine knobs live in a separate per-game store (user_apps.json) from the
     // GameConfig fields above (config.json). Update whichever store each flag targets.
     use aurelia::core::config::{update_game_config, update_user_config};
-    let ua = update_user_config(app_id, |ua| {
+    let mut ua = update_user_config(app_id, |ua| {
         if clear {
             *ua = Default::default();
             return;
@@ -1405,6 +1433,23 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
     };
+    let mut unsupported_launch_options = false;
+    if cfg.steam_launch_options_fallback
+        && ua.launch_options.is_empty()
+        && let Some(local_opts) =
+            aurelia::library::local_library::scan_for_local_launch_options(app_id).await
+    {
+        match parse_launch_options(&local_opts) {
+            Ok(_) => {
+                ua.steam_launch_options = true;
+                ua.launch_options = local_opts;
+            }
+            Err(e) => {
+                cli_eprintln!("Steam launch options skipped: {e}");
+                unsupported_launch_options = true;
+            }
+        }
+    }
     if json {
         print_json(&serde_json::json!({
             "app_id": app_id,
@@ -1417,6 +1462,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "steam_prefix_mode": prefix_mode_label,
             "stand_in_steam_install": ua.stand_in_steam_install,
             "launch_options": ua.launch_options,
+            "steam_launch_options": ua.steam_launch_options,
+            "unsupported_launch_options": unsupported_launch_options,
             "cloud_sync": entry.cloud_sync,
             "cloud_sync_effective": cloud_sync_effective,
             "prefix_dir": entry.prefix_dir,
@@ -1470,14 +1517,19 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
                 ""
             }
         );
-        cli_println!(
-            "  Launch opts  : {}",
-            if ua.launch_options.is_empty() {
-                "(none)"
+        let mut launch_opts = "(none)".into();
+        if !ua.launch_options.is_empty() {
+            if cfg.steam_launch_options_fallback {
+                if ua.steam_launch_options {
+                    launch_opts = format!("{} (Steam)", ua.launch_options);
+                } else {
+                    launch_opts = format!("{} (Aurelia)", ua.launch_options)
+                }
             } else {
-                &ua.launch_options
+                launch_opts = ua.launch_options
             }
-        );
+        }
+        cli_println!("  Launch opts  : {}", launch_opts);
     }
     Ok(())
 }
