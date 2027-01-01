@@ -75,6 +75,26 @@ fn merge_keeps_unlocks_from_elsewhere() {
 }
 
 #[test]
+fn raw_block_keeps_bits_without_dates() {
+    let mut fresh = stats();
+    fresh.stats.push(Stat {
+        id: 10,
+        name: "block".into(),
+        kind: 4,
+        value: 0b1001,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    store.save(480, &fresh).unwrap();
+    store.enqueue(480, &[(10, 0b1011)]).unwrap();
+    let queue = store.queue(480).unwrap();
+    assert_eq!(queue.changes[&10].base, 0b1001);
+    assert_eq!(merge(&fresh, &queue), [(10, 0b1011)], "bit 3 kept");
+    let seen = store.load(480).unwrap();
+    assert_eq!(seen.stats[1].value, 0b1011);
+}
+
+#[test]
 fn refusals_end_the_queue() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);

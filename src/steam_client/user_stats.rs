@@ -1,11 +1,15 @@
 //! Stats and achievements for games.
 //!
-//! Reads `ClientGetUserStats`, writes through
+//! Reads `Player.GetUserStats`, writes through
 //! `ClientStoreUserStats2`.
 
 use super::*;
 use steam_vent_proto::steammessages_clientserver_userstats::{
     CMsgClientStoreUserStats2, CMsgClientStoreUserStatsResponse, cmsg_client_store_user_stats2,
+};
+use steam_vent_proto::steammessages_player_steamclient::{
+    CPlayer_GetUserAchievements_Request, CPlayer_GetUserStats_Request,
+    cplayer_get_user_achievements_response, cplayer_get_user_stats_response,
 };
 
 /// Stat type codes in the schema.
@@ -80,6 +84,17 @@ fn float_of(value: &steam_vdf_parser::Value) -> Option<f32> {
     }
 }
 
+/// Type code, or Steam's name for it.
+fn kind_of(value: &steam_vdf_parser::Value) -> Option<u8> {
+    match value.as_str() {
+        Some("INT") => Some(stat_kind::INT),
+        Some("FLOAT") => Some(stat_kind::FLOAT),
+        Some("AVGRATE") => Some(stat_kind::AVG_RATE),
+        Some("ACHIEVEMENTS") => Some(stat_kind::ACHIEVEMENTS),
+        _ => int_of(value).and_then(|k| u8::try_from(k).ok()),
+    }
+}
+
 /// Localized text, else English, else any.
 fn localized(value: Option<&steam_vdf_parser::Value>, language: &str) -> String {
     let Some(value) = value else {
@@ -133,15 +148,14 @@ pub fn schema_from_vdf(root: &steam_vdf_parser::Value, language: &str) -> Schema
         let kind = node
             .get("type_int")
             .or_else(|| node.get("type"))
-            .and_then(int_of)
-            .and_then(|k| u8::try_from(k).ok())
+            .and_then(kind_of)
             .unwrap_or(0);
         let name = node
             .get("name")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         match kind {
-            stat_kind::INT => {
+            stat_kind::INT | stat_kind::ACHIEVEMENTS => {
                 let default = node.get("default").and_then(int_of).unwrap_or(0);
                 schema.stats.push(Stat {
                     id,
@@ -216,11 +230,32 @@ pub fn parse_schema(bytes: &[u8], language: &str) -> Schema {
         .unwrap_or_default()
 }
 
+/// Unlock times by `stat_id << 8 | bit`.
+fn unlock_times(
+    stats: &[cplayer_get_user_stats_response::Stats],
+    unlocks: &[cplayer_get_user_achievements_response::Achievement],
+) -> HashMap<u32, u32> {
+    let mut times: HashMap<u32, u32> = unlocks
+        .iter()
+        .map(|a| (a.internal_key(), a.unlock_time()))
+        .collect();
+    for stat in stats {
+        for unlock in stat.unlock_times.iter().filter(|u| u.unlock_time() > 0) {
+            let key = stat.stat_id() << 8 | unlock.achievement_bit();
+            times.insert(key, unlock.unlock_time());
+        }
+    }
+    times
+}
+
 /// Fills schema defaults with Steam's values.
+///
+/// The bit decides unlocked; Steam keeps some with time 0.
 pub fn merge_values(
     schema: Schema,
     values: &HashMap<u32, u32>,
-    unlocks: &HashMap<u32, Vec<u32>>,
+    times: &HashMap<u32, u32>,
+    now: u32,
 ) -> (Vec<Stat>, Vec<Achievement>) {
     let stats = schema
         .stats
@@ -236,11 +271,13 @@ pub fn merge_values(
         .achievements
         .into_iter()
         .map(|mut a| {
-            a.unlock_time = unlocks
-                .get(&a.block)
-                .and_then(|times| times.get(usize::from(a.bit)))
-                .copied()
-                .unwrap_or(0);
+            let set = values.get(&a.block).is_some_and(|v| v >> a.bit & 1 == 1);
+            let time = times.get(&(a.block << 8 | u32::from(a.bit))).copied();
+            a.unlock_time = match (set, time.unwrap_or(0)) {
+                (false, _) => 0,
+                (true, 0) => now.max(1),
+                (true, t) => t,
+            };
             a
         })
         .collect();
@@ -257,29 +294,38 @@ impl SteamClient {
     ) -> Result<UserStats> {
         let connection = self.require_connection()?;
         let own = self.steam_id().context("not logged in")?;
-        let mut request = CMsgClientGetUserStats::new();
-        request.set_game_id(u64::from(appid));
-        request.set_schema_local_version(-1);
-        request.set_crc_stats(0);
-        request.set_steam_id_for_user(steam_id.unwrap_or(own));
-        let response: CMsgClientGetUserStatsResponse = connection
-            .job(request)
-            .await
-            .context("ClientGetUserStats failed")?;
+        let steam_id = steam_id.unwrap_or(own);
+        let mut request = CPlayer_GetUserStats_Request::new();
+        request.set_steamid(steam_id);
+        request.set_appid(appid);
+        let mut unlocks = CPlayer_GetUserAchievements_Request::new();
+        unlocks.set_steamid(steam_id);
+        unlocks.set_appid(appid);
+        let (response, unlocks) = tokio::join!(
+            connection.service_method(request),
+            connection.service_method(unlocks)
+        );
+        let response = match game_calls::refused("Player.GetUserStats", response)? {
+            Ok(response) => response,
+            Err(eresult) => {
+                return Ok(UserStats {
+                    eresult,
+                    ..UserStats::default()
+                });
+            }
+        };
         let schema = parse_schema(response.schema(), language);
         let values: HashMap<u32, u32> = response
             .stats
             .iter()
             .map(|s| (s.stat_id(), s.stat_value()))
             .collect();
-        let unlocks: HashMap<u32, Vec<u32>> = response
-            .achievement_blocks
-            .iter()
-            .map(|b| (b.achievement_id(), b.unlock_time.clone()))
-            .collect();
-        let (stats, achievements) = merge_values(schema, &values, &unlocks);
+        let unlocks = unlocks.map(|u| u.achievements).unwrap_or_default();
+        let times = unlock_times(&response.stats, &unlocks);
+        let (stats, achievements) =
+            merge_values(schema, &values, &times, ticket_cache::now_rtime());
         Ok(UserStats {
-            eresult: response.eresult(),
+            eresult: game_calls::OK,
             crc: response.crc_stats(),
             stats,
             achievements,

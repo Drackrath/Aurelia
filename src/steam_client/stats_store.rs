@@ -46,6 +46,10 @@ pub struct StatsStore {
 fn block_mask(stats: &UserStats, block: u32) -> Option<u32> {
     let mut bits = stats.achievements.iter().filter(|a| a.block == block);
     let first = bits.next()?;
+    // Copies saved before blocks were kept have no raw value.
+    if let Some(raw) = stats.stats.iter().find(|s| s.id == block) {
+        return Some(raw.value);
+    }
     let bit = |a: &user_stats::Achievement| u32::from(a.unlock_time != 0) << a.bit;
     Some(bits.fold(bit(first), |mask, a| mask | bit(a)))
 }
