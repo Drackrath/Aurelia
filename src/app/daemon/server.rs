@@ -201,9 +201,9 @@ const TRIM_THRESHOLD: libc::c_int = 2 * 1024 * 1024;
 ///
 /// glibc raises both limits by itself.
 /// Argon2's 19 MiB then stayed resident.
-fn return_big_buffers() {
+pub(crate) fn return_big_buffers() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: only sets allocator limits.
+    // SAFETY: called before the runtime starts; main only waits in join.
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD);
         libc::mallopt(libc::M_TRIM_THRESHOLD, TRIM_THRESHOLD);
@@ -217,7 +217,6 @@ fn return_big_buffers() {
 /// immediately — the (possibly slow, or failing) logon runs in the background and
 /// blocks only the first command that actually needs auth, not startup.
 pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
-    return_big_buffers();
     // Don't start a second daemon: if one is already listening, exit cleanly. This
     // also makes the thin-client auto-spawn race-safe (many clients may spawn at
     // once; the losers detect the winner and bow out).
