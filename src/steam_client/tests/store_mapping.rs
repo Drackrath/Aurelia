@@ -186,3 +186,24 @@ fn removed_item_reads_as_removed() {
     assert_eq!(status.appid, 0);
     assert_eq!(status.availability_label(), Some("Removed"));
 }
+
+#[test]
+fn early_access_start_reads_from_the_original_release() {
+    use steam_vent_proto::steammessages_storebrowse_steamclient::store_item::ReleaseInfo;
+    // Hades: early access 10 Dec 2019, released 17 Sep 2020
+    let mut release = ReleaseInfo::new();
+    release.set_steam_release_date(1600353507);
+    release.set_original_steam_release_date(1575997560);
+    let mut item = StoreItem::new();
+    item.set_appid(1145360);
+    item.release = MessageField::some(release);
+    assert_eq!(
+        store_item_to_app_info(&item, "SE").original_release_date,
+        Some(1575997560)
+    );
+    item.release = MessageField::some(ReleaseInfo::new());
+    assert_eq!(
+        store_item_to_app_info(&item, "SE").original_release_date,
+        None
+    );
+}
