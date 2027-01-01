@@ -53,6 +53,7 @@ aurelia play 1245620
 - [Why Aurelia?](#why-aurelia)
 - [How it compares](#how-it-compares)
 - [Install](#install)
+- [Code signing policy](#code-signing-policy)
 - [Build from source](#build-from-source)
 - [Published crates](#published-crates)
 - [Usage](#usage)
@@ -232,7 +233,36 @@ cosign verify-blob SHA256SUMS \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+For the Windows binaries, see the [code signing policy](#code-signing-policy).
+
 </details>
+
+---
+
+## Code signing policy
+
+<a href="https://signpath.org">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://signpath.org/assets/logo.svg" />
+    <img alt="SignPath Foundation" src="https://signpath.org/assets/favicon-50x50.png" height="50" />
+  </picture>
+</a>
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+This applies to the Windows binaries. The release certificate is still being issued, so
+releases up to and including v0.8.0 are not signed.
+
+- **Committers and reviewers:** [Aurelia contributors](https://github.com/Drackrath/Aurelia/graphs/contributors) with write access
+- **Approver:** [Drackrath](https://github.com/Drackrath)
+
+**Privacy policy:** This program will not transfer any information to other networked systems
+unless specifically requested by the user or the person installing or operating it. To do what
+you ask of it, Aurelia connects to Steam, covered by the
+[Steam privacy policy](https://store.steampowered.com/privacy_agreement/), and to GitHub for
+optional downloads such as Proton builds, covered by the
+[GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ---
 
